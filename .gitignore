@@ -1,0 +1,64 @@
+# python
+__pycache__/
+*.pyc
+*.pyo
+.env
+.venv/
+.vscode/
+venv/
+.DS_Store
+
+# IDE and editor files
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+$RECYCLE.BIN/
+.DS_Store
+Thumbs.db
+UserInterfaceState.xcuserstate
+
+# typescript
+# Dependencies
+node_modules/
+
+# Build outputs (Stencil/Vite)
+**/dist/
+**/output/react/
+**/output/react-cjs/
+**/output/vue/
+**/output/vue-cjs/
+**/www/
+**/loader/
+**/coverage/
+.nyc_output/
+
+# Build and tool caches
+**/.stencil/
+.sass-cache/
+**/.turbo/
+**/.vite/
+cache/
+*.tsbuildinfo
+
+# Logs and temp files
+*~
+*.sw[mnpcod]
+*.log
+*.tmp
+*.tmp.*
+log.txt
+pnpm-debug.log*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Misc
+.versions/
