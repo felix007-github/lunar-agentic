@@ -1,0 +1,71 @@
+{
+  "name": "@lpcp/icons",
+  "version": "0.0.1",
+  "type": "module",
+  "keywords": [
+    "icon",
+    "web-component"
+  ],
+  "description": "VT UI Icons collection",
+  "main": "dist/index.cjs.js",
+  "module": "./index.js",
+  "unpkg": "dist/esm/loader.js",
+  "types": "./index.d.ts",
+  "collection": "dist/collection/collection-manifest.json",
+  "collection:main": "dist/collection/index.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "require": "./dist/index.cjs.js",
+      "default": "./index.js"
+    },
+    "./loader": {
+      "types": "./loader/index.d.ts",
+      "import": "./loader/index.js",
+      "require": "./loader/index.cjs.js"
+    },
+    "./*": "./*"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "dist/",
+    "loader/"
+  ],
+  "typesVersions": {
+    "*": {
+      "loader": [
+        "loader/index.d.ts"
+      ],
+      "loader/*": [
+        "loader/*"
+      ],
+      "*": [
+        "index.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "start": "stencil build --prod --es5 --watch --serve",
+    "build": "pnpm run transform && stencil build --docs",
+    "test": "stencil test --spec --e2e",
+    "test.watch": "stencil test --spec --e2e --watchAll",
+    "generate": "stencil generate",
+    "transform": "node scripts/transfer-svg.mjs",
+    "clean": "node ../../scripts/tasks.cjs clean"
+  },
+  "devDependencies": {
+    "@stencil/core": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "jest-cli": "catalog:",
+    "puppeteer": "catalog:",
+    "svgo": "^3.0.4"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
+}

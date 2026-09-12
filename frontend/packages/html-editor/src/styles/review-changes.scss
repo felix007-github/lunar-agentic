@@ -1,0 +1,180 @@
+.lunar-editor__document {
+  add.review-change--attention,
+  del.review-change--attention,
+  add[data-review-navigation-active],
+  del[data-review-navigation-active] {
+    outline: 2px solid #faad14 !important;
+    box-shadow: 0 0 0 3px rgb(250 173 20 / 20%) !important;
+  }
+
+  add,
+  del {
+    position: relative;
+    border-radius: 3px;
+    padding: 1px;
+  }
+
+  add.review-change--block,
+  del.review-change--block {
+    display: block;
+    margin: 1px;
+  }
+
+  add.review-change--block {
+    background: #e8f7ee;
+  }
+
+  del.review-change--block {
+    background: #fff0f0;
+  }
+
+  add {
+    color: #146c43;
+    text-decoration: none;
+    box-shadow: 0 0 0 1px #146c43;
+  }
+
+  del {
+    color: #9f1f1f;
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+  }
+
+  add >*:not(.review-change-actions) {
+    background: #e8f7ee;
+  }
+  del >*:not(.review-change-actions) {
+    background: #fff0f0;
+  }
+
+  .review-change-actions {
+    position: absolute;
+    top: -28px;
+    left: 0;
+    z-index: 20;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 0.12s ease, transform 0.12s ease;
+    transform: translateY(2px);
+    cursor: pointer;
+    white-space: nowrap;
+    filter: drop-shadow(0 4px 10px rgb(15 23 42 / 16%));
+  }
+
+  .review-change-actions::after {
+    position: absolute;
+    right: 0;
+    bottom: -8px;
+    left: 0;
+    height: 8px;
+    content: "";
+  }
+
+  .review-change--block > .review-change-actions {
+    top: 4px;
+    left: 0px;
+  }
+
+  add:hover > .review-change-actions,
+  del:hover > .review-change-actions {
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+    transform: translateY(0);
+  }
+
+  .review-change-actions__button {
+    display: inline-flex;
+    min-width: 0;
+    height: 20px;
+    align-items: center;
+    justify-content: center;
+    padding: 0px 5px;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #fff;
+    color: #334155;
+    cursor: pointer;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .review-change-actions__button:hover {
+    border-color: #4263eb;
+    background: #f8fbff;
+  }
+
+  .review-change-actions__button[data-review-action="accept"] {
+    border-color: #8ce99a;
+    color: #166534;
+  }
+
+  .review-change-actions__button[data-review-action="accept"]:hover {
+    background: #e8f7ee;
+  }
+
+  .review-change-actions__button[data-review-action="reject"] {
+    border-color: #ffa8a8;
+    color: #991b1b;
+  }
+
+  .review-change-actions__button[data-review-action="reject"]:hover {
+    background: #fff0f0;
+  }
+
+  [data-type="changedText"] {
+    cursor: pointer;
+  }
+
+  [data-type="changedText" i][data-anno*='"action":"added"'],
+  [data-type="changedText" i][data-anno*='"action": "added"'] {
+    padding: 3px 0;
+    background-color: #e1f2e2;
+    box-decoration-break: clone;
+    color: #18541d;
+    -webkit-box-decoration-break: clone;
+  }
+
+  [data-type="changedText" i][data-anno*='"action":"deleted"'],
+  [data-type="changedText" i][data-anno*='"action": "deleted"'] {
+    color: #b02019;
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+  }
+
+  [data-type="changedText"]:hover {
+    outline: 2px solid rgb(30 77 183 / 32%);
+    outline-offset: 2px;
+  }
+
+  .lunar-review-actions-anchor {
+    position: relative;
+    left: -2px;
+    display: inline-block;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    vertical-align: middle;
+  }
+
+  .lunar-review-actions-anchor > .lunar-review-actions {
+    top: -32px;
+    left: 0;
+    pointer-events: none;
+  }
+
+  .lunar-review-actions-anchor:hover > .lunar-review-actions,
+  add:hover .lunar-review-actions,
+  del:hover .lunar-review-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+    visibility: visible;
+  }
+
+}

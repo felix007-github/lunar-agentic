@@ -1,0 +1,50 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "summary-request-1",
+  "conversationId": "conversation-1",
+  "documentId": "document-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "instruction": "Generate an English summary of the complete document.",
+  "allowedOperations": ["upsert_summary"],
+  "contextScope": "full-document",
+  "conversation": {
+    "exchanges": [],
+    "truncated": false
+  },
+  "context": {
+    "selection": {
+      "kind": "none"
+    },
+    "documentStructure": {
+      "version": "semantic-blocks/v1",
+      "blocks": [
+        {
+          "blockId": "block-1",
+          "kind": "heading",
+          "tagName": "h1",
+          "text": "Contract",
+          "level": 1
+        },
+        {
+          "blockId": "block-2",
+          "kind": "paragraph",
+          "tagName": "p",
+          "sectionPath": ["block-1"],
+          "text": "Alpha and Beta are defined terms."
+        }
+      ],
+      "truncated": false
+    },
+    "budget": {
+      "maxContentCharacters": 100000,
+      "usedContentCharacters": 41,
+      "truncated": false,
+      "omittedNearbyNodeCount": 0,
+      "truncatedSourceKeys": []
+    }
+  }
+}

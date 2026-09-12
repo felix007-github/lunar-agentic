@@ -1,0 +1,43 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "contract-format-request-1",
+  "conversationId": "contract-conversation-1",
+  "documentId": "contract-document-1",
+  "baseVersion": {
+    "generation": 3,
+    "revision": 12
+  },
+  "instruction": "把选中的文本加粗并设为斜体。",
+  "allowedOperations": ["replace_text", "format_selection", "insert_math"],
+  "contextScope": "surrounding",
+  "conversation": {
+    "exchanges": [],
+    "truncated": false
+  },
+  "context": {
+    "selection": {
+      "kind": "text",
+      "range": {
+        "sourceKey": "text-1",
+        "from": 6,
+        "to": 10,
+        "expectedText": "Beta"
+      }
+    },
+    "focusNode": {
+      "sourceKey": "paragraph-1",
+      "kind": "element",
+      "tagName": "p",
+      "text": "Alpha Beta Omega",
+      "html": "<p>Alpha Beta Omega</p>"
+    },
+    "budget": {
+      "maxContentCharacters": 32000,
+      "usedContentCharacters": 39,
+      "truncated": false,
+      "omittedNearbyNodeCount": 0,
+      "truncatedSourceKeys": []
+    }
+  }
+}

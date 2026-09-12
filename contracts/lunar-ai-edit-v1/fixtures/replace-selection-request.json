@@ -1,0 +1,42 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "request-multi-1",
+  "conversationId": "conversation-1",
+  "documentId": "document-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "instruction": "Make the selection concise.",
+  "allowedOperations": ["replace_selection"],
+  "context": {
+    "selection": {
+      "kind": "multi_text",
+      "target": {
+        "sourceUnitKey": "paragraph-1",
+        "ranges": [
+          {
+            "sourceKey": "text-1",
+            "from": 0,
+            "to": 6,
+            "expectedText": "Alpha "
+          },
+          {
+            "sourceKey": "text-2",
+            "from": 0,
+            "to": 4,
+            "expectedText": "Beta"
+          }
+        ],
+        "expectedText": "Alpha Beta"
+      }
+    },
+    "focusNode": {
+      "sourceKey": "paragraph-1",
+      "kind": "element",
+      "tagName": "p",
+      "html": "<p>Alpha <b>Beta</b></p>"
+    }
+  }
+}

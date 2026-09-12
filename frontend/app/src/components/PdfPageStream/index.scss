@@ -1,0 +1,115 @@
+.pdf-page-stream {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px 16px 12px;
+  scroll-behavior: smooth;
+}
+
+.pdf-page-document {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+
+  &:hover {
+    border-color: #8ea8ee;
+    box-shadow: 0 4px 14px rgb(15 23 42 / 10%);
+  }
+}
+
+.pdf-page-document--active {
+  border-color: #4263eb;
+  box-shadow: 0 0 0 3px rgb(66 99 235 / 14%);
+}
+
+.pdf-page-document__label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 8px;
+  color: #475467;
+  font-size: 18px;
+  font-weight: 650;
+  text-align: center;
+
+  &::before,
+  &::after {
+    height: 1px;
+    flex: 1;
+    background: #d0d5dd;
+    content: "";
+  }
+
+  span {
+    white-space: nowrap;
+  }
+
+  span + span::before {
+    margin-right: 8px;
+    color: #98a2b3;
+    content: "\00B7";
+  }
+}
+
+.pdf-page-document--active .pdf-page-document__label {
+  color: #2847b8;
+
+  &::before,
+  &::after {
+    background: #8ea8ee;
+  }
+}
+
+.pdf-page-document__canvas-frame {
+  position: relative;
+  width: 116%;
+  max-width: none;
+  margin-left: -8%;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.pdf-page-document__canvas-frame canvas {
+  display: block;
+  width: 100%;
+  height: 105%;
+  transform: translateY(-2.5%);
+}
+
+.pdf-page-document__canvas-status {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  color: #667085;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 1180px) {
+  .pdf-page-stream {
+    max-height: 720px;
+  }
+}

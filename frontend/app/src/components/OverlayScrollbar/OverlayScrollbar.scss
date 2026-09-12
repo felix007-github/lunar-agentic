@@ -1,0 +1,70 @@
+.app-overlay-scrollbar-host {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.app-overlay-scrollbar-host > wt-html-editor {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.app-overlay-scrollbar {
+  position: absolute;
+  z-index: 1001;
+  inset: 0;
+  pointer-events: none;
+}
+
+.app-overlay-scrollbar__rail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: 4px 0;
+  pointer-events: none;
+}
+
+.app-overlay-scrollbar__thumb {
+  position: absolute;
+  left: 50%;
+  display: block;
+  width: 7px;
+  box-sizing: border-box;
+  margin-left: -3.5px;
+  border-radius: 99px;
+  background: rgb(121 121 121 / 42%);
+  cursor: default;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.app-overlay-scrollbar__thumb:hover {
+  background: rgb(121 121 121 / 55%);
+}
+
+.app-overlay-scrollbar-native-hidden {
+  box-sizing: border-box;
+  overflow-y: auto !important;
+  scrollbar-gutter: auto !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.app-overlay-scrollbar-native-hidden::-webkit-scrollbar {
+  display: none;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-overlay-scrollbar__rail {
+    transition: none !important;
+  }
+}

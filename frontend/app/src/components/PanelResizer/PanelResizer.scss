@@ -1,0 +1,87 @@
+.panel-resizer {
+  position: relative;
+  z-index: 4;
+  width: 2px;
+  min-width: 2px;
+  height: 100%;
+  flex: 0 0 2px;
+  background: #fff;
+  border: 0;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  left: -2px;
+}
+
+.panel-resizer::before,
+.panel-resizer::after {
+  position: absolute;
+  content: "";
+}
+
+.panel-resizer::before {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: #dfe4eb;
+  transition: width 120ms ease, background-color 120ms ease;
+}
+
+.panel-resizer::after {
+  top: 50%;
+  left: 0px;
+  width: 6px;
+  height: 44px;
+  background: #315fcb;
+  border-radius: 999px;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.panel-resizer:hover::before,
+.panel-resizer:focus-visible::before,
+.panel-resizer--active::before {
+  width: 2px;
+  background: #315fcb;
+}
+
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+.panel-resizer--active::after {
+  opacity: 1;
+}
+
+.panel-resizer[aria-orientation="horizontal"] {
+  width: 100%;
+  min-width: 0;
+  height: 9px;
+  flex: 0 0 9px;
+  cursor: row-resize;
+}
+
+.panel-resizer[aria-orientation="horizontal"]::before {
+  top: 4px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 1px;
+  transition: height 120ms ease, background-color 120ms ease;
+}
+
+.panel-resizer[aria-orientation="horizontal"]::after {
+  top: 2px;
+  left: 50%;
+  width: 44px;
+  height: 5px;
+  transform: translateX(-50%);
+}
+
+.panel-resizer[aria-orientation="horizontal"]:hover::before,
+.panel-resizer[aria-orientation="horizontal"]:focus-visible::before,
+.panel-resizer[aria-orientation="horizontal"].panel-resizer--active::before {
+  width: auto;
+  height: 2px;
+}

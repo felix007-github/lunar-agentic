@@ -1,0 +1,361 @@
+# Redline
+
+Redline 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
+
+上游转换或批注服务生成包含 `<add>`、`<del>` 等修订标记的 HTML。审核人员可在
+Redline 中对照源 PDF，接受或拒绝每项修改建议，进行有针对性的手工编辑，并保存
+或下载审核后的 HTML。
+
+## 当前范围
+
+Redline 当前提供：
+
+- PDF 与 HTML 上传，并按内容去重。
+- 审核案例管理，将一个 PDF 与一个 HTML 文件配对。
+- PDF/HTML 联动审核工作区，支持页面导航和滚动同步。
+- 新增/删除高亮、变更计数、热力条导航及上一处/下一处变更导航。
+- 对修订标记执行接受或拒绝操作。
+- HTML 富文本和源码编辑，以及跨模式定位与显示。
+- 保存、删除、下载 PDF 和下载审核后 HTML 的完整流程。
+
+后端当前**不会**运行外部转换批注服务，只负责存储和提供 PDF/HTML 审核案例。
+前端 `/critic-review` 路由是本地数据流程与证据可视化，并非实时批注服务集成。
+
+## 工作流程
+
+```text
+源 PDF + 批注/转换 HTML
+                |
+                v
+          创建审核案例
+                |
+                v
+   对照 PDF 审核富文本/源码 HTML
+                |
+                v
+      接受/拒绝并手工编辑变更
+                |
+                v
+          保存或下载 HTML
+```
+
+下载最终 HTML 前，界面要求所有剩余 `<add>` 和 `<del>` 变更均已处理。
+
+## 仓库结构
+
+```text
+wukong-redline/
+|-- services/
+|   |-- core-service/                FastAPI 审核与文件存储 API
+|   `-- ai-service/                  Node.js AI 对话与编辑提案 API
+`-- frontend/                        pnpm + Turborepo 工作区
+    |-- app/                         React 审核应用
+    `-- packages/
+        |-- html-editor/             Stencil HTML 编辑器 Web Components
+        |-- components/              共享 UI Web Components
+        `-- icons/                   共享图标包
+```
+
+## 技术栈
+
+- Core 服务：Python 3.12+、FastAPI、SQLite、文件系统存储、uv。
+- AI 服务：Node.js 20+、TypeScript、Fastify、Zod，以及兼容 OpenAI 接口的
+  公司 AI Gateway Provider。
+- 可选的大文档检索：多语言 embedding（当前为 BGE-M3）、Qdrant 稠密检索、
+  MiniSearch BM25 词法检索和倒数排名融合（RRF）；分批索引上传通过 SSE 报告进度。
+- 前端应用：React、TypeScript、Vite、Redux Toolkit、Ant Design。
+- 编辑器包：基于 Stencil Web Components，并使用 CodeMirror 6 和 ProseMirror。
+- 工作区：pnpm 和 Turborepo。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    USER["审核人员"]
+
+    subgraph BROWSER["浏览器 / 前端 :5000"]
+        APP["React 审核应用"]
+        EDITOR["Lunar 编辑器<br/>SourceDocument 权威"]
+        APP --> EDITOR
+    end
+
+    subgraph CORE["Core 服务 :8000"]
+        CORE_API["FastAPI<br/>文件 + 审核案例"]
+        SQLITE[("SQLite 元数据")]
+        BLOBS[("PDF / HTML 文件")]
+        CORE_API --> SQLITE
+        CORE_API --> BLOBS
+    end
+
+    subgraph AI["AI 服务 :8001"]
+        AI_API["Fastify<br/>对话 + 检索 API"]
+        VALIDATION["Zod 协议校验<br/>可信目标绑定"]
+        LEXICAL["MiniSearch BM25"]
+        AI_API --> VALIDATION
+        AI_API --> LEXICAL
+    end
+
+    GATEWAY["兼容 OpenAI 接口的<br/>公司 AI Gateway"]
+    EMBEDDING["多语言 embedding<br/>BGE-M3"]
+    QDRANT[("Qdrant 稠密向量")]
+
+    USER --> APP
+    APP -->|"文件、案例、已保存 HTML"| CORE_API
+    EDITOR -->|"带版本的有界上下文"| AI_API
+    VALIDATION -->|"有界语义请求"| GATEWAY
+    GATEWAY -->|"不可信语义结果"| VALIDATION
+    VALIDATION -->|"提案或消息"| EDITOR
+    AI_API --> EMBEDDING --> QDRANT
+    QDRANT --> AI_API
+    LEXICAL --> AI_API
+    EDITOR -->|"复验、预览、接受、撤销"| EDITOR
+```
+
+权威边界：
+
+- Core 服务是审核案例元数据及 PDF/HTML 文件内容的持久化边界。
+- `HtmlEditorSession` / Lunar 持有当前 `SourceDocument`。AI 服务不会成为第二个
+  文档权威，也不会返回由模型选择的可执行源码坐标。
+- 检索仅用于缩小语义候选范围。浏览器依据当前文档版本重建精确候选，随后由
+  Lunar 校验并编译提案。
+- 模型 Provider、embedding 服务和 Qdrant 是可选的外部运行时依赖；依赖缺失
+  或状态过期时，系统会安全拒绝请求。
+
+## 编辑器架构图
+
+```mermaid
+flowchart TB
+    CALLER["业务调用方<br/>保存 / 模式切换 / 接受 / 拒绝"]
+
+    subgraph HOST["wt-html-editor：编辑器协调层"]
+        HTML_EDITOR["WtHtmlEditor"]
+        SESSION["HtmlEditorSession<br/>单一 source 权威"]
+        AUTH_SOURCE[("完整 HTML SourceDocument<br/>generation + revision")]
+        CHECKPOINTS["跨编辑器 Source 检查点<br/>源码模式撤销 / 重做边界"]
+
+        HTML_EDITOR --> SESSION
+        SESSION --> AUTH_SOURCE
+        SESSION --> CHECKPOINTS
+    end
+
+    subgraph RICH["wt-lunar-editor：Rich 编辑投影"]
+        LUNAR["WtLunarEditor<br/>接收 content + sourceVersion"]
+        PM_STATE["ProseMirror EditorState<br/>可见文档 + Selection"]
+        PM_TX["ProseMirror Transaction"]
+
+        subgraph COMPILE["Source Transaction 编译层"]
+            ROUTER["compileLunarSourceTransaction"]
+            UNIT_COMPILER["SourceUnit Compiler<br/>段落 / 标题 / 容器单元 / Math atom 局部规范化"]
+            RANGE_FALLBACK["Source Range Fallback<br/>source-only / review 内纯文本安全回退"]
+            REVIEW_COMPILER["Review Compiler<br/>remove / unwrap"]
+            STRUCT_COMPILER["Structural Compiler<br/>split / merge / paste / 跨块删除"]
+            SCOPED_PROJECTION["局部 Source 子树投影<br/>Stable Parent"]
+        end
+
+        SOURCE_STEP["SourceMutationStep<br/>forward / inverse mutation + 正反 SourceMap"]
+        REVIEW_STEP["ReviewOperationStep<br/>业务语义和精确 targets"]
+        PM_HISTORY["ProseMirror History<br/>Rich Undo / Redo"]
+
+        subgraph RICH_SOURCE["Rich Source 投影状态"]
+            SOURCE_PLUGIN["Source Map Plugin"]
+            BODY_SOURCE[("Body SourceDocument 投影<br/>继承同一 generation/revision")]
+            SOURCE_MAP["LunarSourceMap<br/>element ranges + text spans"]
+            STATUS["同步状态<br/>已同步 / 未跟踪 / 冲突"]
+        end
+
+        LUNAR --> PM_STATE
+        PM_STATE --> PM_TX
+        PM_TX --> ROUTER
+
+        ROUTER --> UNIT_COMPILER
+        ROUTER -. "unsupported fallback" .-> RANGE_FALLBACK
+        ROUTER --> REVIEW_COMPILER
+        ROUTER --> STRUCT_COMPILER
+        REVIEW_STEP --> REVIEW_COMPILER
+
+        UNIT_COMPILER --> SCOPED_PROJECTION
+        RANGE_FALLBACK --> SOURCE_STEP
+        REVIEW_COMPILER --> SOURCE_STEP
+        STRUCT_COMPILER --> SCOPED_PROJECTION
+        SCOPED_PROJECTION --> SOURCE_STEP
+
+        SOURCE_STEP --> SOURCE_PLUGIN
+        SOURCE_STEP --> PM_HISTORY
+        PM_TX --> PM_HISTORY
+
+        SOURCE_PLUGIN --> BODY_SOURCE
+        SOURCE_PLUGIN --> SOURCE_MAP
+        SOURCE_PLUGIN --> STATUS
+
+        SOURCE_MAP -. "source key / 兼容 text span 定位" .-> ROUTER
+        BODY_SOURCE -. "mutation 前置校验" .-> ROUTER
+
+        PM_TX -- "SourceUnit 普通输入<br/>追加惰性 position map" --> SOURCE_MAP
+        SCOPED_PROJECTION -- "只追加受影响子树 overlay" --> SOURCE_MAP
+    end
+
+    subgraph CODE["wt-code-editor：Code 投影"]
+        CODE_EDITOR["CodeMirror HTML 编辑器"]
+        FORMATTER["HTML Formatter<br/>仅格式化显示或显式提交"]
+        CODE_HISTORY["CodeMirror 本地历史"]
+
+        CODE_EDITOR --> FORMATTER
+        CODE_EDITOR --> CODE_HISTORY
+    end
+
+    CALLER --> HTML_EDITOR
+
+    AUTH_SOURCE -- "body projection + sourceVersion" --> LUNAR
+    LUNAR -- "getSourceCommit()<br/>html + generation + revision" --> SESSION
+
+    AUTH_SOURCE -- "完整、无损 HTML" --> CODE_EDITOR
+    CODE_EDITOR -- "Code commit<br/>重新解析完整文档" --> SESSION
+
+    SESSION -- "采纳 Rich revision<br/>替换完整文档 body" --> AUTH_SOURCE
+    SESSION -- "Code/Reset/Checkpoint<br/>开启新 generation" --> AUTH_SOURCE
+
+    STATUS -- "sourceStateChange" --> HTML_EDITOR
+    STATUS -- "导出失败" --> HTML_EDITOR
+    CHECKPOINTS -- "sourceCheckpointChange" --> HTML_EDITOR
+
+    AUTH_SOURCE -- "最终保存 HTML" --> CALLER
+```
+
+架构约束：
+
+- `HtmlEditorSession` 中的完整 `SourceDocument` 是唯一权威源。
+- Rich 内部的 `SourceDocument` 是可编辑投影，不是第二个权威源。
+- Host 和 Rich 使用同一套 `generation + revision` 协议，旧 generation 的提交会被拒绝。
+- 单个段落、标题、直接承载内联内容的列表项/表格单元格或 Math atom 内，普通 transaction 优先按 SourceUnit 编译；整个被编辑单元允许规范化，未编辑单元继续复用原始 HTML。`li` / `td` / `th` 为满足 ProseMirror schema 而生成的 paragraph 只存在于投影层，不会写回 HTML。Review accept/reject 继续由专用编译器负责，page marker 不作为可编辑 SourceUnit。
+- 含 HTML comment 等 PM 无法表达的 source-only 内容，或 review wrapper 内无法安全归属 SourceUnit 的纯文本编辑，会进入窄范围 `Source Range Fallback`：只修改一个 exact SourceTextNode，随后重投影并要求新 PM Doc 与 transaction 结果完全相等；不再维护字符级 `projectionChanges` 第二状态。
+- `SourceTextNode` 只保留连续 `value`、`originalValue` 和整体 `sourceRange`，不再保存 source/inserted 字符 pieces。未编辑节点与 Undo 恢复后的节点直接复用原始 HTML 切片；被编辑文本节点按确定性 HTML 规则规范化。
+- SourceUnit 普通编辑使用惰性 position maps 和小型 subtree overlay：基础 ranges/text spans 保持结构共享，只在查询、源码范围回退或复杂结构路径需要绝对坐标时物化；连续 overlay 达到阈值后会主动压平。
+- `SourceDocument.nodes` 使用有界 persistent overlay：一次普通编辑只记录本次替换/删除的少量 key，不再 `new Map()` 复制全量节点索引；overlay 达到 64 层前会压平。局部 SourceMap 构建也只遍历临时 root 下可达子树。
+- 结构 transaction 只重新投影并合并受影响的 stable-parent 子树。
+- ProseMirror 文档变化和 `SourceMutationStep` 位于同一个历史事件中。
+
+## `wt-lunar-editor` 当前问题
+
+目前 source-aware 主链路已经可以工作，现有单元测试也全部通过，但编辑器
+仍然存在以下问题和风险：
+
+| 严重程度 | 问题 | 影响 |
+|---|---|---|
+| 高 | 缺少真实生产文档与浏览器堆内存数据 | 已有固定 1000/300 段合成基准和结构规模断言，但仍缺少真实法律文档在目标浏览器中的解析、IME 输入、粘贴、Accept/Reject、模式切换、导出耗时和 heap snapshot。 |
+| 中 | 源码范围回退/复杂结构路径仍会重建或物化完整 SourceMap | SourceUnit 普通输入已不再逐项映射或复制完整 binding 数组；但 review 内直接文字、source-only 内容会做一次完整重投影，复杂结构操作也可能物化全图，代价已集中到稀有安全路径。 |
+| 高 | source parent 查询存在重复遍历 | `findSourceParentKey()` 会从根节点遍历 source tree。结构编辑中可能多次调用，文档越大，重复查找成本越明显。 |
+| 中 | Rich history 的产品级内存上限仍未定义 | nodes/map 已结构共享且 overlay 有 64 层上限，普通历史不再复制全量节点/映射数组；但长会话可保留 inverse 所需旧节点，仍需结合产品 history depth 和真实 heap snapshot 定上限。 |
+| 高 | 畸形 HTML 的处理边界不明确 | `parse5` 会自动修复部分畸形 HTML，但目前没有明确区分哪些修复可以安全进入 Rich 编辑、哪些情况必须阻止导出、哪些情况只能在 Code 模式修复。 |
+| 中 | `structural-compiler.ts` 复杂度过高 | 一个文件同时负责影响范围识别、source identity 分配、PM 序列化、SourceNode 导入、投影协调、source map 更新和 selection 恢复，修改任何结构编辑逻辑时都容易引入连锁回归。 |
+| 中 | Review 操作仍可能触发整文档投影 | Accept/Reject 已经有精确的 `remove`/`unwrap` source target，但校验结果时仍可能投影完整 SourceDocument，大文档中的局部 review 操作成本偏高。 |
+| 中 | 缺少属性测试和 fuzz 测试 | 现有测试主要覆盖已知案例，无法充分覆盖 entity 边界、复杂 mutation 顺序、parser recovery、inverse 组合和随机结构编辑。 |
+| 中 | 缺少真实浏览器编辑回归 | 当前 spec 无法完整覆盖中文 IME、原生粘贴/拖放、浏览器 selection、MathLive focus、滚动恢复和跨编辑器历史快捷键等真实交互。 |
+| 中 | source 诊断信息不够细 | 目前可以知道 source 进入 `untracked` 或 `conflict`，但缺少编译路径、受影响父节点、投影规模和耗时等信息，生产环境中定位慢操作或偶发冲突比较困难。 |
+| 中 | SourceNode 清理策略尚未覆盖结构/review 路径 | SourceUnit canonical subtree 已删除本次替换产生的不可达旧节点，但 structural/review 路径仍缺少统一回收策略。 |
+| 低 | 当前基准与历史快照并存 | RFC/Progress 保留阶段设计和当时测试证据，可能包含后来被替代的限制或数量；当前 AI 能力以 canonical 能力清单为准，Source 主链路以本 README 和 SourceUnit 迁移结果为准。 |
+| 低 | Stencil 测试运行器已经弃用 | 当前集成 Jest 的 `--spec/--e2e` 会在 Stencil 5 被移除，后续升级前必须迁移测试基础设施。 |
+| 限制 | 当前架构不支持多人协同编辑 | `SourceMutationStep` 和 source key 面向单个本地 session，没有远端 operation rebase、共享稳定 identity 和冲突归属协议，不能直接用于多人实时协作。 |
+
+## 固定规模性能基准
+
+`html-editor` 的测试统一放在 `frontend/packages/html-editor/src/__tests__/`，并按 `wt-lunar-editor/source`、`review`、`math`、`wt-html-editor` 和 `utils` 分类。
+
+命令：`pnpm exec stencil test -- --spec --runInBand --forceExit src/__tests__/wt-lunar-editor/source/source-performance.spec.ts`
+
+2026-08-14 同一轮本地运行结果：
+
+| 场景 | 固定规模 | 本轮耗时 | 稳定结构断言 |
+|---|---:|---:|---|
+| 初始化 | 1000 paragraphs | 711.48 ms | 2001 SourceNodes、1000 element ranges、3000 text spans |
+| P4 智能全文候选构建 | 1000 paragraphs / 1000 candidates | 292.09 ms | 一次性索引 SourceMap，候选按源码顺序生成，无逐节点全表扫描 |
+| 编辑最后一个 SourceUnit | 1000 paragraphs | 22.53 ms | node overlay depth 1、仅 4 个 node changes、1 个 map overlay、基础 ranges/spans 数组同引用 |
+| Source Range Fallback | 300 paragraphs | 93.87 ms | 明确重建 300 element ranges / 899 text spans |
+| Structural join | 300 paragraphs | 25.25 ms | Source 保持 synchronized、node overlay depth 1 |
+| Undo + Redo | 1000 paragraphs | 6.11 ms | 正反 map 复用、最终 node overlay depth 3 |
+
+毫秒值受机器和并发负载影响，测试使用宽松的 30 秒防退化阈值；真正稳定的性能合同是变更条目数量、数组引用复用和 overlay 深度，而不是某个单次毫秒数字。
+
+基准方法、复杂度变化和后续真实浏览器验证项见 [`docs/LUNAR_SOURCE_PERFORMANCE.md`](docs/LUNAR_SOURCE_PERFORMANCE.md)。
+
+## 开发与启动
+
+克隆仓库后安装 pre-commit hook：
+
+```bash
+uvx pre-commit install
+```
+
+提交时会检查常见文件问题，对暂存的 Core 服务 Python 文件运行 Ruff，对暂存的
+前端 App JavaScript 或 TypeScript 文件运行 ESLint，并按变更范围检查
+`html-editor`、`components`、`icons` 组件包及 AI Service。手动检查整个仓库：
+
+```bash
+uvx pre-commit run --all-files
+```
+
+启动 Core 服务：
+
+```bash
+cd services/core-service
+uv sync
+uv run core
+```
+
+API 地址为 `http://127.0.0.1:8000`，Swagger 文档地址为
+`http://127.0.0.1:8000/docs`。
+
+在另一个终端启动前端工作区：
+
+```bash
+cd frontend
+pnpm install
+pnpm dev
+```
+
+审核应用地址为 `http://localhost:5000`。
+
+如需使用 `/html-detail/:id` 的 AI 编辑流程，请在第三个终端启动开发环境 AI 服务：
+
+```bash
+cd services/ai-service
+pnpm install
+pnpm dev
+```
+
+前端从 `frontend/app/.env.development` 读取 `VITE_AI_EDITOR_ENDPOINT`，产品代码
+没有端点回退。AI 服务从 Git 忽略的 `services/ai-service/.env` 加载完整本地运行时
+配置，可从 `.env.example` 开始配置。设置 `AI_PROVIDER=gateway`，并提供 Gateway
+端点、tenant key、模型、超时及重试参数，即可使用兼容 OpenAI 接口的公司
+AI Gateway。AI 服务只负责生成编辑提案；Lunar 始终是 SourceDocument 权威，
+并在应用提案前完成校验。
+
+跨运行时 `lunar-ai-edit/v1` 兼容性清单及已接受的 request/proposal fixtures 位于
+`contracts/lunar-ai-edit-v1`。前端与 AI 服务测试共同使用这些文件，防止协议常量
+和 wire 数据结构静默漂移。
+
+AI 编辑器当前支持的用户意图、固定 operation、选区权限、安全边界和明确不支持
+范围统一维护在
+[`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](docs/LUNAR_AI_EDITOR_CAPABILITIES.md)。
+根 README 不再复制各 P 阶段的能力状态；RFC 只保留设计决策，Progress 只保留阶段
+证据，协议和 Service README 分别负责实现及运行细节。
+
+仅开发编辑器包和应用时，应同时保持以下两个 watch 任务运行，确保 React 包装层
+使用最新的 Stencil 构建结果：
+
+```bash
+pnpm dev:html-editor
+pnpm dev:app
+```
+
+## 文档导航
+
+- [系统与服务架构状态](docs/SERVICES_ARCHITECTURE_PROGRESS.md)
+- [AI 编辑能力清单（当前能力唯一总入口）](docs/LUNAR_AI_EDITOR_CAPABILITIES.md)
+- [编辑器源码与数据流](LUNAR_EDITOR_DATA_FLOW.md)
+- [Source 引擎性能基准](docs/LUNAR_SOURCE_PERFORMANCE.md)
+- [服务总览](services/README.md)
+- [Core 服务](services/core-service/README.md)
+- [AI 服务](services/ai-service/README.md)
+- [前端工作区](frontend/README.md)
+- [审核应用](frontend/app/README.md)
+- [HTML 编辑器包](frontend/packages/html-editor/README.md)

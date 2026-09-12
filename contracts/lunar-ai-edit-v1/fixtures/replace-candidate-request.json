@@ -1,0 +1,56 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "candidate-request-1",
+  "conversationId": "conversation-1",
+  "documentId": "document-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "instruction": "Shorten the paragraph about Beta.",
+  "allowedOperations": ["replace_text"],
+  "contextScope": "full-document",
+  "conversation": {
+    "exchanges": [],
+    "truncated": false
+  },
+  "context": {
+    "selection": {
+      "kind": "none"
+    },
+    "editCandidates": [
+      {
+        "candidateId": "candidate-1",
+        "tagName": "p",
+        "text": "Alpha",
+        "target": {
+          "sourceKey": "text-1",
+          "from": 0,
+          "to": 5,
+          "expectedText": "Alpha"
+        }
+      },
+      {
+        "candidateId": "candidate-2",
+        "tagName": "p",
+        "text": "Beta has a long explanation.",
+        "blockText": "Definition: Beta has a long explanation.",
+        "target": {
+          "sourceKey": "text-2",
+          "from": 0,
+          "to": 28,
+          "expectedText": "Beta has a long explanation."
+        }
+      }
+    ],
+    "editCandidatesTruncated": false,
+    "budget": {
+      "maxContentCharacters": 100000,
+      "usedContentCharacters": 73,
+      "truncated": false,
+      "omittedNearbyNodeCount": 0,
+      "truncatedSourceKeys": []
+    }
+  }
+}

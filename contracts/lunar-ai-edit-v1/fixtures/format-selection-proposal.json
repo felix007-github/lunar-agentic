@@ -1,0 +1,25 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "contract-format-request-1",
+  "proposalId": "contract-format-proposal-1",
+  "baseVersion": {
+    "generation": 3,
+    "revision": 12
+  },
+  "summary": "将选中文字加粗并设为斜体。",
+  "operations": [
+    {
+      "operationId": "contract-format-operation-1",
+      "type": "format_selection",
+      "target": {
+        "sourceKey": "text-1",
+        "from": 6,
+        "to": 10,
+        "expectedText": "Beta"
+      },
+      "addTags": ["b", "i"],
+      "removeTags": []
+    }
+  ]
+}

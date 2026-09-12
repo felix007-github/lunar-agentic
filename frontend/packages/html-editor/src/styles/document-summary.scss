@@ -1,0 +1,37 @@
+.lunar-editor__document {
+  .document-summary[data-content-type='ai-summary'] {
+    box-sizing: border-box;
+    margin: 0 0 24px;
+    padding: 18px 20px;
+    border: 1px solid #cbd8f4;
+    border-left: 4px solid #315fcb;
+    border-radius: 8px;
+    background: #f7f9ff;
+  }
+
+  .document-summary__title {
+    margin: 0 0 10px;
+    color: #203d83;
+    font-size: 20px;
+  }
+
+  .document-summary__overview {
+    margin: 0 0 12px;
+    line-height: 1.65;
+  }
+
+  .document-summary__key-points-title {
+    margin: 0 0 6px;
+    color: #344054;
+    font-size: 14px;
+  }
+
+  .document-summary__key-points {
+    margin: 0;
+    padding-left: 22px;
+  }
+
+  .document-summary__key-points > li > p {
+    margin: 6px 0;
+  }
+}

@@ -1,0 +1,167 @@
+.assistant-panel {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  background: #fff;
+}
+
+.assistant-panel__header {
+  display: flex;
+  z-index: 2;
+  min-height: 52px;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1;
+  grid-row: 1;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid #ececf0;
+}
+
+.assistant-panel__identity {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: #9b51ff;
+  font-size: 25px;
+  line-height: 1;
+}
+
+.assistant-panel__title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.assistant-panel__title strong {
+  overflow: hidden;
+  color: #1e1c24;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-panel__title small {
+  overflow: hidden;
+  color: #667085;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-panel__header-extra {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.assistant-panel__switcher {
+  display: inline-flex;
+  min-width: 0;
+  padding: 3px;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  background: #f2f4f7;
+  border-radius: 10px;
+}
+
+.assistant-panel__switcher button {
+  display: inline-flex;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #667085;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.assistant-panel__switcher button:hover,
+.assistant-panel__switcher button:focus-visible {
+  color: #6941c6;
+  outline: none;
+}
+
+.assistant-panel__switcher button:focus-visible {
+  box-shadow: 0 0 0 2px rgb(155 81 255 / 24%);
+}
+
+.assistant-panel__switcher .assistant-panel__switch--active {
+  color: #6941c6;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
+}
+
+.assistant-panel__switcher small {
+  padding: 2px 5px;
+  color: inherit;
+  background: rgb(105 65 198 / 9%);
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.assistant-panel__panels {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  grid-column: 1;
+  grid-row: 2;
+  overflow: hidden;
+}
+
+.assistant-panel__panel {
+  position: absolute;
+  display: flex;
+  visibility: hidden;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 180ms ease,
+    visibility 0s linear 180ms;
+  inset: 0;
+}
+
+.assistant-panel__panel--chat {
+  transform: translateX(-18px);
+}
+
+.assistant-panel__panel--secondary {
+  transform: translateX(18px);
+}
+
+.assistant-panel__panels[data-active-panel="chat"]
+  .assistant-panel__panel--chat,
+.assistant-panel__panels[data-active-panel="secondary"]
+  .assistant-panel__panel--secondary {
+  visibility: visible;
+  z-index: 1;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+  transition-delay: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-panel__panel,
+  .assistant-panel__switcher button {
+    transition: none;
+  }
+}

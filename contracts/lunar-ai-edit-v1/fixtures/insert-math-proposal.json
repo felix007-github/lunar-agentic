@@ -1,0 +1,28 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "request-insert-math-1",
+  "proposalId": "proposal-insert-math-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "summary": "Insert an inline formula before the selected word.",
+  "operations": [
+    {
+      "operationId": "operation-insert-math-1",
+      "type": "insert_math",
+      "target": {
+        "anchor": {
+          "sourceKey": "text-1",
+          "from": 6,
+          "to": 10,
+          "expectedText": "Beta"
+        },
+        "placement": "before",
+        "display": "inline"
+      },
+      "value": "\\frac{x^2+1}{x-1}+\\sqrt{x^2+4}"
+    }
+  ]
+}

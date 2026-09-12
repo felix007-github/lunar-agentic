@@ -1,0 +1,40 @@
+# Lunar AI Edit v1 跨运行时契约
+
+这里是 Lunar 编辑器前端和 `services/ai-service` 之间的兼容性边界。
+
+> 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+
+- `contract.json` 记录协议版本、offset 单位、支持的 operation、上下文范围和预算；
+- `fixtures/replace-text-*` 覆盖单个 SourceTextNode 替换；
+- `fixtures/format-selection-*` 覆盖为可信文字范围添加或移除一组受限安全 inline 标签；运行时允许多个互不重叠的 `format_selection` 组成纯格式原子批次；
+- `fixtures/wrap-selection-*` 仅覆盖旧 v1 客户端的 deprecated 单标签添加别名；新客户端不得再广告该 operation；
+- `fixtures/replace-selection-*` 覆盖 P2 同一 SourceUnit 内跨 inline 文本替换；
+- `fixtures/replace-block-range-*` 覆盖 P3 同父级连续段落/标题替换；
+- `fixtures/set-math-latex-*` 覆盖选区内单个公式节点的结构化 LaTeX 修改；
+- `fixtures/insert-math-*` 覆盖相对单文本选区前/后插入一个行内公式；
+- `fixtures/upsert-summary-*` 覆盖以完整 `semantic-blocks/v1` 阅读结构生成摘要，并用固定模板在文首插入或更新；该请求不携带 edit candidate 或源码 target；
+- `fixtures/replace-candidate-request.json` 覆盖 P4 无选区全文候选定位；
+- 请求 fixture 必须通过 AI Service 的 Zod 校验；
+- proposal fixture 必须同时通过 AI Service 和 Lunar 编辑器校验。
+
+这些文件不能代替运行时校验。AI Service 仍会校验所有请求，Lunar 仍把返回的 proposal 当成不可信输入。v1 的可选字段和 operation 采用 additive union 演进，旧客户端保持可解析；当前 wire operation 以 `contract.json` 为准，用户能力及选择权限以统一能力清单为准。模型内部语义输出不是 wire operation，必须先由 AI Service 绑定请求中的可信 target。
+
+`documentStructure` 是 additive 的只读上下文字段，版本固定为
+`semantic-blocks/v1`。它通过 request-local block 关系表达阅读结构，不包含 SourceMap
+坐标或 HTML；摘要只有在结构非空且 `truncated=false` 时才允许生成。旧客户端的完整
+未裁剪候选摘要路径继续可解析，但新摘要 fixture 以语义结构为基准。
+
+大文档摘要使用 additive 的 `requestMode: summary-chunk | summary-reduce`。Map 请求
+携带一个完整、未裁剪的语义分块及其有序编号；Reduce 请求不再携带正文结构，只携带
+全部有序 `documentSummaryParts`。每个模型请求仍不超过 100K 内容预算，Map 目标为
+约 60K 正文字符，最多 64 块。缺块、重复、乱序、版本变化或预算超限均 fail closed。
+
+`wrap_selection` 是 wire-only 的 deprecated 兼容别名，模型不会输出它。仅当旧请求只允许 `wrap_selection`，且新模型语义恰好是添加一个安全标签、没有任何移除时，AI Service 才下转换为旧 proposal；组合添加或移除格式无法无损下转换，会返回升级提示。
+
+`format_selection` 可以在同一 proposal 中出现多次，但这一批必须全部是 `format_selection`，并且所有基准文档范围互不重叠。编辑器按范围倒序构造一个事务，任一目标无效时整批拒绝。
+
+请求可选携带 additive 的 `requestMode: scope-resolution`。该请求复用同一传输端点，但模型只做选区/全文的语义判断；响应为 `kind: scope-resolution` 与 `scope: selection | document`，不能携带 proposal 或源码坐标。App 仅在存在非空选区时执行这一步，判定为全文后再构建 `selection:none` 的正式编辑请求。
+
+全文字面格式化不新增 wire operation。AI Service 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
+
+修改 wire protocol 时，必须在同一次变更中更新 manifest、fixtures、前后端 validator 和契约测试。

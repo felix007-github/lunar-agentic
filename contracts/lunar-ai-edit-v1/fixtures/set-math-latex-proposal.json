@@ -1,0 +1,24 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "request-math-1",
+  "proposalId": "proposal-math-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "summary": "Correct the selected formula.",
+  "operations": [
+    {
+      "operationId": "operation-math-1",
+      "type": "set_math_latex",
+      "target": {
+        "sourceKey": "formula-1",
+        "expectedTagName": "span",
+        "expectedDisplay": "inline",
+        "expectedLatex": "x^2"
+      },
+      "value": "x^3"
+    }
+  ]
+}

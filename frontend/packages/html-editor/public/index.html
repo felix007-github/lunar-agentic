@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Editor Tool Preview</title>
+    <link rel="stylesheet" href="/build/lpcp-html-editor.css" />
+    <link rel="stylesheet" href="/index.css" />
+    <script type="module" src="/build/lpcp-html-editor.esm.js"></script>
+    <script nomodule src="/build/lpcp-html-editor.js"></script>
+  </head>
+  <body>
+    <main class="app">
+      <header class="toolbar">
+        <div class="title">
+          <h1>Editor Tool Preview</h1>
+          <span>Code and wt-html-editor (Lunar) side by side</span>
+        </div>
+        <div class="actions">
+          <button id="loadTestHtml" type="button">Load test.html</button>
+          <button id="formatCode" type="button">Format Code</button>
+          <button id="codeToRich" class="primary" type="button">Code to Rich</button>
+          <button id="richToCode" type="button">Rich to Code</button>
+          <button id="showRich" type="button">Show Rich</button>
+          <button id="showRaw" type="button">Show Raw</button>
+        </div>
+      </header>
+
+      <section class="metadata" aria-label="HTML metadata">
+        <div class="metadata__item">
+          <span class="metadata__label">Document ID</span>
+          <span id="docIdValue" class="metadata__value">-</span>
+        </div>
+        <div class="metadata__item">
+          <span class="metadata__label">Annotation</span>
+          <span id="annotationValue" class="metadata__value">-</span>
+        </div>
+        <div class="metadata__item">
+          <span class="metadata__label">Sections</span>
+          <span id="sectionValue" class="metadata__value">-</span>
+        </div>
+        <div class="metadata__item">
+          <span class="metadata__label">Source</span>
+          <span id="sourceValue" class="metadata__value">test.html</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="Editor preview workspace">
+        <article class="pane">
+          <div class="pane__header">
+            <h2>Code</h2>
+            <span id="codeStatus" class="status">HTML</span>
+          </div>
+          <div class="editor-frame">
+            <wt-code-editor id="codeEditor"></wt-code-editor>
+          </div>
+        </article>
+
+        <article class="pane">
+          <div class="pane__header">
+            <h2>Lunar</h2>
+            <span id="richStatus" class="status">ProseMirror preview</span>
+          </div>
+          <div class="editor-frame">
+            <wt-html-editor id="richEditor"></wt-html-editor>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <script src="/index.js"></script>
+  </body>
+</html>

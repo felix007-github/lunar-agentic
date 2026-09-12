@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ES2020",
+    "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@lpcp/html-editor": ["dist/types/components.d.ts"],
+      "@lpcp/html-editor/loader": ["loader/index.d.ts"],
+      "@lpcp/html-editor/dist/components": ["dist/components/index.d.ts"],
+      "@lpcp/html-editor/dist/components/*": ["dist/components/*"],
+      "@lpcp/html-editor/core": ["dist/types/index.d.ts"]
+    },
+    "declaration": true,
+    "rootDir": "./output/generated/vue",
+    "outDir": "./output/vue",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "lib": ["ES2020", "DOM"]
+  },
+  "include": ["output/generated/vue/**/*.ts", "src/shims.d.ts"],
+  "exclude": ["node_modules"]
+}

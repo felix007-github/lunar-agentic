@@ -1,0 +1,30 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "request-insert-math-1",
+  "conversationId": "conversation-1",
+  "documentId": "document-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "instruction": "Insert the formula before the selected word.",
+  "allowedOperations": ["replace_text", "insert_math"],
+  "context": {
+    "selection": {
+      "kind": "text",
+      "range": {
+        "sourceKey": "text-1",
+        "from": 6,
+        "to": 10,
+        "expectedText": "Beta"
+      }
+    },
+    "focusNode": {
+      "sourceKey": "paragraph-1",
+      "kind": "element",
+      "tagName": "p",
+      "html": "<p>Alpha Beta</p>"
+    }
+  }
+}

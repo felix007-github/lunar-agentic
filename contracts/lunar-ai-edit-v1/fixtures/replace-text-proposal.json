@@ -1,0 +1,24 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "contract-request-1",
+  "proposalId": "contract-proposal-1",
+  "baseVersion": {
+    "generation": 3,
+    "revision": 12
+  },
+  "summary": "Replace the selected word.",
+  "operations": [
+    {
+      "operationId": "contract-operation-1",
+      "type": "replace_text",
+      "target": {
+        "sourceKey": "text-1",
+        "from": 6,
+        "to": 10,
+        "expectedText": "Beta"
+      },
+      "value": "Gamma"
+    }
+  ]
+}

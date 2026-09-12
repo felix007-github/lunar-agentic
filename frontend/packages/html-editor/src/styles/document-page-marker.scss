@@ -1,0 +1,60 @@
+.lunar-editor__document {
+  .html-page-marker {
+    display: flex;
+    min-height: 30px;
+    align-items: center;
+    gap: 12px;
+    margin: 15px 0;
+    color: #475467;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 24px;
+    text-align: center;
+    transition: color 0.16s ease, transform 0.16s ease;
+  }
+
+  .html-page-marker::before,
+  .html-page-marker::after {
+    height: 1px;
+    flex: 1;
+    background: linear-gradient(90deg, transparent, #cfd8e3);
+    content: "";
+  }
+
+  .html-page-marker::after {
+    background: linear-gradient(90deg, #cfd8e3, transparent);
+  }
+
+  .html-page-marker--active,
+  .html-page-marker:hover {
+    color: #1d4ed8;
+  }
+
+  .html-page-marker:hover {
+    transform: translateY(-1px);
+  }
+
+  .html-page-marker--active::before,
+  .html-page-marker--active::after {
+    background: linear-gradient(90deg, transparent, #7aa2f7);
+  }
+
+  .html-page-marker--active::after {
+    background: linear-gradient(90deg, #7aa2f7, transparent);
+  }
+
+  .html-page-section {
+    border-left: 2px solid transparent;
+  }
+
+  .html-page-section--active:not(.html-page-marker) {
+    border-left-color: #4263eb;
+  }
+}
+
+.lunar-editor-host:not(.lunar-editor-host--show-page-markers) {
+  .lunar-editor__document .html-page-marker {
+    display: none;
+  }
+}

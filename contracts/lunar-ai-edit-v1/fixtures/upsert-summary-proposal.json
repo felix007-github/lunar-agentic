@@ -1,0 +1,26 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "summary-request-1",
+  "proposalId": "summary-proposal-1",
+  "baseVersion": {
+    "generation": 2,
+    "revision": 7
+  },
+  "summary": "Generate or update the document summary.",
+  "operations": [
+    {
+      "operationId": "summary-operation-1",
+      "type": "upsert_summary",
+      "templateId": "document-summary-v1",
+      "value": {
+        "title": "Content Summary",
+        "overview": "This document defines Alpha and Beta.",
+        "keyPoints": [
+          "The document concerns a contract.",
+          "Alpha and Beta are defined terms."
+        ]
+      }
+    }
+  ]
+}

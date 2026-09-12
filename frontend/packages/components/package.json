@@ -1,0 +1,89 @@
+{
+  "name": "@lpcp/components",
+  "version": "0.0.1",
+  "description": "Stencil Component Starter",
+  "main": "dist/index.cjs.js",
+  "module": "dist/index.js",
+  "types": "dist/types/index.d.ts",
+  "collection": "dist/collection/collection-manifest.json",
+  "collection:main": "dist/collection/index.js",
+  "unpkg": "dist/lpcp-components/lpcp-components.esm.js",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/lpcp-components/lpcp-components.esm.js",
+      "require": "./dist/cjs/lpcp-components.cjs.js"
+    },
+    "./core": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/cjs/index.cjs.js"
+    },
+    "./react": {
+      "import": "./output/react/index.js",
+      "require": "./output/react-cjs/index.js",
+      "types": "./output/react/index.d.ts"
+    },
+    "./vue": {
+      "import": "./output/vue/index.js",
+      "require": "./output/vue-cjs/index.js",
+      "types": "./output/vue/index.d.ts"
+    },
+    "./loader": {
+      "import": "./loader/index.js",
+      "require": "./loader/index.cjs.js",
+      "types": "./loader/index.d.ts"
+    },
+    "./dist/components": {
+      "types": "./dist/components/index.d.ts",
+      "import": "./dist/components/index.js",
+      "require": "./dist/components/index.js"
+    },
+    "./dist/components/*": "./dist/components/*",
+    "./dist/lpcp-components.css": "./dist/lpcp-components/lpcp-components.css"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stenciljs/component-starter.git"
+  },
+  "files": [
+    "dist/",
+    "loader/",
+    "output/"
+  ],
+  "scripts": {
+    "dev": "pnpm --filter @lpcp/icons build && stencil build --watch --serve",
+    "build": "pnpm run build:stencil && pnpm run build:react && pnpm run build:vue",
+    "build:stencil": "pnpm --filter @lpcp/icons build && stencil build",
+    "build:vue": "tsc -p tsconfig.vue.json && tsc -p tsconfig.vue.cjs.json",
+    "build:react": "tsc -p tsconfig.react.json && tsc -p tsconfig.react.cjs.json",
+    "start": "stencil build --dev --watch --serve",
+    "test": "stencil test --spec --e2e",
+    "test.watch": "stencil test --spec --e2e --watchAll",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "echo \"lint is not configured for packages/components yet\"",
+    "clean": "node ../../scripts/tasks.cjs clean",
+    "generate": "stencil generate"
+  },
+  "dependencies": {
+    "@lpcp/icons": "workspace:^",
+    "@stencil/react-output-target": "catalog:",
+    "@stencil/vue-output-target": "catalog:"
+  },
+  "devDependencies": {
+    "@stencil/core": "catalog:",
+    "@stencil/sass": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jest": "catalog:",
+    "jest-cli": "catalog:",
+    "puppeteer": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vue": "catalog:"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,35 @@
+name: wukong-redline-retrieval
+
+services:
+  embedding:
+    # 1.6 uses CUDA 12.2 and is compatible with the server's NVIDIA 535 driver.
+    # Newer 1.9 images require CUDA 12.9 and cannot start on this host.
+    image: ghcr.io/huggingface/text-embeddings-inference:turing-1.6@sha256:61d09e44ca6467f325d1c66c01f492a74adc31876653c42532bff895b200d66f
+    restart: unless-stopped
+    command:
+      - --model-id
+      - /data/models--BAAI--bge-m3/snapshots/5617a9f61b028005a4858fdac845db406aefb181
+    environment:
+      HF_ENDPOINT: https://hf-mirror.com
+      HF_HUB_OFFLINE: "1"
+      AUTO_TRUNCATE: "true"
+      MAX_CLIENT_BATCH_SIZE: "64"
+    ports:
+      - "127.0.0.1:18080:80"
+    volumes:
+      - ./data/tei:/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+
+  qdrant:
+    image: m.daocloud.io/docker.io/qdrant/qdrant:v1.19.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16333:6333"
+    volumes:
+      - ./data/qdrant:/qdrant/storage
