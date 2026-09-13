@@ -26,9 +26,9 @@
 | `editorNodeClick`           |             | `CustomEvent<{ targetId?: string; targetPath?: RichEditorElementPathItem[]; targetText?: string; }>`                                                                                                                       |
 | `pageSectionClick`          |             | `CustomEvent<number>`                                                                                                                                                                                                      |
 | `reviewChangeResolved`      |             | `CustomEvent<{ action: ReviewChangeAction; changeId?: string; pairedChangeId?: string; pageNumber?: number; remainingAddCount: number; remainingDelCount: number; }>`                                                      |
-| `selectionFormattingChange` |             | `CustomEvent<{ available: boolean; tags: Record<"b" \| "i" \| "u" \| "s" \| "sup" \| "sub", LunarSelectionFormattingValue>; }>`                                                                                            |
+| `selectionFormattingChange` |             | `CustomEvent<{ available: boolean; tags: Record<"b" \| "i" \| "s" \| "sub" \| "sup" \| "u", LunarSelectionFormattingValue>; }>`                                                                                            |
 | `selectionMenuAction`       |             | `CustomEvent<{ action: SelectionMenuAction; selectedText: string; targetId?: string; url?: string; }>`                                                                                                                     |
-| `sourceCheckpointChange`    |             | `CustomEvent<{ action: "undo" \| "redo" \| "create"; checkpoint: HtmlSourceCheckpointDetail; history: HtmlSourceHistoryState; }>`                                                                                          |
+| `sourceCheckpointChange`    |             | `CustomEvent<{ action: "create" \| "undo" \| "redo"; checkpoint: HtmlSourceCheckpointDetail; history: HtmlSourceHistoryState; }>`                                                                                          |
 | `sourceExportError`         |             | `CustomEvent<{ code: LunarSourceExportErrorCode \| "source-export-failed"; message: string; status?: LunarSourceSynchronizationStatus; diagnostics: readonly LunarSourceStateDiagnostic[]; }>`                             |
 | `sourceStateChange`         |             | `CustomEvent<{ status: LunarSourceSynchronizationStatus; sourceVersion: LunarSourceVersion; sourceRevision: number; mapRevision: number; lastOperationId?: string; diagnostics: readonly LunarSourceStateDiagnostic[]; }>` |
 
@@ -63,7 +63,7 @@ Type: `Promise<void>`
 
 | Name      | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Description |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `options` | `{ selectionScope?: "document" \| "current"; nearbySiblingCount?: number; includeOutline?: boolean; maxOutlineItems?: number; maxContentCharacters?: number; includeDocumentEditCandidates?: boolean; maxDocumentEditCandidates?: number; includeDocumentStructure?: boolean; maxDocumentStructureBlocks?: number; includeDocumentMathCandidates?: boolean; retrievedChunkIds?: readonly string[]; literalReplacement?: { matchText: string; replacementText: string; }; literalFormatting?: { matchText: string; targetScope: AiLiteralFormattingTargetScope; addTags: readonly ("b" \| "i" \| "u" \| "s" \| "mark" \| "code" \| "sup" \| "sub")[]; removeTags: readonly ("b" \| "i" \| "u" \| "s" \| "mark" \| "code" \| "sup" \| "sub")[]; }; retrievalBaseVersion?: AiDocumentVersion; }` |             |
+| `options` | `{ selectionScope?: "document" \| "current"; nearbySiblingCount?: number; includeOutline?: boolean; maxOutlineItems?: number; maxContentCharacters?: number; includeDocumentEditCandidates?: boolean; maxDocumentEditCandidates?: number; includeDocumentStructure?: boolean; maxDocumentStructureBlocks?: number; includeDocumentMathCandidates?: boolean; retrievedChunkIds?: readonly string[]; literalReplacement?: { matchText: string; replacementText: string; }; literalFormatting?: { matchText: string; targetScope: AiLiteralFormattingTargetScope; addTags: readonly ("code" \| "b" \| "i" \| "mark" \| "s" \| "sub" \| "sup" \| "u")[]; removeTags: readonly ("code" \| "b" \| "i" \| "mark" \| "s" \| "sub" \| "sup" \| "u")[]; }; retrievalBaseVersion?: AiDocumentVersion; }` |             |
 
 #### Returns
 
@@ -248,7 +248,7 @@ Type: `Promise<boolean>`
 
 | Name   | Type                           | Description |
 | ------ | ------------------------------ | ----------- |
-| `mode` | `"preview" \| "rich" \| "raw"` |             |
+| `mode` | `"rich" \| "raw" \| "preview"` |             |
 
 #### Returns
 
@@ -264,7 +264,7 @@ Type: `Promise<boolean>`
 
 | Name      | Type                                         | Description |
 | --------- | -------------------------------------------- | ----------- |
-| `tagName` | `"b" \| "i" \| "u" \| "s" \| "sup" \| "sub"` |             |
+| `tagName` | `"b" \| "i" \| "s" \| "sub" \| "sup" \| "u"` |             |
 
 #### Returns
 
