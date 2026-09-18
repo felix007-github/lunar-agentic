@@ -1,7 +1,7 @@
-# Redline Review Application
+# Lunar Agentic Review Application
 
 `app-tool` is the React frontend for managing and reviewing PDF/HTML repair
-cases. It consumes the Redline FastAPI service and the shared
+cases. It consumes the Lunar Agentic FastAPI service and the shared
 `@lpcp/html-editor` and `@lpcp/components` workspace packages.
 
 ## Current Routes
@@ -204,7 +204,7 @@ pnpm build:app
 
 ```text
 src/
-|-- api/task.ts                    Redline API client
+|-- api/task.ts                    Lunar Agentic API client
 |-- components/
 |   |-- HtmlEditor/                React wrapper around wt-html-editor
 |   `-- PdfPageStream/             PDF.js page rendering

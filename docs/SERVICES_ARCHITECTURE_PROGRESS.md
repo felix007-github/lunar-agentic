@@ -144,7 +144,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 
 | 发现 | 证据 | 决策 |
 | --- | --- | --- |
-| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `wukong-redline-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
+| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `lunar-agentic-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
 | Core 数据完整迁移 | 迁移时前后盘点 | 迁移时有 35 个文件、18,146,105 字节保存在 `services/core-service/data`；这是历史证据，不是当前可变数据盘点 |
 | 前端已支持可配置的 AI HTTP 端点 | `VITE_AI_EDITOR_ENDPOINT` transport | 在 AI 服务中实现 `/api/ai-editor/chat` |
 | 公司 Gateway 提供兼容 OpenAI 接口的模型边界 | 转换项目的 LiteLLM/AI Gateway 模式 | 使用官方 Node SDK 作为兼容 HTTP 客户端，同时保持 `AiProvider` 与供应商无关 |
@@ -160,7 +160,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 
 | 命令 | 状态 | 证据 |
 | --- | --- | --- |
-| `uv sync` | 通过 | 从迁移后的源码构建并安装 `wukong-redline-core-service` |
+| `uv sync` | 通过 | 从迁移后的源码构建并安装 `lunar-agentic-core-service` |
 | Core 入口点元数据检查 | 通过 | `core -> core_service.__main__:main` |
 | `uv run pytest` | 通过 | 26 个测试通过；出现一条上游 Starlette/httpx 弃用警告 |
 | `uv run ruff check .` | 通过 | 所有检查通过 |

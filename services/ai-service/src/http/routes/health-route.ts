@@ -9,7 +9,7 @@ export function registerHealthRoute(
 ) {
   app.get("/health", async () => ({
     status: "ok",
-    service: "wukong-redline-ai",
+    service: "lunar-agentic-ai",
     protocolVersion: "lunar-ai-edit/v1",
     provider: provider.id,
     retrieval: retrieval.id,

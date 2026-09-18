@@ -1,6 +1,6 @@
-# Redline Core Service
+# Lunar Agentic Core Service
 
-The backend is the FastAPI service for Redline review cases. It stores uploaded
+The backend is the FastAPI service for Lunar Agentic review cases. It stores uploaded
 PDF/HTML files, pairs them into review cases, serves their content, and persists
 reviewed HTML updates.
 
@@ -89,7 +89,7 @@ Default storage layout:
 ```text
 services/core-service/data/
 |-- files/<sha256>       Stored file bytes
-`-- redline.db           SQLite files and review_cases metadata
+`-- lunar_agentic.db    SQLite files and review_cases metadata
 ```
 
 `data/` is gitignored. Override the location with `DATA_DIR`.

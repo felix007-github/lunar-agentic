@@ -40,7 +40,7 @@ describe("AI service HTTP contract", () => {
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), {
       status: "ok",
-      service: "wukong-redline-ai",
+      service: "lunar-agentic-ai",
       protocolVersion: "lunar-ai-edit/v1",
       provider: "unconfigured",
       retrieval: "unconfigured",

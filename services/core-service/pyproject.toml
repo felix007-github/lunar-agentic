@@ -1,7 +1,7 @@
 [project]
-name = "wukong-redline-core-service"
+name = "lunar-agentic-core-service"
 version = "0.1.0"
-description = "Redline — human review surface for PDF→HTML conversion repairs (accept/reject tracked changes, edit, export)"
+description = "Lunar Agentic — human review surface for PDF→HTML conversion repairs (accept/reject tracked changes, edit, export)"
 readme = "README.md"
 authors = [
     { name = "Wu, Yuhang", email = "yuhang.wu@lexisnexis.com" }

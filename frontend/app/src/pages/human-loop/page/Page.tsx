@@ -78,7 +78,7 @@ export default function Page() {
   });
 
   useEffect(() => {
-    document.title = `Wukong Redline - ${documentTitle}`;
+    document.title = `Lunar Agentic - ${documentTitle}`;
   }, [documentTitle]);
 
   useEffect(() => {

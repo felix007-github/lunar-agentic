@@ -13,7 +13,7 @@ from .storage import Store
 
 def create_app(data_dir: str | None = None) -> FastAPI:
     app = FastAPI(
-        title="Redline API",
+        title="Lunar Agentic API",
         version=__version__,
         summary="Upload PDFs/HTML, pair them into review cases, download files.",
     )

@@ -1,6 +1,6 @@
 # Frontend Workspace
 
-The frontend is a pnpm/Turborepo workspace containing the Redline review
+The frontend is a pnpm/Turborepo workspace containing the Lunar Agentic review
 application and its reusable web-component packages.
 
 ## Packages
@@ -23,7 +23,7 @@ Stencil watch task to remain active.
 
 - Node.js 20 or newer.
 - pnpm 11.1.3 (the workspace-pinned package manager).
-- Redline backend running at `http://127.0.0.1:8000` for API-backed pages.
+- Lunar Agentic backend running at `http://127.0.0.1:8000` for API-backed pages.
 
 ## Development
 

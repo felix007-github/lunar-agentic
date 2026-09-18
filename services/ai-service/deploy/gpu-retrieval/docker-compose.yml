@@ -1,4 +1,4 @@
-name: wukong-redline-retrieval
+name: lunar-agentic-retrieval
 
 services:
   embedding:

@@ -1,14 +1,14 @@
-# Redline
+# Lunar Agentic
 
-Redline 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
+Lunar Agentic 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
 
 上游转换或批注服务生成包含 `<add>`、`<del>` 等修订标记的 HTML。审核人员可在
-Redline 中对照源 PDF，接受或拒绝每项修改建议，进行有针对性的手工编辑，并保存
+Lunar Agentic 中对照源 PDF，接受或拒绝每项修改建议，进行有针对性的手工编辑，并保存
 或下载审核后的 HTML。
 
 ## 当前范围
 
-Redline 当前提供：
+Lunar Agentic 当前提供：
 
 - PDF 与 HTML 上传，并按内容去重。
 - 审核案例管理，将一个 PDF 与一个 HTML 文件配对。
@@ -44,7 +44,7 @@ Redline 当前提供：
 ## 仓库结构
 
 ```text
-wukong-redline/
+lunar-agentic/
 |-- services/
 |   |-- core-service/                FastAPI 审核与文件存储 API
 |   `-- ai-service/                  Node.js AI 对话与编辑提案 API

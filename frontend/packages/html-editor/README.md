@@ -1,6 +1,6 @@
 # HTML Editor
 
-`@lpcp/html-editor` is the reusable HTML-review editor package used by Redline.
+`@lpcp/html-editor` is the reusable HTML-review editor package used by Lunar Agentic.
 It is built with Stencil and publishes web components plus generated React and
 Vue wrappers.
 

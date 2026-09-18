@@ -38,7 +38,7 @@ function App() {
         );
       })?.title;
 
-    document.title = title ? `${title} - Red Line` : "Red Line";
+    document.title = title ? `${title} - Lunar Agentic` : "Lunar Agentic";
   }, [matches]);
 
   return (
