@@ -1,16 +1,20 @@
 // @ts-nocheck
 import { EditorState } from 'prosemirror-state';
+import { Mapping } from 'prosemirror-transform';
 import {
   lunarSchema,
   projectLunarHtml,
   serializeLunarHtml,
 } from '../../../components/wt-lunar-editor/core/schema';
 import {
+  compileLunarSourceTransaction,
   createSourceDomProjection,
   createSourceTextPositionReferences,
   createLunarSourceMapPlugin,
   findSourceTextLocation,
   getLunarSourceState,
+  getLunarSourceTextSpans,
+  getLunarSourceTextSpansInRange,
   mapLunarSourceMap,
   parseSourceHtml,
   type SourceDocument,
@@ -50,6 +54,71 @@ function findProjectedNode(doc, sourceKey: string) {
 }
 
 describe('Lunar ProseMirror source map', () => {
+  it('keeps overlapping and boundary spans in indexed selection queries', () => {
+    const projection = projectLunarHtml('<p>Text</p>');
+    const sourceMap = {
+      ...projection.sourceMap,
+      textSpans: [
+        { sourceKey: 'wide', sourceFrom: 0, sourceTo: 20, pmFrom: 1, pmTo: 21, exact: false },
+        { sourceKey: 'short', sourceFrom: 0, sourceTo: 2, pmFrom: 3, pmTo: 5, exact: true },
+        { sourceKey: 'boundary', sourceFrom: 0, sourceTo: 2, pmFrom: 21, pmTo: 23, exact: true },
+      ],
+    };
+    expect(getLunarSourceTextSpansInRange(sourceMap, 17, 19).map(span => span.sourceKey)).toEqual(['wide']);
+    expect(getLunarSourceTextSpansInRange(sourceMap, 21, 21).map(span => span.sourceKey)).toEqual(['wide', 'boundary']);
+    expect(getLunarSourceTextSpansInRange(sourceMap, 24, 25)).toEqual([]);
+  });
+
+  it('matches ProseMirror mapping across scattered insertions, replacements and deletions', () => {
+    const projection = projectLunarHtml('<p>Alpha Beta Gamma</p><p>Second paragraph</p><p>Last paragraph</p>');
+    let state = EditorState.create({ doc: projection.doc });
+    const mapping = new Mapping();
+    const positionMaps = [];
+    for (let index = 0; index < 25; index++) {
+      const position = 1 + (index * 7) % 12;
+      const tr = index % 3 === 0 ? state.tr.insertText('XYZ', position)
+        : index % 3 === 1 ? state.tr.delete(position, position + 1)
+          : state.tr.insertText('AB', position, position + 1);
+      state = state.apply(tr);
+      mapping.appendMapping(tr.mapping);
+      tr.mapping.maps.forEach(step => positionMaps.push({ ranges: [...step.ranges] }));
+      const expected = projection.sourceMap.textSpans.flatMap(span => {
+        const from = mapping.mapResult(span.pmFrom, 1);
+        const to = mapping.mapResult(span.pmTo, -1);
+        return to.pos < from.pos ? [] : [{
+          ...span, pmFrom: from.pos, pmTo: to.pos,
+          exact: span.exact && !from.deleted && !to.deleted && to.pos - from.pos === span.pmTo - span.pmFrom,
+        }];
+      }).sort((a, b) => a.pmFrom - b.pmFrom || a.pmTo - b.pmTo || a.sourceFrom - b.sourceFrom);
+      expect(getLunarSourceTextSpans({ ...projection.sourceMap, positionMaps: [...positionMaps] })).toEqual(expected);
+    }
+  });
+
+  it('finds the same selection spans after repeated edits, replacements and map compaction', () => {
+    const projection = projectLunarHtml('<section><p>Alpha   Beta</p><p>Second <b>bold</b> tail</p><p>Last</p></section>');
+    let state = EditorState.create({
+      doc: projection.doc,
+      plugins: [createLunarSourceMapPlugin({
+        document: projection.sourceDocument,
+        sourceMap: projection.sourceMap,
+      })],
+    });
+    for (let index = 0; index < 70; index++) {
+      const transaction = index % 2 === 0
+        ? state.tr.insertText('XY', 3)
+        : state.tr.delete(3, 5);
+      state = state.apply(compileLunarSourceTransaction(state, transaction));
+      const sourceMap = getLunarSourceState(state)!.sourceMap;
+      const all = getLunarSourceTextSpans(sourceMap);
+      for (let from = 0; from <= state.doc.content.size; from++) {
+        const to = Math.min(from + (index % 8), state.doc.content.size);
+        expect(getLunarSourceTextSpansInRange(sourceMap, from, to)).toEqual(
+          all.filter(span => span.pmFrom <= to && span.pmTo >= from),
+        );
+      }
+    }
+  });
+
   it('does not pass per-whitespace positions into the ProseMirror DOM parser', () => {
     const sourceDocument = parseSourceHtml(`<p>${'word '.repeat(500)}</p>`);
     const domProjection = createSourceDomProjection(sourceDocument);

@@ -1,19 +1,22 @@
 # Lunar AI 编辑能力清单
 
-状态：Canonical · 当前实现基线 · 2026-09-09
+状态：Canonical · 当前实现基线 · 2026-10-31
+
+后端统一为 Python / FastAPI / uv 的 Orchestrator，默认端口 8001；原 Node 服务目录
+已删除。运行配置见 [Orchestrator README](../services/orchestrator/README.md)。
 
 本文档是 Lunar AI 编辑器“当前能做什么、不能做什么”的唯一总入口。新增、收窄或删除能力时，必须先更新这里；各 RFC、Progress、组件 README 和 Service README 不再分别维护另一份完整能力清单。
 
 ## 1. 一句话架构
 
-AI 负责把开放式用户指令归类为固定语义动作，AI Service 把动作绑定到编辑器提供的可信目标，Lunar 最终校验并编译为可预览、可撤销的 ProseMirror 与 SourceDocument 原子事务。
+AI 负责把开放式用户指令归类为固定语义动作，Orchestrator 把动作绑定到编辑器提供的可信目标，Lunar 最终校验并编译为可预览、可撤销的 ProseMirror 与 SourceDocument 原子事务。
 
 ```mermaid
 flowchart LR
     U["用户自然语言指令"]
     C["当前编辑器快照<br/>selection / candidates / semantic structure / version"]
     M["模型语义输出<br/>不含 source 坐标"]
-    S["AI Service<br/>绑定可信 target"]
+    S["Orchestrator<br/>绑定可信 target"]
     P["lunar-ai-edit/v1 proposal"]
     V["Lunar 严格复验<br/>version / expected text / SourceMap"]
     R["只读 Preview"]
@@ -39,6 +42,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | 修改同段跨 inline 选区 | `selection.kind: multi_text` | `replace_selection` | `replace_selection` | 只能位于一个可规范化 SourceUnit；保留选区外 inline 结构 |
 | 合并修改连续段落/标题/同级列表项 | `selection.kind: multi_block_text` | `replace_selection` | `replace_block_range` | 共同直接父级、连续 `p`/`h1`–`h6` 或同一 `ul/ol` 下连续 `li`；输出只能是一段无 CR/LF 文本 |
 | 无选区定位并修改一处文字 | `selection.kind: none`，存在可信全文候选 | `replace_candidate` | `replace_text` | 模型只选择 request-local candidateId；歧义或目标缺失时返回消息 |
+| 修改所选节点内的可信文本或公式 | 非公式 `selection.kind: node`，存在该节点内的完整候选 | `replace_candidate` / `set_math_candidate` / `edit_batch` | 文本/公式操作，或纯 `format_selection` 批次 | 只能绑定所选节点内列出的候选；拒绝裁剪、重复、重叠和任意节点/属性/HTML 修改 |
 | 无选区批量格式化多个完整候选 | `selection.kind: none`，至少两个独立可信全文候选 | `edit_batch.format_candidate` | 多个 `format_selection` | 只格式化每个候选的完整 `editableText`；纯格式批次原子执行，不能与替换或公式修改混批 |
 | 全文精确替换 X → Y | 无选区、`full-document` | `replace_all_text` | 1–100 个 `replace_text` | 区分大小写的精确字面匹配；候选不完整时先走 `literal-resolution` 二阶段，禁止部分完成 |
 | 全文精确格式化 X 或包含 X 的文本块 | 无选区，或 AI 作用域预处理将指令判定为全文；`full-document` | `format_all_text` + `targetScope` | 1–100 个 `format_selection` | `matches` 只格式化每个区分大小写的精确字面匹配；`containing-blocks` 格式化包含它的完整段落/标题/列表项文本；两者候选不完整时都先走 `literal-format-resolution` 二阶段，禁止部分完成 |
@@ -46,10 +50,11 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | 在选中文字前/后插入公式 | 一个非空 `selection.kind: text` | `insert_math` | `insert_math` | 只允许 `before`/`after`，只创建一个 `math_inline`；选中文字保持不变 |
 | 生成或更新文首全文摘要 | 点击“生成全文摘要”；小文档单次处理，大文档按阅读顺序执行 Map-Reduce | `document_summary`（`overview`、`keyPoints`） | `upsert_summary` | 摘要请求不发送 edit candidate、source target 或原始 HTML。每次模型请求最多 100K 字符；大文档先按约 60K 正文字符组成语义块组，再按实际序列化后的模型用户 Prompt 进行 90K 预检和自动二次拆分，最多 64 组。Map 阶段最多并发处理 3 组，结果仍按原始顺序归并；任一组失败会取消同批请求。界面显示完成块数、进度条以及从首个模型请求开始的实际等待时间；兼容 JSON 外包裹文本、缺少展示字段、`key_points` 和英文标题/项目符号结果，无效结果自动修复一次。Preview 与接受结果共用 `document-summary-v1` 模板，旧摘要不会再次进入全文上下文 |
 | 无选区组合修改多处已定位内容 | 无选区，至少两个独立可信候选 | `edit_batch` | `replace_text` 与 `set_math_latex` 的原子组合，或纯 `format_selection` 批次 | 任一候选失效、重复、重叠或 no-op 时整批拒绝；格式操作不能与其他类型混批 |
-| 大文档中跨语言查找相关内容 | 无选区，文档超过直接上下文预算 | 检索后继续使用上述语义输出 | 不新增 edit operation | 完整 chunk catalog → BGE-M3/Qdrant dense + MiniSearch BM25 → RRF → opaque chunkId → 浏览器重建当前 exact candidates；索引上传过程通过 SSE 显示 |
-| 普通聊天、无法安全定位或无需修改 | 任意上下文 | `message`；兼容 Gateway 直接返回的有界纯文本或缺少 `kind` 的 message-only JSON | 无 | 只作为聊天文字显示，不生成空 proposal，不修改文档；任何声称执行编辑的 JSON 仍须通过完整严格 Schema |
+| 大文档中跨语言查找相关内容 | 无选区，文档超过直接上下文预算 | 检索后继续使用上述语义输出 | 不新增 edit operation | 完整 chunk catalog → BGE-M3/Qdrant dense + BM25+ → RRF → opaque chunkId → 浏览器重建当前 exact candidates；索引上传过程通过 SSE 显示，重复文本复用持久化向量缓存 |
+| 普通聊天、无法安全定位或无需修改 | 任意上下文 | `message`；兼容 Gateway 直接返回的有界纯文本或缺少 `kind` 的 message-only JSON | 无 | 聊天文字支持 Markdown/公式展示和 SSE 增量显示；不生成空 proposal，不修改文档；编辑 JSON 仍须通过完整严格 Schema |
+| 按文档恢复聊天和编辑结果 | 审核案例接入 history adapter | 服务端恢复有界已完成历史 | 无 | Core 持久化消息及接受/拒绝/停止状态，前端 Redux 按 documentId 缓存；历史不保存可重放操作，未确认/失败/停止记录不进入模型上下文 |
 
-“模型语义输出”是 AI Service 内部的严格 JSON，不是编辑器可以直接执行的命令。只有“最终 wire operation”进入 `lunar-ai-edit/v1` proposal。
+“模型语义输出”是 Orchestrator 内部的严格 JSON，不是编辑器可以直接执行的命令。只有“最终 wire operation”进入 `lunar-ai-edit/v1` proposal。
 
 ## 3. 固定 operation 清单
 
@@ -75,13 +80,13 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | `multi_block_text` | `replace_block_range`；选区内已有公式候选可 `set_math_latex` | `insert_math`、多段输出、不同父容器修改 |
 | `math` | `set_math_latex` | 文本或其他公式修改 |
 | `none` | 候选 `replace_text`、候选纯格式批次、全文字面替换、全文字面格式化、公式候选更新、受约束 `edit_batch`；完整语义结构或完整的有序 Map-Reduce 分块可 `upsert_summary`；必要时先走 P6 检索 | 模型自造 target、无候选猜测；摘要禁止使用 Top-K 检索片段冒充全文 |
-| 非公式 `node` | 当前不直接编辑；若上下文中有可信公式候选，只能编辑该候选 | 任意节点/属性/HTML 修改 |
+| 非公式 `node` | 所选节点内可信候选的 `replace_text`、`set_math_latex`，或纯 `format_selection` 批次 | 所选节点外修改、候选不完整时部分编辑、任意节点/属性/HTML 修改 |
 
 ## 5. 不可突破的安全约束
 
-1. SourceDocument 是唯一源码权威；AI Service 不保存或维护第二份源码。
+1. SourceDocument 是唯一源码权威；Orchestrator 不保存或维护第二份源码。
 2. 模型看不到也不能返回 `sourceKey`、offset、requestId、document version 或任意 HTML target；行内格式只能选择服务端白名单中的语义标签。
-3. 当前非空选区默认是硬边界。App 先发起独立的 `scope-resolution` AI 请求，只允许返回 `selection/document` 判断，不允许生成编辑；只有判定为 `document` 时，App 才能在不改变实际 UI 选区的情况下重建 `selection:none` 正式请求。正式编辑模型仍不能越过请求中的 selection。
+3. 当前非空选区默认是硬边界。App 先发起独立的 `scope-resolution` AI 请求：无需文档的非编辑问题可直接返回 `message`，文档流程只返回 `selection/document` 判断，不生成编辑；只有判定为 `document` 时，App 才能在不改变实际 UI 选区的情况下重建 `selection:none` 正式请求。正式编辑模型仍不能越过请求中的 selection。
 4. proposal 始终是不可信输入。Lunar 在 Preview 和 Accept 时都重新校验 request、版本、expected text、source tree 与 SourceMap。
 5. Preview 是惰性的，只显示 decoration；只有用户 Accept 才 dispatch。摘要 Preview 使用和最终 HTML 相同的固定模板结构与样式，不使用通用绿色纯文本插入外观。
 6. 一个 proposal 原子成功或原子失败，不允许只应用其中一部分。
@@ -97,7 +102,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 - 正则、模糊、忽略大小写或语言学变体的全文替换或全文格式化。
 - 单 proposal 超过 100 个 operation，或候选不完整时声称已完成全文修改。
 - 绕过 Preview 直接执行、模型决定 source 坐标、部分接受一个原子 proposal。
-- 服务端会话持久化、assistant 文本流式输出、增量 embedding 与自动 Qdrant TTL 清理。
+- 持久化后台任务队列、上传会话在服务重启后的恢复，以及自动 Qdrant/向量缓存 TTL 清理。聊天历史和文本向量缓存已经持久化；文本变化后的索引仍写入完整新版本，不是按 Source operation 增量更新。
 
 ## 7. 实现入口
 
@@ -105,13 +110,15 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 |---|---|---|
 | Editor context | 从当前 SourceDocument/SourceMap 构建选区、候选与检索目录 | [`context-builder.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/context-builder.ts) |
 | Shared frontend protocol | wire types、JSON Schema 与不可信 proposal validator | [`protocol.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/protocol.ts)、[`proposal-validator.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/proposal-validator.ts) |
-| AI Service protocol | 请求、proposal、transport 的 Zod 边界 | [`lunar-ai-edit-v1.ts`](../services/ai-service/src/protocol/lunar-ai-edit-v1.ts) |
-| Model semantics | 允许模型表达的固定语义输出与 prompt | [`model-output.ts`](../services/ai-service/src/llm/model-output.ts)、[`prompt.ts`](../services/ai-service/src/llm/prompt.ts) |
-| Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`gateway-ai-provider.ts`](../services/ai-service/src/providers/gateway-ai-provider.ts) |
-| App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/app/src/pages/html-detail/ai/transport.ts)、[`AiEditAssistant.tsx`](../frontend/app/src/pages/html-detail/components/AiEditAssistant.tsx) |
+| Orchestrator protocol | 请求、proposal、transport 的 JSON Schema 与 Python 关系边界 | [`contracts/`](../services/orchestrator/src/orchestrator/schemas/contracts/)、[`contracts.py`](../services/orchestrator/src/orchestrator/schemas/contracts.py) |
+| Model semantics | 允许模型表达的固定语义输出与 prompt | [`model_output.json`](../services/orchestrator/src/orchestrator/schemas/contracts/model_output.json)、[`prompts.py`](../services/orchestrator/src/orchestrator/services/gateway/prompts.py)、[`prompts.json`](../services/orchestrator/src/orchestrator/services/gateway/prompts.json) |
+| Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`provider.py`](../services/orchestrator/src/orchestrator/services/gateway/provider.py)、[`operations.py`](../services/orchestrator/src/orchestrator/services/gateway/operations.py) |
+| App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/app/src/components/Assistant/ai/transport.ts)、[`Assistant.tsx`](../frontend/app/src/components/Assistant/chat/Assistant.tsx) |
+| Chat lifecycle | 历史、轮次、结果持久化与 SSE 取消 | [`chat/service.py`](../services/orchestrator/src/orchestrator/services/chat/service.py)、[`chat/workflow.py`](../services/orchestrator/src/orchestrator/services/chat/workflow.py)、[`streams.py`](../services/orchestrator/src/orchestrator/api/streams.py) |
+| Hybrid retrieval | 向量缓存、BM25+、RRF 与版本化发布 | [`retrieval.py`](../services/orchestrator/src/orchestrator/services/retrieval.py)、[`embeddings.py`](../services/orchestrator/src/orchestrator/infrastructure/embeddings.py) |
 | Editor compilation | 最终复验、PM/Source transaction、Preview/Accept/Undo | [`proposal-compiler.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/proposal-compiler.ts)、[`preview.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/preview.ts) |
 | Shared inline formatting | AI 与页面顶部工具栏共用安全标签变换；手动命令解析选区、维护激活态并编译为单一历史事件 | [`inline-formatting.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/formatting/inline-formatting.ts)、[`selection-formatting.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/selection/selection-formatting.ts) |
-| Cross-runtime contract | manifest 与前后端共同消费的 request/proposal fixtures | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
+| Cross-runtime contract | manifest 与 request/proposal fixtures 兼容性基准；Python 另有迁移对照样例 | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
 
 ## 8. 文档职责
 
@@ -120,7 +127,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | 本文档 | 当前能力、限制、安全边界、入口和变更清单 | 是 |
 | [编辑器 AI 协议 README](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/README.md) | 前端 wire 结构、validator、compiler 与 preview 实现细节 | 否；能力状态链接本文档 |
 | [跨运行时契约 README](../contracts/lunar-ai-edit-v1/README.md) | manifest、fixtures 与兼容性维护规则 | 否 |
-| [AI Service README](../services/ai-service/README.md) | 服务运行、配置、Provider、检索基础设施和部署 | 否 |
+| [Orchestrator README](../services/orchestrator/README.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
 | `docs/LUNAR_AI_*_RFC.md` | 某一能力切片的设计决策和非目标 | 否；属于设计记录 |
 | `docs/LUNAR_AI_*_PROGRESS.md` | 某一阶段的任务、历史测试证据和当时风险 | 否；属于进度快照 |
 
@@ -132,7 +139,7 @@ RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖�
 
 1. 更新本文档中的用户能力、operation、selection 权限和不支持边界。
 2. 更新 `contracts/lunar-ai-edit-v1/contract.json` 与共享 fixtures；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
-3. 同步前端 TypeScript protocol/JSON Schema/validator 与 AI Service Zod schema。
+3. 同步前端 TypeScript protocol/JSON Schema/validator 与 Orchestrator JSON Schema、Python 关系校验。
 4. 同步模型 output schema、prompt、可信 provider resolution 和前端 `allowedOperations`。
 5. 补齐 Editor compiler/preview/Undo、Service provider/protocol、App transport 的测试。
 6. 运行受影响层 typecheck、tests 和 production build；只把当前可复现结果写入 Progress，不在本文档固定测试数量。

@@ -80,7 +80,7 @@ export type SourceDocument = {
   revision: number;
 };
 
-const sourceNodeMapOverlayLimit = 64;
+const sourceNodeMapOverlayChangeLimit = 1024;
 
 class SourceNodeMapOverlay implements ReadonlyMap<string, SourceNode> {
   readonly size: number;
@@ -114,6 +114,22 @@ class SourceNodeMapOverlay implements ReadonlyMap<string, SourceNode> {
     return this.changes.has(key)
       ? this.changes.get(key) !== undefined
       : this.base.has(key);
+  }
+
+  withChanges(changes: ReadonlyMap<string, SourceNode | undefined>) {
+    const merged = new Map(this.changes);
+    changes.forEach((value, key) => merged.set(key, value));
+    // Merge only the sparse changes. Chaining an overlay per keystroke makes
+    // every unchanged-node lookup walk the whole editing history.
+    if (merged.size < sourceNodeMapOverlayChangeLimit) {
+      return new SourceNodeMapOverlay(this.base, merged, 1);
+    }
+    const compacted = new Map(this.base);
+    merged.forEach((value, key) => {
+      if (value === undefined) compacted.delete(key);
+      else compacted.set(key, value);
+    });
+    return compacted;
   }
 
   *entries(): MapIterator<[string, SourceNode]> {
@@ -175,15 +191,9 @@ export function createSourceNodeMapOverlay(
   if (!changes.size) {
     return base;
   }
-  const baseDepth = getSourceNodeMapOverlayDepth(base);
-  const compactedBase = baseDepth >= sourceNodeMapOverlayLimit - 1
-    ? new Map(base)
-    : base;
-  return new SourceNodeMapOverlay(
-    compactedBase,
-    new Map(changes),
-    getSourceNodeMapOverlayDepth(compactedBase) + 1,
-  );
+  return base instanceof SourceNodeMapOverlay
+    ? base.withChanges(changes)
+    : new SourceNodeMapOverlay(base, new Map(changes), 1);
 }
 
 export class SourceNodeMapOverlayBuilder implements ReadonlyMap<string, SourceNode> {
@@ -283,6 +293,20 @@ export function getSourceParentNode(document: SourceDocument, key: string): Sour
 }
 
 export function findSourceParentKey(document: SourceDocument, childKey: string) {
+  // Parsed nodes normally retain their parent. Validate the entire hinted path
+  // to the live root before trusting it: detached/moved subtrees must still use
+  // the reachable-tree search below.
+  const hintedParent = document.nodes.get(childKey)?.originalParentKey;
+  let current = childKey;
+  const ancestors = new Set<string>();
+  while (hintedParent && current !== document.rootKey && !ancestors.has(current)) {
+    ancestors.add(current);
+    const parentKey = document.nodes.get(current)?.originalParentKey;
+    const parent = parentKey ? document.nodes.get(parentKey) : undefined;
+    if (!parent || !isSourceParentNode(parent) || !parent.childKeys.includes(current)) break;
+    current = parent.key;
+  }
+  if (hintedParent && current === document.rootKey) return hintedParent;
   const visited = new Set<string>();
   const pending = [document.rootKey];
   while (pending.length) {

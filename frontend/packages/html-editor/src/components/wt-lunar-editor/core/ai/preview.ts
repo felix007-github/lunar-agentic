@@ -19,6 +19,7 @@ import type {
   AiUpsertSummaryOperation,
 } from './protocol';
 import { createAiSummaryTemplateHtml } from './summary-template';
+import { createAiEditNodeReferences, type AiEditNodeReference } from './navigation';
 
 export type AiTextDiffSegment = {
   type: 'equal' | 'delete' | 'insert';
@@ -58,6 +59,7 @@ export type AiEditPreviewActionResult =
     kind: 'accepted';
     proposalId: string;
     sourceOperationId: string;
+    nodeReferences: AiEditNodeReference[];
   }
   | {
     kind: 'discarded';
@@ -417,12 +419,14 @@ export function acceptAiEditPreview(view: EditorView): AiEditPreviewActionResult
     return result;
   }
   clearAiEditPreview(result.transaction);
+  const nodeReferences = createAiEditNodeReferences(result.transaction, result.changes);
   view.dispatch(result.transaction);
   view.dispatch(closeHistory(view.state.tr));
   return {
     kind: 'accepted',
     proposalId: preview.proposalId,
     sourceOperationId: result.sourceOperationId,
+    nodeReferences,
   };
 }
 

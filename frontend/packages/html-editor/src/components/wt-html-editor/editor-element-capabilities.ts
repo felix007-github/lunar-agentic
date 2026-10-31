@@ -5,8 +5,9 @@ import type {
   LunarSourceCommit,
   LunarSourceVersion,
 } from '../../utils/types';
-import type { AiRetrievalCatalogResult } from '../wt-lunar-editor/core/ai';
+import type { AiEditNodeReference, AiRetrievalCatalogResult } from '../wt-lunar-editor/core/ai';
 import type { LunarSourceSnapshot } from '../wt-lunar-editor/core/source';
+import type { LunarHistoryState } from '../wt-lunar-editor/core/history';
 import type {
   LunarSelectionFormattingState,
   LunarSelectionFormattingTagName,
@@ -42,6 +43,7 @@ export type RichEditorWithAiRetrieval = HTMLWtLunarEditorElement & {
 
 export type RichEditorWithAiPreviewNavigation = HTMLWtLunarEditorElement & {
   revealAiEditPreviewChange?: (operationId: string) => Promise<boolean>;
+  revealAiEditNode?: (reference: AiEditNodeReference) => Promise<boolean>;
 };
 
 export type RichEditorWithSelectionFormatting = HTMLWtLunarEditorElement & {
@@ -50,6 +52,12 @@ export type RichEditorWithSelectionFormatting = HTMLWtLunarEditorElement & {
   toggleInlineFormatting?: (
     tagName: LunarSelectionFormattingTagName,
   ) => Promise<boolean>;
+};
+
+export type RichEditorWithHistory = HTMLWtLunarEditorElement & {
+  getHistoryState?: () => Promise<LunarHistoryState>;
+  undo?: () => Promise<boolean>;
+  redo?: () => Promise<boolean>;
 };
 
 export type PreviewWithScrollPosition = HTMLWtHtmlPreviewElement & {

@@ -1,4 +1,5 @@
 import { h, Host } from '@stencil/core';
+import type { LunarHistoryState } from '../wt-lunar-editor/core/history';
 import type {
   HtmlEditorMode,
   ReviewChangeResolvedDetail,
@@ -36,6 +37,7 @@ export type HtmlEditorViewOptions = {
   setCodeEditor: (editor: HTMLWtCodeEditorElement) => void;
   setPreviewEditor: (editor: HTMLWtHtmlPreviewElement) => void;
   onHistoryKeyDown: (event: KeyboardEvent) => void;
+  onHistoryStateChange: (detail: LunarHistoryState) => void;
   onRestoreSource: () => void;
   onFormatCode: () => void;
   onPageSectionClick: (pageNumber: number) => void;
@@ -105,6 +107,9 @@ export function renderHtmlEditorView(options: HtmlEditorViewOptions) {
             scrollToPageToken={options.scrollToPageToken}
             editorClass={options.richEditorClass}
             showPageMarkers={options.showPageMarkers}
+            onHistoryStateChange={(event: CustomEvent<LunarHistoryState>) =>
+              stopAndForward(event, options.onHistoryStateChange)
+            }
             onPageSectionClick={(event: CustomEvent<number>) =>
               stopAndForward(event, options.onPageSectionClick)
             }

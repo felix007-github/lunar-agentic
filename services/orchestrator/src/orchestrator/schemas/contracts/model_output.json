@@ -1,0 +1,512 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "message"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "replace_selection"
+        },
+        "replacementText": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "replacementText",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "format_selection"
+        },
+        "addTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "removeTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "addTags",
+        "removeTags",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "replace_candidate"
+        },
+        "candidateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "replacementText": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "candidateId",
+        "replacementText",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "replace_all_text"
+        },
+        "matchText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "replacementText": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "matchText",
+        "replacementText",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "set_math_latex"
+        },
+        "latex": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "latex",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "format_all_text"
+        },
+        "matchText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "targetScope": {
+          "default": "matches",
+          "type": "string",
+          "enum": [
+            "matches",
+            "containing-blocks"
+          ]
+        },
+        "addTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "removeTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "matchText",
+        "addTags",
+        "removeTags",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "insert_math"
+        },
+        "placement": {
+          "type": "string",
+          "enum": [
+            "before",
+            "after"
+          ]
+        },
+        "latex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "placement",
+        "latex",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "document_summary"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "x-trim": true
+        },
+        "overview": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "x-trim": true
+        },
+        "keyPoints": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "x-trim": true
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "overview",
+        "keyPoints",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "set_math_candidate"
+        },
+        "candidateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "latex": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "candidateId",
+        "latex",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "edit_batch"
+        },
+        "edits": {
+          "minItems": 2,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "replace_candidate"
+                  },
+                  "candidateId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "x-trim": true
+                  },
+                  "replacementText": {
+                    "type": "string",
+                    "maxLength": 1000000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "candidateId",
+                  "replacementText"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "set_math_candidate"
+                  },
+                  "candidateId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "x-trim": true
+                  },
+                  "latex": {
+                    "type": "string",
+                    "maxLength": 1000000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "candidateId",
+                  "latex"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "format_candidate"
+                  },
+                  "candidateId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "x-trim": true
+                  },
+                  "addTags": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "b",
+                        "i",
+                        "u",
+                        "s",
+                        "mark",
+                        "code",
+                        "sup",
+                        "sub"
+                      ]
+                    }
+                  },
+                  "removeTags": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "b",
+                        "i",
+                        "u",
+                        "s",
+                        "mark",
+                        "code",
+                        "sup",
+                        "sub"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "candidateId",
+                  "addTags",
+                  "removeTags"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "edits",
+        "summary"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

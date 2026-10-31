@@ -13,6 +13,7 @@ import {
   getLunarSourceSnapshot,
   getLunarSourceState,
   getSourceMutationSteps,
+  lunarSourceMapPluginKey,
 } from '../../components/wt-lunar-editor/core/source';
 
 function createState(html: string) {
@@ -72,7 +73,7 @@ function selectSourceRange(
 
 function applyToggle(state: EditorState, tagName: string) {
   const result = createToggleLunarInlineFormattingTransaction(state, tagName);
-  expect(result.kind).toBe('applied');
+  expect(result).toMatchObject({ kind: 'applied' });
   return state.apply(result.transaction);
 }
 
@@ -205,6 +206,120 @@ describe('Lunar selection formatting commands', () => {
       expect(getLunarSourceSnapshot(runUndo(formattedState))?.html).toBe(html);
     },
   );
+
+  it.each(['b', 'i', 'u', 's', 'sup', 'sub'])(
+    'formats <%s> from a parent clause into a child clause without changing hierarchy',
+    (tagName) => {
+      const html = [
+        '<div data-type="paragraph" id="clause-h">',
+        '<p><span data-type="designator">(h)</span> maintain contact and develop relations</p>',
+        '<div data-type="subparagraph" id="clause-i">',
+        '<p><span data-type="designator">(i)</span> encouraging development of high standards</p>',
+        '</div>',
+        '<div data-type="subparagraph" id="clause-ii"><p>Untouched child</p></div>',
+        '</div>',
+        '<p>Untouched sibling</p>',
+      ].join('');
+      const { projection, state: initialState } = createState(html);
+      const parent = findSourceText(projection.sourceDocument, ' maintain contact and develop relations');
+      const child = findSourceText(projection.sourceDocument, ' encouraging development of high standards');
+      const selectedState = selectSourceRange(
+        initialState,
+        { sourceKey: parent.key, offset: 10 },
+        { sourceKey: child.key, offset: ' encouraging development'.length },
+      );
+      expect(getLunarSelectionFormattingState(selectedState).available).toBe(true);
+
+      const formattedState = applyToggle(selectedState, tagName);
+      expect(getLunarSourceSnapshot(formattedState)).toMatchObject({
+        status: 'synchronized',
+        html: html
+          .replace('contact and develop relations', `<${tagName}>contact and develop relations</${tagName}>`)
+          .replace('(i)</span> encouraging development', `<${tagName}>(i)</${tagName}></span> <${tagName}>encouraging development</${tagName}>`),
+      });
+      expect(getLunarSelectionFormattingState(formattedState).tags[tagName]).toBe('active');
+      expect(getLunarSourceSnapshot(applyToggle(formattedState, tagName))?.html).toBe(html);
+      expect(getLunarSourceSnapshot(runUndo(formattedState))?.html).toBe(html);
+    },
+  );
+
+  it('formats a backward selection through nested list levels and fills mixed formatting', () => {
+    const html = '<ul><li>Parent <b>alpha</b><ul><li>Child beta<ul><li>Deep gamma</li></ul></li><li>Untouched child</li></ul></li><li>Untouched sibling</li></ul>';
+    const { projection, state: initialState } = createState(html);
+    const parent = findSourceText(projection.sourceDocument, 'Parent ');
+    const deep = findSourceText(projection.sourceDocument, 'Deep gamma');
+    const forwardState = selectSourceRange(
+      initialState,
+      { sourceKey: parent.key, offset: 0 },
+      { sourceKey: deep.key, offset: 4 },
+    );
+    const selectedState = forwardState.apply(forwardState.tr.setSelection(
+      TextSelection.create(forwardState.doc, forwardState.selection.to, forwardState.selection.from),
+    ));
+    const selectedText = selectedState.doc.textBetween(selectedState.selection.from, selectedState.selection.to);
+    expect(getLunarSelectionFormattingState(selectedState).tags.b).toBe('mixed');
+
+    const result = createToggleLunarInlineFormattingTransaction(selectedState, 'b');
+    expect(result).toMatchObject({ kind: 'applied' });
+    expect(getSourceMutationSteps(result.transaction.steps)).toHaveLength(1);
+    const formattedState = selectedState.apply(result.transaction);
+    expect(getLunarSourceSnapshot(formattedState)).toMatchObject({
+      status: 'synchronized',
+      html: html.replace('Parent ', '<b>Parent</b> ').replace('Child beta', '<b>Child beta</b>').replace('Deep gamma', '<b>Deep</b> gamma'),
+    });
+    expect(formattedState.selection.anchor).toBeGreaterThan(formattedState.selection.head);
+    expect(formattedState.doc.textBetween(formattedState.selection.from, formattedState.selection.to)).toBe(selectedText);
+    expect(getLunarSelectionFormattingState(formattedState).tags.b).toBe('active');
+
+    const unformattedState = applyToggle(formattedState, 'b');
+    expect(getLunarSourceSnapshot(unformattedState)).toMatchObject({
+      status: 'synchronized',
+      html: html.replace('<b>alpha</b>', 'alpha'),
+    });
+    expect(getLunarSourceSnapshot(runUndo(formattedState))?.html).toBe(html);
+  });
+
+  it('does not partially format a selection containing an unsupported block', () => {
+    const html = '<div><p>First text</p><pre>Code text</pre><div><p>Last text</p></div></div>';
+    const { projection, state: initialState } = createState(html);
+    const first = findSourceText(projection.sourceDocument, 'First text');
+    const last = findSourceText(projection.sourceDocument, 'Last text');
+    const state = selectSourceRange(initialState,
+      { sourceKey: first.key, offset: 0 },
+      { sourceKey: last.key, offset: last.value.length },
+    );
+    expect(getLunarSelectionFormattingState(state).available).toBe(false);
+    expect(createToggleLunarInlineFormattingTransaction(state, 'b').kind).toBe('rejected');
+    expect(getLunarSourceSnapshot(state)?.html).toBe(html);
+  });
+
+  it('rejects the entire selection if visible text is missing from the source map', () => {
+    const html = '<div><p>First text</p><div><p>Missing text</p><p>Last text</p></div></div>';
+    const { projection, state: initialState } = createState(html);
+    const first = findSourceText(projection.sourceDocument, 'First text');
+    const missing = findSourceText(projection.sourceDocument, 'Missing text');
+    const last = findSourceText(projection.sourceDocument, 'Last text');
+    const selectedState = selectSourceRange(initialState,
+      { sourceKey: first.key, offset: 0 },
+      { sourceKey: last.key, offset: last.value.length },
+    );
+    const sourceState = getLunarSourceState(selectedState)!;
+    const state = selectedState.apply(selectedState.tr.setMeta(lunarSourceMapPluginKey, {
+      reset: {
+        ...sourceState,
+        sourceMap: {
+          ...sourceState.sourceMap,
+          textSpans: sourceState.sourceMap.textSpans.filter((span) => span.sourceKey !== missing.key),
+        },
+      },
+    }));
+    expect(getLunarSelectionFormattingState(state).available).toBe(false);
+    expect(createToggleLunarInlineFormattingTransaction(state, 'b')).toMatchObject({
+      kind: 'rejected',
+      message: 'The selected text is not fully mapped to editor source.',
+    });
+    expect(getLunarSourceSnapshot(state)?.html).toBe(html);
+  });
 
   it('switches subscript to superscript without combining both tags', () => {
     const { projection, state: initialState } = createState(

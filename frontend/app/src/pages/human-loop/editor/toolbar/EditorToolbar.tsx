@@ -1,7 +1,10 @@
-import { WtButton, WtIcon } from "@lpcp/components/react";
+import { WtButton, WtIcon, WtTabBar } from "@lpcp/components/react";
+import { useState } from "react";
 import type {
+  HtmlEditorMode,
   LunarSelectionFormattingState,
   LunarSelectionFormattingTagName,
+  LunarHistoryState,
 } from "@lpcp/html-editor/core";
 import "./styles.scss";
 
@@ -9,6 +12,7 @@ type EditorToolbarTool = Readonly<{
   icon: string;
   label: string;
   formattingTag?: LunarSelectionFormattingTagName;
+  historyAction?: "undo" | "redo";
 }>;
 
 const editorToolGroups: readonly Readonly<{
@@ -18,8 +22,8 @@ const editorToolGroups: readonly Readonly<{
   {
     label: "History",
     tools: [
-      { icon: "undo", label: "Undo" },
-      { icon: "redo", label: "Redo" },
+      { icon: "undo", label: "Undo", historyAction: "undo" },
+      { icon: "redo", label: "Redo", historyAction: "redo" },
     ],
   },
   {
@@ -47,42 +51,84 @@ const editorToolGroups: readonly Readonly<{
   },
 ] as const;
 
+const editorModes: { value: HtmlEditorMode; label: string }[] = [
+  { value: "rich", label: "Rich Text Editor" },
+  { value: "raw", label: "Raw Editor" },
+  { value: "preview", label: "Preview" },
+];
+
 type EditorToolbarProps = Readonly<{
+  editorMode: HtmlEditorMode;
+  modeSwitching: boolean;
+  modeDisabled: boolean;
   formatting: LunarSelectionFormattingState;
+  history: LunarHistoryState;
+  onHistory: (action: "undo" | "redo") => void;
   onFormat: (tagName: LunarSelectionFormattingTagName) => void;
-  onOpenRawPreview: () => void;
+  onModeChange: (mode: HtmlEditorMode) => Promise<boolean>;
 }>;
 
 export function EditorToolbar({
+  editorMode,
+  modeSwitching,
+  modeDisabled,
   formatting,
+  history,
+  onHistory,
   onFormat,
-  onOpenRawPreview,
+  onModeChange,
 }: EditorToolbarProps) {
+  const [modeRequest, setModeRequest] = useState(0);
+
+  const changeMode = async (mode: HtmlEditorMode) => {
+    if (modeDisabled) return;
+    if (!(await onModeChange(mode))) {
+      // WtTabBar selects on click; restore the confirmed mode if switching was refused.
+      setModeRequest(request => request + 1);
+    }
+  };
+
   return (
     <nav
       className="document-editor-toolbar"
       aria-label="Editor toolbar"
     >
-      <WtButton
-        plain
-        size="small"
-        className="document-editor-toolbar__view"
-        aria-label="Open raw editor and preview"
-        title="Raw editor and preview"
-        onClick={onOpenRawPreview}
-      >
-        <span
-          slot="before"
-          className="document-editor-toolbar__view-icon"
-          aria-hidden="true"
-        >
-          <WtIcon name="code" size="18" />
-        </span>
-      </WtButton>
-      <span
-        className="document-editor-toolbar__view-divider"
-        aria-hidden="true"
+      <WtTabBar
+        key={modeRequest}
+        id="document-editor-view-tabs"
+        className="document-editor-toolbar__modes"
+        aria-label="Editor view"
+        aria-busy={modeSwitching}
+        aria-disabled={modeDisabled}
+        list={editorModes}
+        activeValue={editorMode}
+        tabIndex={modeDisabled ? -1 : 0}
+        onWtChange={event => {
+          const mode = event.detail?.value;
+          if (mode === "rich" || mode === "raw" || mode === "preview") {
+            void changeMode(mode);
+          }
+        }}
+        onKeyDown={event => {
+          if (modeDisabled) return;
+          const index = editorModes.findIndex(mode => mode.value === editorMode);
+          let nextIndex: number;
+          switch (event.key) {
+            case "ArrowRight": nextIndex = (index + 1) % editorModes.length; break;
+            case "ArrowLeft": nextIndex = (index + editorModes.length - 1) % editorModes.length; break;
+            case "Home": nextIndex = 0; break;
+            case "End": nextIndex = editorModes.length - 1; break;
+            default: return;
+          }
+          event.preventDefault();
+          void changeMode(editorModes[nextIndex].value);
+        }}
       />
+      {editorMode === "rich" ? <>
+        <span
+          className="document-editor-toolbar__view-divider"
+          aria-hidden="true"
+        />
 
       <div className="document-editor-toolbar__tools">
         {editorToolGroups.map((group) => (
@@ -94,11 +140,15 @@ export function EditorToolbar({
           >
             {group.tools.map((tool) => {
               const formattingTag = tool.formattingTag;
+              const historyAction = tool.historyAction;
               const formattingValue = formattingTag
                 ? formatting.tags[formattingTag]
                 : undefined;
               const formattingDisabled = Boolean(formattingTag) &&
                 !formatting.available;
+              const disabled = modeDisabled || formattingDisabled || (historyAction === "undo"
+                ? !history.canUndo
+                : historyAction === "redo" && !history.canRedo);
               const buttonClassName = [
                 "document-editor-toolbar__button",
                 formattingValue === "active"
@@ -120,16 +170,12 @@ export function EditorToolbar({
                       ? "mixed"
                       : formattingValue === "active"
                     : undefined}
-                  disabled={formattingDisabled}
-                  title={formattingTag
-                    ? tool.label
-                    : `${tool.label} (coming soon)`}
-                  onMouseDown={formattingTag
-                    ? event => event.preventDefault()
-                    : undefined}
-                  onClick={formattingTag && !formattingDisabled
-                    ? () => onFormat(formattingTag)
-                    : undefined}
+                  disabled={disabled}
+                  title={tool.label}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={disabled ? undefined : historyAction
+                    ? () => onHistory(historyAction)
+                    : formattingTag ? () => onFormat(formattingTag) : undefined}
                 >
                   <span slot="before" aria-hidden="true">
                     <WtIcon name={tool.icon} size="18" />
@@ -140,6 +186,7 @@ export function EditorToolbar({
           </div>
         ))}
       </div>
+      </> : null}
     </nav>
   );
 }

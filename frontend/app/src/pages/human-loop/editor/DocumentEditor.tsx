@@ -11,7 +11,9 @@ import {
   type HeatItemData,
 } from "@lpcp/components/react";
 import {
+  EMPTY_LUNAR_HISTORY_STATE,
   EMPTY_LUNAR_SELECTION_FORMATTING_STATE,
+  type HtmlEditorMode,
   type LunarSelectionFormattingTagName,
 } from "@lpcp/html-editor/core";
 import {
@@ -54,25 +56,29 @@ const editorHeatItemOptions: HeatItemData[] = [
 
 type DocumentEditorProps = Readonly<{
   content: string;
+  editorMode: HtmlEditorMode;
+  modeSwitching: boolean;
+  modeDisabled: boolean;
   editorRef: RefObject<HtmlEditorElement | null>;
   onAiEditPreviewChange: NonNullable<
     HtmlEditorProps["onAiEditPreviewChange"]
   >;
-  onEditorNodeClick: NonNullable<HtmlEditorProps["onEditorNodeClick"]>;
   onSelectionContextChange: (
     context: EditorSelectionContext | undefined,
   ) => void;
-  onOpenRawPreview: () => void;
+  onModeChange: (mode: HtmlEditorMode) => Promise<boolean>;
   sectionRef: RefObject<HTMLElement | null>;
 }>;
 
 export function DocumentEditor({
   content,
+  editorMode,
+  modeSwitching,
+  modeDisabled,
   editorRef,
   onAiEditPreviewChange,
-  onEditorNodeClick,
   onSelectionContextChange,
-  onOpenRawPreview,
+  onModeChange,
   sectionRef,
 }: DocumentEditorProps) {
   const activeNodeSelectionContextRef = useRef<
@@ -81,11 +87,12 @@ export function DocumentEditor({
   const [formatting, setFormatting] = useState(
     EMPTY_LUNAR_SELECTION_FORMATTING_STATE,
   );
+  const [history, setHistory] = useState(EMPTY_LUNAR_HISTORY_STATE);
   const [heatItemData, setHeatItemData] = useState<HeatItemData[]>([]);
   const [heatBarRenderKey, setHeatBarRenderKey] = useState(0);
 
   const refreshHeatBar = useCallback(async () => {
-    if (!content) {
+    if (!content || editorMode !== "rich") {
       setHeatItemData([]);
       return;
     }
@@ -103,7 +110,7 @@ export function DocumentEditor({
       : [];
     setHeatItemData(nextItems);
     setHeatBarRenderKey((key) => key + 1);
-  }, [content, sectionRef]);
+  }, [content, editorMode, sectionRef]);
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -114,9 +121,10 @@ export function DocumentEditor({
 
   useEffect(() => {
     activeNodeSelectionContextRef.current = undefined;
-  }, [content]);
+  }, [content, editorMode]);
 
   useEffect(() => {
+    if (editorMode !== "rich") return;
     const publishSelectionContext = () => {
       const editorRoot = sectionRef.current?.querySelector<HTMLElement>(
         editorHeatContainerSelector,
@@ -135,11 +143,12 @@ export function DocumentEditor({
     document.addEventListener("selectionchange", publishSelectionContext);
     return () =>
       document.removeEventListener("selectionchange", publishSelectionContext);
-  }, [onSelectionContextChange, sectionRef]);
+  }, [editorMode, onSelectionContextChange, sectionRef]);
 
   const handleNodeSelectionClickCapture = (
     event: ReactMouseEvent<HTMLElement>,
   ) => {
+    if (editorMode !== "rich") return;
     const editorRoot = sectionRef.current?.querySelector<HTMLElement>(
       editorHeatContainerSelector,
     );
@@ -186,7 +195,7 @@ export function DocumentEditor({
     }
   };
 
-  const showHeatBar = heatItemData.length > 0;
+  const showHeatBar = editorMode === "rich" && heatItemData.length > 0;
 
   return (
     <section
@@ -197,13 +206,21 @@ export function DocumentEditor({
       onPointerDownCapture={handleEditorPointerDownCapture}
     >
       <EditorToolbar
+        editorMode={editorMode}
+        modeSwitching={modeSwitching}
+        modeDisabled={modeDisabled}
         formatting={formatting}
+        history={history}
+        onHistory={action => void editorRef.current?.[action]()}
         onFormat={tagName => void handleFormat(tagName)}
-        onOpenRawPreview={onOpenRawPreview}
+        onModeChange={onModeChange}
       />
       <div
         id="document-content-panel"
         className="document-page__content-panel"
+        role="tabpanel"
+        aria-labelledby="document-editor-view-tabs"
+        aria-busy={modeSwitching}
       >
         <HtmlEditorPanelBody
           className="document-page__editor-body"
@@ -216,11 +233,11 @@ export function DocumentEditor({
             selectionMenuVisible={false}
             showSectionTags
             onAiEditPreviewChange={onAiEditPreviewChange}
-            onEditorNodeClick={onEditorNodeClick}
             onReviewChangeResolved={() => {
               void refreshHeatBar();
             }}
             onSelectionFormattingChange={setFormatting}
+            onHistoryStateChange={setHistory}
             onSourceExportError={(detail) =>
               WtNotificationService.error(detail.message)
             }

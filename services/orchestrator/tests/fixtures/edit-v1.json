@@ -1,0 +1,789 @@
+{
+  "createBatchReplaceRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Replace prepared by with issued by.",
+    "allowedOperations": [
+      "replace_text"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 84,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "editCandidates": [
+        {
+          "candidateId": "candidate-1",
+          "tagName": "p",
+          "text": "prepared by one and prepared by two",
+          "target": {
+            "sourceKey": "text-1",
+            "from": 0,
+            "to": 35,
+            "expectedText": "prepared by one and prepared by two"
+          }
+        },
+        {
+          "candidateId": "candidate-2",
+          "tagName": "p",
+          "text": "This was prepared by the Commission",
+          "target": {
+            "sourceKey": "text-2",
+            "from": 0,
+            "to": 35,
+            "expectedText": "This was prepared by the Commission"
+          }
+        },
+        {
+          "candidateId": "candidate-3",
+          "tagName": "p",
+          "text": "Unrelated text",
+          "target": {
+            "sourceKey": "text-3",
+            "from": 0,
+            "to": 14,
+            "expectedText": "Unrelated text"
+          }
+        }
+      ],
+      "editCandidatesTruncated": false
+    }
+  },
+  "createDocumentCandidateRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Shorten the paragraph about Beta.",
+    "allowedOperations": [
+      "replace_text"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 84,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "editCandidates": [
+        {
+          "candidateId": "candidate-1",
+          "tagName": "p",
+          "text": "Alpha",
+          "target": {
+            "sourceKey": "text-1",
+            "from": 0,
+            "to": 5,
+            "expectedText": "Alpha"
+          }
+        },
+        {
+          "candidateId": "candidate-2",
+          "tagName": "p",
+          "text": "Beta has a long explanation.",
+          "blockText": "Definition: Beta has a long explanation.",
+          "target": {
+            "sourceKey": "text-2",
+            "from": 0,
+            "to": 28,
+            "expectedText": "Beta has a long explanation."
+          }
+        }
+      ],
+      "editCandidatesTruncated": false
+    }
+  },
+  "createDocumentMathCandidateRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "把全文第一个数学公式改为 x^3。",
+    "allowedOperations": [
+      "replace_text",
+      "set_math_latex"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "mathEditCandidates": [
+        {
+          "candidateId": "math-candidate-1",
+          "display": "inline",
+          "latex": "x^2",
+          "target": {
+            "sourceKey": "formula-1",
+            "expectedTagName": "span",
+            "expectedDisplay": "inline",
+            "expectedLatex": "x^2"
+          }
+        },
+        {
+          "candidateId": "math-candidate-2",
+          "display": "inline",
+          "latex": "y^2",
+          "target": {
+            "sourceKey": "formula-2",
+            "expectedTagName": "span",
+            "expectedDisplay": "inline",
+            "expectedLatex": "y^2"
+          }
+        }
+      ],
+      "mathEditCandidatesTruncated": false
+    }
+  },
+  "createDocumentStructureRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Generate an English summary of the complete document.",
+    "allowedOperations": [
+      "upsert_summary"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "budget": {
+        "maxContentCharacters": 100000,
+        "usedContentCharacters": 41,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "documentStructure": {
+        "version": "semantic-blocks/v1",
+        "blocks": [
+          {
+            "blockId": "block-1",
+            "kind": "heading",
+            "tagName": "h1",
+            "text": "Contract",
+            "level": 1
+          },
+          {
+            "blockId": "block-2",
+            "kind": "paragraph",
+            "tagName": "p",
+            "sectionPath": [
+              "block-1"
+            ],
+            "text": "Alpha and Beta are defined terms."
+          }
+        ],
+        "truncated": false
+      }
+    }
+  },
+  "createMathCandidateRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Correct the first math in the selection.",
+    "allowedOperations": [
+      "replace_selection",
+      "set_math_latex"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "multi_text",
+        "target": {
+          "sourceUnitKey": "paragraph-1",
+          "ranges": [
+            {
+              "sourceKey": "text-1",
+              "from": 0,
+              "to": 6,
+              "expectedText": "Alpha "
+            },
+            {
+              "sourceKey": "text-2",
+              "from": 0,
+              "to": 4,
+              "expectedText": "Beta"
+            }
+          ],
+          "expectedText": "Alpha Beta"
+        }
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "mathEditCandidates": [
+        {
+          "candidateId": "math-candidate-1",
+          "display": "inline",
+          "latex": "x^2",
+          "target": {
+            "sourceKey": "formula-1",
+            "expectedTagName": "span",
+            "expectedDisplay": "inline",
+            "expectedLatex": "x^2"
+          }
+        },
+        {
+          "candidateId": "math-candidate-2",
+          "display": "inline",
+          "latex": "y^2",
+          "target": {
+            "sourceKey": "formula-2",
+            "expectedTagName": "span",
+            "expectedDisplay": "inline",
+            "expectedLatex": "y^2"
+          }
+        }
+      ]
+    }
+  },
+  "createMathRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Correct the selected formula.",
+    "allowedOperations": [
+      "set_math_latex"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "math",
+        "target": {
+          "sourceKey": "formula-1",
+          "expectedTagName": "span",
+          "expectedDisplay": "inline",
+          "expectedLatex": "x^2"
+        }
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      }
+    }
+  },
+  "createMultiBlockTextRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Replace the selected text.",
+    "allowedOperations": [
+      "replace_block_range"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "multi_block_text",
+        "target": {
+          "parentSourceKey": "section-1",
+          "sourceUnitKeys": [
+            "paragraph-1",
+            "paragraph-2"
+          ],
+          "start": {
+            "sourceKey": "text-1",
+            "from": 6,
+            "to": 10,
+            "expectedText": "Beta"
+          },
+          "end": {
+            "sourceKey": "text-2",
+            "from": 0,
+            "to": 5,
+            "expectedText": "Gamma"
+          },
+          "expectedText": "Beta\nGamma"
+        }
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      }
+    }
+  },
+  "createMultiTextRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Replace the selected text.",
+    "allowedOperations": [
+      "replace_selection"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "multi_text",
+        "target": {
+          "sourceUnitKey": "paragraph-1",
+          "ranges": [
+            {
+              "sourceKey": "text-1",
+              "from": 0,
+              "to": 6,
+              "expectedText": "Alpha "
+            },
+            {
+              "sourceKey": "text-2",
+              "from": 0,
+              "to": 4,
+              "expectedText": "Beta"
+            }
+          ],
+          "expectedText": "Alpha Beta"
+        }
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      }
+    }
+  },
+  "createNodeCandidateRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Simplify each fact in the selected node.",
+    "allowedOperations": [
+      "replace_text"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "node",
+        "sourceKey": "material-facts",
+        "expectedKind": "element",
+        "expectedTagName": "div"
+      },
+      "focusNode": {
+        "sourceKey": "material-facts",
+        "kind": "element",
+        "tagName": "div",
+        "text": "First material fact. Second material fact."
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 84,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "editCandidates": [
+        {
+          "candidateId": "candidate-1",
+          "tagName": "li",
+          "text": "First material fact has a long explanation.",
+          "target": {
+            "sourceKey": "text-1",
+            "from": 0,
+            "to": 43,
+            "expectedText": "First material fact has a long explanation."
+          }
+        },
+        {
+          "candidateId": "candidate-2",
+          "tagName": "li",
+          "text": "Second material fact has another long explanation.",
+          "target": {
+            "sourceKey": "text-2",
+            "from": 0,
+            "to": 50,
+            "expectedText": "Second material fact has another long explanation."
+          }
+        }
+      ],
+      "editCandidatesTruncated": false
+    }
+  },
+  "createRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Replace the selected text.",
+    "allowedOperations": [
+      "replace_text"
+    ],
+    "contextScope": "surrounding",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "text",
+        "range": {
+          "sourceKey": "text-1",
+          "from": 0,
+          "to": 4,
+          "expectedText": "Beta"
+        }
+      },
+      "focusNode": {
+        "sourceKey": "paragraph-1",
+        "kind": "element",
+        "tagName": "p",
+        "html": "<p>Beta</p>"
+      },
+      "budget": {
+        "maxContentCharacters": 32000,
+        "usedContentCharacters": 11,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      }
+    }
+  },
+  "createSummaryChunkRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Generate an English summary of the complete document.",
+    "allowedOperations": [
+      "upsert_summary"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "budget": {
+        "maxContentCharacters": 100000,
+        "usedContentCharacters": 41,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "documentStructure": {
+        "version": "semantic-blocks/v1",
+        "blocks": [
+          {
+            "blockId": "block-1",
+            "kind": "heading",
+            "tagName": "h1",
+            "text": "Contract",
+            "level": 1
+          },
+          {
+            "blockId": "block-2",
+            "kind": "paragraph",
+            "tagName": "p",
+            "sectionPath": [
+              "block-1"
+            ],
+            "text": "Alpha and Beta are defined terms."
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "requestMode": "summary-chunk",
+    "summaryChunk": {
+      "chunkIndex": 1,
+      "totalChunks": 2
+    }
+  },
+  "createSummaryReduceRequest": {
+    "protocolVersion": "lunar-ai-edit/v1",
+    "offsetUnit": "utf16-code-unit",
+    "requestId": "request-1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {
+      "generation": 2,
+      "revision": 7
+    },
+    "instruction": "Generate an English summary of the complete document.",
+    "allowedOperations": [
+      "upsert_summary"
+    ],
+    "contextScope": "full-document",
+    "conversation": {
+      "exchanges": [
+        {
+          "instruction": "Use concise legal wording.",
+          "response": "Shortened the selected wording.",
+          "outcome": "accepted"
+        }
+      ],
+      "truncated": false
+    },
+    "context": {
+      "selection": {
+        "kind": "none"
+      },
+      "budget": {
+        "maxContentCharacters": 100000,
+        "usedContentCharacters": 121,
+        "truncated": false,
+        "omittedNearbyNodeCount": 0,
+        "truncatedSourceKeys": []
+      },
+      "documentSummaryParts": [
+        {
+          "chunkIndex": 1,
+          "totalChunks": 2,
+          "overview": "The first part defines the scope.",
+          "keyPoints": [
+            "Alpha is defined."
+          ]
+        },
+        {
+          "chunkIndex": 2,
+          "totalChunks": 2,
+          "overview": "The second part states the result.",
+          "keyPoints": [
+            "Beta controls the final outcome."
+          ]
+        }
+      ]
+    },
+    "requestMode": "summary-reduce"
+  }
+}

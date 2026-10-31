@@ -6,11 +6,17 @@
 > smoke 已完成；`P6-007` 剩余项仅指真实外部检索环境下的浏览器页面验收。
 > 因此“功能已实现”与“外部浏览器验收仍在进行”并不矛盾。
 
+> 2026-10-31 运行时更新：检索已迁至 Python Orchestrator，当前为 Qdrant + BM25+
+> + RRF，文本向量缓存和索引发布记录保存在独立 SQLite。旧 Node 目录及部署资源已删除。
+> 原阶段百分比、远程环境信息和下方 `pnpm` 测试数字均为历史证据；当前启动与 smoke
+> 见 [Orchestrator README](../services/orchestrator/README.md)。迁移时真实 Gateway 与检索
+> API smoke 已通过，完整真实检索到编辑的浏览器验收仍不能由这些 API 结果代替。
+
 ## 目标
 
 用完整文档检索目录、BM25 与多语言 Qdrant 向量检索替代大文档的前缀候选定位，同时保持 Lunar 的 Source 权威和 Proposal 安全边界。
 
-## 当前状态
+## P6 阶段状态（历史）
 
 | 范围 | 状态 | 进度 |
 |---|---|---:|
@@ -22,7 +28,7 @@
 | 真实检索就绪 | 已完成 | 100% |
 | 真实外部验收 | 进行中 | 70% |
 
-## 总体进度
+## P6 总体进度（历史）
 
 `7 个切片中完成 6 个` · `86%` · `[#################---]`
 
@@ -32,12 +38,12 @@
 2. 打开 `outputs/lunar-ai-hybrid-retrieval/task-board.xlsx`。
 3. 运行 `git status --short`，保留用户或其他任务的修改。
 4. Editor 入口：`core/ai/context-builder.ts`、`protocol.ts`、`wt-lunar-editor.tsx`。
-5. Service 入口：`services/ai-service/src/app.ts`、`config.ts`、`providers`。
-6. Frontend 入口：`AiEditAssistant.tsx` 和 `html-detail/ai/transport.ts`。
+5. Service 入口：`services/orchestrator/src/orchestrator/app.py`、`core/config.py`、`services/retrieval.py` 和 `infrastructure/`。
+6. Frontend 入口：`frontend/app/src/components/Assistant/chat/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
 7. 先运行 focused tests；用户要求不要在每次小改后运行完整 build。
-8. 真实联调通过 `services/ai-service/deploy/gpu-retrieval` 启动远程
-   BGE-M3 与 Qdrant，
-   建立本地 SSH 隧道后运行 `pnpm smoke:retrieval`。
+8. 真实联调需独立准备 Embedding 与 Qdrant，在 Orchestrator `.env` 配置端点；使用
+   远程 loopback 服务时先建立 SSH 隧道。然后在 `services/orchestrator` 运行
+   `uv run --locked python scripts/smoke.py --retrieval`。旧 Compose 和模型下载脚本已删除。
 
 ## 架构切片图
 
@@ -46,7 +52,7 @@ flowchart LR
     E["编辑器完整 chunk 目录"]
     I["索引 API"]
     Q["Qdrant 多语言向量"]
-    B["MiniSearch BM25"]
+    B["BM25+ 词法检索"]
     R["RRF Top-K"]
     X["编辑器精确候选"]
     C["现有对话/提案编译器"]
@@ -56,7 +62,7 @@ flowchart LR
     R --> X --> C
 ```
 
-## 阶段计划
+## 原 P6 阶段计划（历史）
 
 | ID | 阶段 | 完成标准 | 状态 |
 |---|---|---|---|
@@ -85,7 +91,10 @@ flowchart LR
 | TEI 1.9 与服务器 NVIDIA 535 驱动不兼容 | 1.9 要求 CUDA 12.9；`turing-1.6` 使用 CUDA 12.2 | 固定 TEI 1.6 镜像 digest，不升级驱动，避免影响 GPU 1 上已有 VLLM |
 | hf-mirror 不满足 TEI 1.6 下载器的 `Content-Range` 要求 | 内置下载器失败；Python Hugging Face client 可完整下载 | 固定模型 snapshot，预下载后让 TEI 从挂载缓存离线启动 |
 
-## 最新测试证据
+## P6 阶段测试证据（历史）
+
+下表中的 Node、MiniSearch、Compose、远程服务版本与 `pnpm smoke:retrieval` 属于
+原阶段记录，不再作为当前启动指令。当前 Python 可独立执行测试和 smoke。
 
 | 命令 | 状态 | 证据 |
 |---|---|---|
@@ -108,9 +117,11 @@ flowchart LR
 
 | 风险 | 缓解措施 | 状态 |
 |---|---|---|
-| SSH tunnel 未运行时本地 AI 服务无法访问远程检索服务 | 远程端口保持 loopback；开发时按部署 README 启动 tunnel，连接失败时安全拒绝 | 已控制 |
+| SSH tunnel 未运行时 Orchestrator 无法访问远程 loopback 检索服务 | 配置正确的本地转发端口，连接失败时安全拒绝；旧部署文件已删除，基础设施需独立管理 | 需运行环境保障 |
 | 真实外部检索环境下的浏览器页面验收尚未完成 | 产品编排和自动化测试已通过，远程服务与 API smoke 已通过；剩余工作是在启用真实 embedding/Qdrant 的 html-detail 页面验证无选区定位与提案闭环 | 进行中；不阻塞“功能已实现”状态 |
-| 每个 Rich revision 全量重建 embedding 成本高 | 第一版按版本缓存；后续按 source operation 增量更新 | 已接受的限制 |
+| 新 revision 的索引成本 | 当前按文本内容及模型身份持久化复用向量，只计算未缓存文本；Qdrant 仍写入完整新版本，尚未按 source operation 增量更新 | 已缓解，完整大文档耗时待实测 |
+| 上传或索引任务因服务重启中断 | 上传会话和任务仍在进程内，重启需重新上传；已缓存向量可复用 | 尚无持久化 Worker 队列 |
+| 旧版本和失败暂存向量累积 | 当前通过 SQLite 发布记录隔离版本，未自动回收旧 points 或缓存 | 后续补受控清理 |
 | Qdrant 索引成为第二源码权威 | payload 不含 sourceKey；最终 target 在浏览器当前版本重新展开 | 已控制 |
 | 大 block 超过 embedding 输入限制 | 只按精确候选边界切窗 | 进行中 |
 | 真实大文档产生近 1.5 万个短 block chunk | 相邻短 block 聚合为有界检索窗口，并使用分批 HTTP 上传；SSE 仅回传进度 | 已缓解，待真实页面复验 |

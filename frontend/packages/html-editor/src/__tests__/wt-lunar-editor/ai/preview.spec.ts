@@ -616,6 +616,7 @@ describe('Lunar AI edit preview', () => {
       kind: 'accepted',
       proposalId: 'proposal-1',
       sourceOperationId: 'ai-edit:proposal-1',
+      nodeReferences: [expect.objectContaining({ version: 1, label: 'Gamma' })],
     });
     expect(view.state.doc.textContent).toBe('Gamma');
     expect(getLunarSourceSnapshot(view.state)?.html).toBe('<p>Gamma</p>');

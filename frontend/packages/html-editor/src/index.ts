@@ -1,4 +1,6 @@
 export * from './utils';
+export { EMPTY_LUNAR_HISTORY_STATE } from './components/wt-lunar-editor/core/history';
+export type { LunarHistoryState } from './components/wt-lunar-editor/core/history';
 export {
   AI_DEFAULT_CONTEXT_CONTENT_CHARACTERS,
   AI_DOCUMENT_STRUCTURE_BLOCK_KINDS,
@@ -15,6 +17,7 @@ export {
   AI_TEXT_OFFSET_UNIT,
 } from './components/wt-lunar-editor/core/ai/protocol';
 export type * from './components/wt-lunar-editor/core/ai/protocol';
+export type { AiEditNodeReference } from './components/wt-lunar-editor/core/ai/navigation';
 export type {
   AiEditorContextResult,
   AiEditorContextSnapshot,

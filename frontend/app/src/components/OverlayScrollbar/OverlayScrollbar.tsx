@@ -22,7 +22,6 @@ const RAIL_PX = 12;
 type ScrollBinding = {
   element: HTMLElement;
   hadHiddenClass: boolean;
-  paddingInlineEnd: string;
 };
 
 function isScrollableOverflowY(overflowY: string) {
@@ -267,14 +266,12 @@ export function OverlayScrollbar({
         if (!current.hadHiddenClass) {
           current.element.classList.remove(NATIVE_SCROLLBAR_HIDDEN_CLASS);
         }
-        current.element.style.paddingInlineEnd = current.paddingInlineEnd;
         current.element.removeEventListener("scroll", handleScroll);
       }
       bindingRef.current = next
         ? {
             element: next,
             hadHiddenClass: next.classList.contains(NATIVE_SCROLLBAR_HIDDEN_CLASS),
-            paddingInlineEnd: next.style.paddingInlineEnd,
           }
         : null;
       if (!next) {
@@ -282,7 +279,6 @@ export function OverlayScrollbar({
         return;
       }
       next.classList.add(NATIVE_SCROLLBAR_HIDDEN_CLASS);
-      next.style.paddingInlineEnd = `${RAIL_PX}px`;
       next.addEventListener("scroll", handleScroll, { passive: true });
       if (initialScrollTop !== undefined) {
         const maxScrollTop = Math.max(0, next.scrollHeight - next.clientHeight);

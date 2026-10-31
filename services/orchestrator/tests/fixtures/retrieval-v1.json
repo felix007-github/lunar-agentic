@@ -1,0 +1,22 @@
+{
+  "indexRequest": {
+    "protocolVersion": "lunar-ai-retrieval/v1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {"generation": 1, "revision": 7},
+    "chunks": [
+      {"chunkId": "retrieval-chunk-1", "tagName": "p", "text": "The Minister may revoke the licence after notice."},
+      {"chunkId": "retrieval-chunk-2", "tagName": "h2", "text": "Section 116: Minister's decision on appeal."},
+      {"chunkId": "retrieval-chunk-3", "tagName": "p", "text": "General interpretation and commencement provisions."}
+    ]
+  },
+  "searchRequest": {
+    "protocolVersion": "lunar-ai-retrieval/v1",
+    "conversationId": "conversation-1",
+    "documentId": "document-1",
+    "baseVersion": {"generation": 1, "revision": 7},
+    "instruction": "Section 116 appeal",
+    "limit": 2
+  },
+  "expectedIndexId": "73335135d6107df14ef3b55f2bc85a42abaff3447aa2c21e6e31c33836bed973"
+}

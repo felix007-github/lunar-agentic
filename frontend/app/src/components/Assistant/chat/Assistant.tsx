@@ -5,9 +5,9 @@ import {
 } from "../panel/AssistantPanel";
 import type { HtmlEditorElement } from "@/components/HtmlEditor";
 import type {
-  AiConversationExchange,
   AiDocumentSummaryPart,
   AiEditPreviewSnapshot,
+  AiEditNodeReference,
   AiEditorContextBudget,
   AiEditorContextSnapshot,
   HtmlEditorMode,
@@ -23,6 +23,7 @@ import {
   PlusOutlined,
   RobotOutlined,
   SendOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import { Popover } from "antd";
 import {
@@ -42,7 +43,6 @@ import {
   aiRetrievalTransport,
   AI_MAX_SUMMARY_CHUNK_PROMPT_CHARACTERS,
   AI_SUMMARY_MAP_CONCURRENCY,
-  createBoundedAiConversation,
   createAiConversationId,
   createAiEditRequest,
   createAiSummaryChunkGroups,
@@ -52,21 +52,16 @@ import {
   selectAiRetrievalContextHits,
   splitAiSummaryChunkGroup,
   type AiEditTransport,
+  type AiEditStreamEvent,
   type AiRetrievalTransport,
 } from "../ai";
 import "./styles.scss";
-import {
-  advanceAiRequestProgress,
-  type AiRequestProgressStep,
-} from "./ai-request-progress";
 import { MathLiveContent } from "../content/MathLiveContent";
-
-type ChatMessage = {
-  id: number;
-  role: "user" | "assistant";
-  text: string;
-  tone?: "error" | "success";
-};
+import { MarkdownMessage } from "../content/MarkdownMessage";
+import type { ChatHistoryStore, ChatMessage } from "./chat-history";
+import { useChatHistory } from "./useChatHistory";
+import { useChatRequestState } from "./useChatRequestState";
+import { MessageNodeLinks } from "./MessageNodeLinks";
 
 export type AssistantProps = {
   ariaLabel?: string;
@@ -86,6 +81,7 @@ export type AssistantProps = {
   tools?: readonly AssistantTool[];
   transport?: AiEditTransport;
   retrievalTransport?: AiRetrievalTransport;
+  historyStore?: ChatHistoryStore;
 };
 
 export type AssistantTool = Readonly<{
@@ -96,11 +92,6 @@ export type AssistantTool = Readonly<{
   label: ReactNode;
   onSelect: () => Promise<void> | void;
 }>;
-
-type PendingConversationExchange = Omit<
-  AiConversationExchange,
-  "outcome"
->;
 
 const SMART_CONTEXT_SCOPE = "full-document" as const;
 
@@ -159,21 +150,29 @@ function formatLiteralPreview(value: string) {
     : normalized;
 }
 
-let nextMessageId = 1;
-
 function createMessage(
   role: ChatMessage["role"],
   text: string,
   tone?: ChatMessage["tone"],
+  details?: Partial<Pick<ChatMessage, "status" | "metadata">>,
 ): ChatMessage {
-  return { id: nextMessageId++, role, text, tone };
+  return {
+    id: createAiConversationId(), role, text, tone,
+    status: tone === "error" ? "error" : "complete", ...details,
+  };
 }
 
 function getRejectedMessage(result: { code: string; message: string }) {
   return `${result.message}（${result.code}）`;
 }
 
-export function Assistant({
+export function Assistant(props: AssistantProps) {
+  // A document switch owns a fresh UI/request lifecycle. Restored messages are
+  // loaded by document ID; old requests cannot populate the next document.
+  return <DocumentAssistant key={props.documentId} {...props} />;
+}
+
+function DocumentAssistant({
   ariaLabel = "AI edit assistant",
   chatContext,
   className,
@@ -191,9 +190,9 @@ export function Assistant({
   tools = [],
   transport = aiEditTransport,
   retrievalTransport = aiRetrievalTransport,
+  historyStore,
 }: AssistantProps) {
   const [instruction, setInstruction] = useState("");
-  const [busy, setBusy] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsId = useId();
   const [lastContextBudget, setLastContextBudget] =
@@ -202,30 +201,29 @@ export function Assistant({
     count: number;
     truncated: boolean;
   }>();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [requestProgress, setRequestProgress] = useState<
-    readonly AiRequestProgressStep[]
-  >([]);
-  const [modelProcessingStartedAt, setModelProcessingStartedAt] =
-    useState<number>();
-  const [modelElapsedSeconds, setModelElapsedSeconds] = useState(0);
   const [conversationId] = useState(() => createAiConversationId());
+  const {
+    busy, setBusy, streamedMessage, setStreamedMessage, requestPhase, setRequestPhase,
+    requestProgress, setRequestProgress, modelProcessingStartedAt, setModelProcessingStartedAt,
+    modelElapsedSeconds, setModelElapsedSeconds, setActiveRequestId, appendStreamDelta, showProgress,
+  } = useChatRequestState(documentId, conversationId);
   const activeRequestRef = useRef<
     { requestId: string; controller: AbortController } | undefined
   >(undefined);
-  const conversationExchangesRef = useRef<AiConversationExchange[]>([]);
-  const conversationTruncatedRef = useRef(false);
-  const pendingConversationRef = useRef<
-    PendingConversationExchange | undefined
-  >(undefined);
+  const activeTurnRef = useRef<{ id: string; begun: boolean } | undefined>(undefined);
+  const pendingTurnRef = useRef<{ id: string; proposalId: string } | undefined>(undefined);
   const previousPreviewIdRef = useRef(preview.preview?.proposalId);
   const resolvingPreviewRef = useRef(false);
   const submittingRef = useRef(false);
   const retrievalIndexKeyRef = useRef<string | undefined>(undefined);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
+  const history = useChatHistory(documentId, historyStore, conversationId);
+  const { messages, appendMessage: appendHistoryMessage, updateMessage, beginTurn, reportOutcome } = history;
+  const historyBlocked = history.loading || Boolean(history.loadError || history.saveError) || !documentId;
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       activeRequestRef.current?.controller.abort();
@@ -235,18 +233,26 @@ export function Assistant({
   }, []);
 
   const appendMessage = useCallback((message: ChatMessage) => {
-    setMessages((current) => [...current, message]);
-  }, []);
+    const turn = activeTurnRef.current;
+    if (turn && (message.role === "user" || activeRequestRef.current)) {
+      message = { ...message, id: `${turn.id}-${message.role}`,
+        metadata: { ...message.metadata, turnId: turn.id } };
+      if (message.role === "user") message.status = "pending";
+      else {
+        updateMessage(`${turn.id}-user`, { status: "complete" });
+        if (turn.begun && (message.status === "error" || message.status === "stopped")) {
+          void reportOutcome(turn.id, message.status === "stopped" ? { outcome: "stopped" } :
+            { outcome: "error", message: message.text.slice(0, 10_000) });
+        }
+      }
+    }
+    appendHistoryMessage(message);
+  }, [appendHistoryMessage, updateMessage, reportOutcome]);
 
-  const showProgress = useCallback((step: AiRequestProgressStep) => {
-    setRequestProgress((current) =>
-      advanceAiRequestProgress(current, step),
-    );
-  }, []);
-
+  const lastMessageId = messages.at(-1)?.id;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ block: "nearest" });
-  }, [messages.length, preview.preview?.proposalId, requestProgress]);
+  }, [lastMessageId, preview.preview?.proposalId, requestProgress, requestPhase, streamedMessage]);
 
   useEffect(() => {
     if (!busy || modelProcessingStartedAt === undefined) return;
@@ -258,19 +264,18 @@ export function Assistant({
     updateElapsedTime();
     const timer = window.setInterval(updateElapsedTime, 1_000);
     return () => window.clearInterval(timer);
-  }, [busy, modelProcessingStartedAt]);
+  }, [busy, modelProcessingStartedAt, setModelElapsedSeconds]);
 
-  const appendConversationExchange = useCallback(
-    (exchange: AiConversationExchange) => {
-      const bounded = createBoundedAiConversation(
-        [...conversationExchangesRef.current, exchange],
-        conversationTruncatedRef.current,
-      );
-      conversationExchangesRef.current = [...bounded.exchanges];
-      conversationTruncatedRef.current = bounded.truncated;
-    },
-    [],
-  );
+  const recordPreviewOutcome = useCallback(async (outcome: "accepted" | "rejected", nodeReferences?: AiEditNodeReference[]) => {
+    const pending = pendingTurnRef.current;
+    if (!pending) return;
+    pendingTurnRef.current = undefined;
+    updateMessage(`${pending.id}-assistant`, { status: outcome,
+      ...(nodeReferences ? { metadata: { nodeReferences } } : {}) });
+    await reportOutcome(pending.id, outcome === "accepted"
+      ? { outcome, proposalId: pending.proposalId, nodeReferences }
+      : { outcome, proposalId: pending.proposalId });
+  }, [reportOutcome, updateMessage]);
 
   useEffect(() => {
     const currentPreviewId = preview.preview?.proposalId;
@@ -278,16 +283,12 @@ export function Assistant({
       previousPreviewIdRef.current &&
       !currentPreviewId &&
       !resolvingPreviewRef.current &&
-      pendingConversationRef.current
+      pendingTurnRef.current
     ) {
-      appendConversationExchange({
-        ...pendingConversationRef.current,
-        outcome: "rejected",
-      });
-      pendingConversationRef.current = undefined;
+      void recordPreviewOutcome("rejected");
     }
     previousPreviewIdRef.current = currentPreviewId;
-  }, [appendConversationExchange, preview.preview?.proposalId]);
+  }, [recordPreviewOutcome, preview.preview?.proposalId]);
 
   const holdCurrentSelection = useCallback(() => {
     void editorRef.current?.holdAiSelection();
@@ -297,21 +298,16 @@ export function Assistant({
     async (event?: FormEvent, requestedCommand?: string) => {
       event?.preventDefault();
       const command = requestedCommand?.trim() || instruction.trim();
-      if (!command || busy || submittingRef.current) {
+      if (!command || busy || submittingRef.current || historyBlocked) {
         return;
       }
 
       if (preview.preview) {
-        appendMessage(
-          createMessage(
-            "assistant",
-            "请先接受或拒绝当前预览，再发送下一条指令。",
-            "error",
-          ),
-        );
         return;
       }
 
+      const turnId = createAiConversationId();
+      activeTurnRef.current = { id: turnId, begun: false };
       appendMessage(createMessage("user", command));
       if (editorMode !== "rich") {
         appendMessage(
@@ -334,6 +330,8 @@ export function Assistant({
 
       submittingRef.current = true;
       setBusy(true);
+      setStreamedMessage("");
+      setRequestPhase(command === SUMMARY_COMMAND ? "document" : "reply");
       setModelProcessingStartedAt(undefined);
       setModelElapsedSeconds(0);
       setRequestProgress([
@@ -352,7 +350,7 @@ export function Assistant({
       const withModelElapsedTime = (message: string) => (
         modelStartedAt === undefined
           ? message
-          : `${message}（AI 处理耗时 ${formatElapsedTime(
+          : `${message}\n\n（AI 处理耗时 ${formatElapsedTime(
             (Date.now() - modelStartedAt) / 1_000,
           )}）`
       );
@@ -363,7 +361,24 @@ export function Assistant({
         requestId: contextOperationId,
         controller,
       };
+      setActiveRequestId(contextOperationId);
+      const onStreamEvent = (streamEvent: AiEditStreamEvent) => {
+        if (!mountedRef.current || controller.signal.aborted ||
+            activeRequestRef.current?.controller !== controller ||
+            activeRequestRef.current.requestId !== streamEvent.requestId) return;
+        if (streamEvent.type === "message-delta") {
+          appendStreamDelta(streamEvent.requestId, streamEvent.delta);
+        } else {
+          showProgress({
+            id: "server-response",
+            label: streamEvent.message,
+          });
+        }
+      };
       try {
+        await beginTurn(turnId, command);
+        if (activeTurnRef.current?.id === turnId) activeTurnRef.current.begun = true;
+        controller.signal.throwIfAborted();
         let documentSelectionOptions: {
           selectionScope: "document";
         } | undefined = command === SUMMARY_COMMAND
@@ -383,52 +398,52 @@ export function Assistant({
         if (command !== SUMMARY_COMMAND) {
           const initialSelectionKind = contextResult.value.context.selection.kind;
           const resolvingDocumentNeed = initialSelectionKind === "none";
-          const scopeConversation = createBoundedAiConversation(
-            conversationExchangesRef.current,
-            conversationTruncatedRef.current,
-          );
           const scopeRequest = createAiEditRequest(contextResult.value, {
             conversationId,
             documentId,
             instruction: command,
             requestMode: "scope-resolution",
             contextScope: SMART_CONTEXT_SCOPE,
-            conversation: scopeConversation,
           });
           activeRequestRef.current = {
             requestId: scopeRequest.requestId,
             controller,
           };
+          setActiveRequestId(scopeRequest.requestId);
           showProgress({
             id: "resolve-scope",
-            label: resolvingDocumentNeed
-              ? "正在判断是否需要读取全文"
-              : "正在判断修改作用域",
-            detail: resolvingDocumentNeed
-              ? "先识别指令意图，避免不必要的全文索引"
-              : "确认本次指令针对当前选区还是全文",
+            label: "正在理解请求并生成回复",
+            detail: "普通聊天直接回答，需要文档上下文或编辑时再继续处理",
           });
           startModelProcessing();
           const scopeResponse = await transport.send(scopeRequest, {
+            turnId: historyStore ? turnId : undefined,
             signal: controller.signal,
+            onEvent: onStreamEvent,
           });
+          controller.signal.throwIfAborted();
           if (
             activeRequestRef.current?.requestId !== scopeRequest.requestId
           ) {
+            return;
+          }
+          setStreamedMessage("");
+          if (scopeResponse.kind === "message") {
+            appendMessage(createMessage("assistant", withModelElapsedTime(scopeResponse.message)));
+            setInstruction("");
             return;
           }
           if (scopeResponse.kind !== "scope-resolution") {
             appendMessage(
               createMessage(
                 "assistant",
-                scopeResponse.kind === "message"
-                  ? scopeResponse.message
-                  : "AI 作用域预处理没有返回有效判断，未生成修改。",
+                "AI 请求分流没有返回有效判断，未生成修改。",
                 "error",
               ),
             );
             return;
           }
+          setRequestPhase("document");
           requiresDocumentContext = scopeResponse.scope === "document";
           showProgress({
             id: "resolve-scope",
@@ -601,19 +616,11 @@ export function Assistant({
             : undefined,
         );
 
-        const conversation = createBoundedAiConversation(
-          conversationExchangesRef.current,
-          conversationTruncatedRef.current,
-        );
-        conversationExchangesRef.current = [...conversation.exchanges];
-        conversationTruncatedRef.current = conversation.truncated;
-
         const requestOptions = {
           conversationId,
           documentId,
           instruction: command,
           contextScope: SMART_CONTEXT_SCOPE,
-          conversation,
           ...(
             contextResult.value.context.selection.kind === "none" &&
             !requiresDocumentContext
@@ -730,6 +737,7 @@ export function Assistant({
             requestId: summaryMapOperationId,
             controller,
           };
+          setActiveRequestId(summaryMapOperationId);
           let completedChunkCount = 0;
           showProgress({
             id: "summarize-document-chunk",
@@ -758,6 +766,7 @@ export function Assistant({
                 >;
                 try {
                   chunkResponse = await transport.send(chunkRequest, {
+                    turnId: historyStore ? turnId : undefined,
                     signal: controller.signal,
                   });
                 } catch (error) {
@@ -860,8 +869,11 @@ export function Assistant({
             requestId: request.requestId,
             controller,
           };
+          setActiveRequestId(request.requestId);
           response = await transport.send(request, {
+            turnId: historyStore ? turnId : undefined,
             signal: controller.signal,
+            onEvent: onStreamEvent,
           });
         } else {
           request = createAiEditRequest(contextResult.value, requestOptions);
@@ -869,6 +881,7 @@ export function Assistant({
             requestId: request.requestId,
             controller,
           };
+          setActiveRequestId(request.requestId);
           showProgress({
             id: "generate-proposal",
             label: "正在等待 AI 响应",
@@ -876,9 +889,13 @@ export function Assistant({
           });
           startModelProcessing();
           response = await transport.send(request, {
+            turnId: historyStore ? turnId : undefined,
             signal: controller.signal,
+            onEvent: onStreamEvent,
           });
         }
+        controller.signal.throwIfAborted();
+        setStreamedMessage("");
         if (activeRequestRef.current?.requestId !== request.requestId) {
           return;
         }
@@ -953,8 +970,12 @@ export function Assistant({
             detail: `已定位 ${literalCandidateCount} 个可信候选`,
           });
           response = await transport.send(request, {
+            turnId: historyStore ? turnId : undefined,
             signal: controller.signal,
+            onEvent: onStreamEvent,
           });
+          controller.signal.throwIfAborted();
+          setStreamedMessage("");
           if (activeRequestRef.current?.requestId !== request.requestId) {
             return;
           }
@@ -979,11 +1000,6 @@ export function Assistant({
               withModelElapsedTime(response.message),
             ),
           );
-          appendConversationExchange({
-            instruction: command,
-            response: response.message,
-            outcome: "message",
-          });
           setInstruction("");
           return;
         }
@@ -1017,6 +1033,8 @@ export function Assistant({
           response.proposal,
           request.requestId,
         );
+        controller.signal.throwIfAborted();
+        if (!mountedRef.current || activeRequestRef.current?.requestId !== request.requestId) return;
         if (result.kind === "rejected") {
           appendMessage(
             createMessage("assistant", getRejectedMessage(result), "error"),
@@ -1025,35 +1043,27 @@ export function Assistant({
         }
 
         onPreviewChange({ preview: result.preview, stale: false });
-        pendingConversationRef.current = {
-          instruction: command,
-          response: result.preview.summary,
-          ...(result.preview.changes.length
-            ? {
-                edit: {
-                  before: result.preview.changes
-                    .map((change) => change.before)
-                    .join("\n"),
-                  after: result.preview.changes
-                    .map((change) => change.after)
-                    .join("\n"),
-                },
-              }
-            : {}),
-        };
-        appendMessage(
-          createMessage(
-            "assistant",
-            withModelElapsedTime(`${result.preview.summary}${
-              result.preview.changes.length > 1
-                ? `（共 ${result.preview.changes.length} 处）`
-                : ""
-            }。请检查编辑器中的标记，再选择接受或拒绝。`),
-          ),
+        pendingTurnRef.current = { id: turnId, proposalId: result.preview.proposalId };
+        const proposalMessage = createMessage(
+          "assistant",
+          withModelElapsedTime(`${result.preview.summary}${
+            result.preview.changes.length > 1
+              ? `（共 ${result.preview.changes.length} 处）`
+              : ""
+          }。请检查编辑器中的标记，再选择接受或拒绝。`),
+          undefined,
+          { status: "pending", metadata: { proposalId: result.preview.proposalId } },
         );
+        appendMessage(proposalMessage);
         setInstruction("");
       } catch (error) {
+        if (mountedRef.current && activeRequestRef.current?.controller === controller) {
+          setStreamedMessage("");
+        }
         if (isAiEditRequestAborted(error)) {
+          if (mountedRef.current && activeRequestRef.current?.controller === controller) {
+            appendMessage(createMessage("assistant", "已停止生成，文档没有变化。", undefined, { status: "stopped" }));
+          }
           return;
         }
         appendMessage(
@@ -1066,6 +1076,9 @@ export function Assistant({
           ),
         );
       } finally {
+        if (mountedRef.current && activeRequestRef.current?.controller === controller) {
+          setRequestPhase(undefined);
+        }
         try {
           await Promise.race([
             editor.releaseAiSelection().catch(() => false),
@@ -1084,8 +1097,10 @@ export function Assistant({
             activeRequestRef.current = undefined;
             submittingRef.current = false;
             if (mountedRef.current) {
+              setActiveRequestId(undefined);
               setBusy(false);
               setRequestProgress([]);
+              setStreamedMessage("");
             }
           }
         }
@@ -1093,16 +1108,26 @@ export function Assistant({
     },
     [
       appendMessage,
-      appendConversationExchange,
+      appendStreamDelta,
+      beginTurn,
       busy,
       conversationId,
       documentId,
       editorMode,
       editorRef,
       instruction,
+      historyBlocked,
+      historyStore,
       onPreviewChange,
       preview.preview,
       retrievalTransport,
+      setActiveRequestId,
+      setBusy,
+      setModelElapsedSeconds,
+      setModelProcessingStartedAt,
+      setRequestPhase,
+      setRequestProgress,
+      setStreamedMessage,
       showProgress,
       transport,
     ],
@@ -1118,23 +1143,16 @@ export function Assistant({
     try {
       const result = await editor.acceptAiEditPreview();
       if (result.kind === "accepted") {
-        const pendingConversation = pendingConversationRef.current;
-        if (pendingConversation) {
-          appendConversationExchange({
-            ...pendingConversation,
-            outcome: "accepted",
-          });
-          pendingConversationRef.current = undefined;
-        }
-        onPreviewChange({ stale: false });
-        appendMessage(
-          createMessage(
+        await recordPreviewOutcome("accepted", result.nodeReferences);
+        if (mountedRef.current) onPreviewChange({ stale: false });
+        if (!historyStore) appendMessage(
+          { ...createMessage(
             "assistant",
             "修改已写入编辑器和 SourceDocument。",
             "success",
-          ),
+          ), metadata: { nodeReferences: result.nodeReferences } },
         );
-        onAccepted();
+        if (mountedRef.current) onAccepted();
       } else if (result.kind === "rejected") {
         appendMessage(
           createMessage("assistant", getRejectedMessage(result), "error"),
@@ -1146,16 +1164,18 @@ export function Assistant({
       }
     } finally {
       resolvingPreviewRef.current = false;
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }, [
     appendMessage,
-    appendConversationExchange,
+    recordPreviewOutcome,
+    historyStore,
     busy,
     editorRef,
     onAccepted,
     onPreviewChange,
     preview.stale,
+    setBusy,
   ]);
 
   const handleReject = useCallback(async () => {
@@ -1167,16 +1187,9 @@ export function Assistant({
     resolvingPreviewRef.current = true;
     try {
       const result = await editor.rejectAiEditPreview();
-      const pendingConversation = pendingConversationRef.current;
-      if (pendingConversation && result.kind === "discarded") {
-        appendConversationExchange({
-          ...pendingConversation,
-          outcome: "rejected",
-        });
-        pendingConversationRef.current = undefined;
-      }
-      onPreviewChange({ stale: false });
-      appendMessage(
+      if (result.kind === "discarded") await recordPreviewOutcome("rejected");
+      if (mountedRef.current) onPreviewChange({ stale: false });
+      if (!historyStore) appendMessage(
         createMessage(
           "assistant",
           result.kind === "discarded"
@@ -1186,14 +1199,16 @@ export function Assistant({
       );
     } finally {
       resolvingPreviewRef.current = false;
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }, [
-    appendConversationExchange,
+    recordPreviewOutcome,
+    historyStore,
     appendMessage,
     busy,
     editorRef,
     onPreviewChange,
+    setBusy,
   ]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1225,6 +1240,9 @@ export function Assistant({
 
   const activePreview = preview.preview;
   const activeProgress = requestProgress.at(-1);
+  const canStop = busy && requestPhase !== undefined;
+  const showReply = requestPhase !== undefined &&
+    (requestPhase === "reply" || Boolean(streamedMessage));
 
   return (
     <AssistantPanel
@@ -1241,6 +1259,18 @@ export function Assistant({
       chat={
         <>
       <div className="ai-edit-assistant__messages" aria-live="polite">
+        {history.loading ? <p className="ai-edit-assistant__history-notice" role="status">正在加载聊天记录…</p> : null}
+        {history.loadError ? (
+          <div className="ai-edit-assistant__history-notice" role="alert">
+            {history.loadError} <button type="button" onClick={history.retryLoad}>重新加载</button>
+          </div>
+        ) : null}
+        {history.hasMore ? (
+          <button type="button" className="ai-edit-assistant__history-more" onClick={() => void history.loadOlder()} disabled={history.loadingOlder}>
+            {history.loadingOlder ? "正在加载…" : "加载更早消息"}
+          </button>
+        ) : null}
+        {history.olderError ? <p className="ai-edit-assistant__history-notice" role="alert">{history.olderError}</p> : null}
         {messages.map((message) => (
           <div
             className={`ai-edit-assistant__message ai-edit-assistant__message--${
@@ -1250,11 +1280,45 @@ export function Assistant({
             }`}
             key={message.id}
           >
-            <MathLiveContent text={message.text} />
+            {message.role === "assistant"
+              ? <MarkdownMessage text={message.text} />
+              : <MathLiveContent text={message.text} />}
+            {message.status === "accepted" || message.status === "rejected" || message.status === "stopped" ||
+              (message.status === "pending" && !busy &&
+                !(activePreview && message.metadata?.proposalId === activePreview.proposalId)) ? (
+              <small className="ai-edit-assistant__message-status">
+                {message.status === "accepted" ? "已接受到编辑器" : message.status === "rejected" ? "已拒绝" :
+                  message.status === "stopped" ? "已停止" : message.role === "user" ? "上次回复未完成，可重新发送" :
+                    "历史提案未确认，请重新发起修改"}
+              </small>
+            ) : null}
+            {message.role === "assistant" && message.metadata?.nodeReferences?.length ? (
+              <MessageNodeLinks references={message.metadata.nodeReferences}
+                disabled={editorMode !== "rich"}
+                onReveal={async (reference) => (await editorRef.current?.revealAiEditNode(reference)) || false} />
+            ) : null}
           </div>
         ))}
 
-        {requestProgress.length ? (
+        {showReply ? (
+          <div
+            className="ai-edit-assistant__message ai-edit-assistant__message--assistant"
+            data-testid={streamedMessage ? "ai-editor-streaming-message" : "ai-editor-reply-pending"}
+            aria-label={streamedMessage ? "正在接收 AI 回复" : "正在等待 AI 回复"}
+            aria-busy="true"
+          >
+            {streamedMessage ? (
+              <MarkdownMessage text={streamedMessage} streaming />
+            ) : (
+              <span className="ai-edit-assistant__reply-pending" role="status">
+                <span className="ai-edit-assistant__progress-spinner" aria-hidden="true" />
+                正在回复…
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        {requestPhase === "document" && !streamedMessage && requestProgress.length > 0 ? (
           <section
             className="ai-edit-assistant__progress"
             data-testid="ai-editor-progress"
@@ -1383,6 +1447,11 @@ export function Assistant({
       </div>
 
       <form className="ai-edit-assistant__composer" onSubmit={handleSubmit}>
+        {history.saveError ? (
+          <div className="ai-edit-assistant__history-notice" role="alert">
+            {history.saveError} <button type="button" onClick={history.retrySave}>重试同步</button>
+          </div>
+        ) : null}
         {lastContextBudget || lastCandidateStatus ? (
           <div className="ai-edit-assistant__context-controls">
             {lastContextBudget ? (
@@ -1429,7 +1498,7 @@ export function Assistant({
             onFocus={holdCurrentSelection}
             placeholder="Ask a question..."
             rows={3}
-            disabled={busy || Boolean(activePreview)}
+            disabled={busy || Boolean(activePreview) || historyBlocked}
           />
           <div className="ai-edit-assistant__composer-actions">
             <Popover
@@ -1450,7 +1519,7 @@ export function Assistant({
                       setToolsOpen(false);
                       void handleSubmit(undefined, SUMMARY_COMMAND);
                     }}
-                    disabled={busy || Boolean(activePreview)}
+                    disabled={busy || Boolean(activePreview) || historyBlocked}
                   >
                     <RobotOutlined />
                     <span>
@@ -1464,7 +1533,7 @@ export function Assistant({
                       role="menuitem"
                       key={tool.key}
                       disabled={
-                        busy || Boolean(activePreview) || tool.disabled
+                        busy || Boolean(activePreview) || historyBlocked || tool.disabled
                       }
                       onClick={() => {
                         setToolsOpen(false);
@@ -1500,12 +1569,18 @@ export function Assistant({
             </Popover>
             <button
               className="ai-edit-assistant__send"
-              type="submit"
-              aria-label={busy ? "Generating preview" : "Send"}
-              title="发送（Enter）"
-              disabled={busy || Boolean(activePreview) || !instruction.trim()}
+              type={busy ? "button" : "submit"}
+              aria-label={canStop ? "Stop generating" : busy ? "Generating preview" : "Send"}
+              title={canStop ? "停止生成" : "发送（Enter）"}
+              onClick={busy ? (event) => {
+                // Aborting may restore type="submit" before the browser's
+                // default click action. Do not accidentally submit again.
+                event.preventDefault();
+                activeRequestRef.current?.controller.abort();
+              } : undefined}
+              disabled={busy ? !canStop : Boolean(activePreview) || historyBlocked || !instruction.trim()}
             >
-              {busy ? <LoadingOutlined spin /> : <SendOutlined />}
+              {canStop ? <StopOutlined /> : busy ? <LoadingOutlined spin /> : <SendOutlined />}
             </button>
           </div>
         </div>

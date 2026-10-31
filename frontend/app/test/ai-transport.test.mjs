@@ -9,7 +9,7 @@ const vite = await createServer({
   logLevel: "error",
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL("..", import.meta.url)),
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, ws: false },
   ssr: { noExternal: ["@lpcp/html-editor"] },
 });
 const {
@@ -24,23 +24,209 @@ const {
   createHttpAiEditTransport,
   parseAiEditTransportResponse,
   splitAiSummaryChunkGroup,
-} = await vite.ssrLoadModule("/src/pages/html-detail/ai/transport.ts");
+} = await vite.ssrLoadModule("/src/components/Assistant/ai/transport.ts");
 const { createConfiguredAiEditTransport } = await vite.ssrLoadModule(
-  "/src/pages/html-detail/ai/config.ts",
+  "/src/components/Assistant/ai/config.ts",
 );
 const { parseMathContent } = await vite.ssrLoadModule(
-  "/src/pages/html-detail/components/math-content.ts",
+  "/src/components/Assistant/content/math-content.ts",
 );
 const {
   createHttpAiRetrievalTransport,
   selectAiRetrievalContextHits,
 } = await vite.ssrLoadModule(
-  "/src/pages/html-detail/ai/retrieval.ts",
+  "/src/components/Assistant/ai/retrieval.ts",
 );
 const { advanceAiRequestProgress } = await vite.ssrLoadModule(
-  "/src/pages/html-detail/components/ai-request-progress.ts",
+  "/src/components/Assistant/chat/ai-request-progress.ts",
 );
+const { createHttpChatHistoryStore, readChatMessage } =
+  await vite.ssrLoadModule("/src/components/Assistant/chat/chat-history.ts");
 const originalFetch = globalThis.fetch;
+
+describe("Document chat history transport", () => {
+  const savedMessage = {
+    id: "m-1", review_case_id: "doc-1", role: "assistant", content: "Saved answer",
+    status: "complete", sequence: 1, metadata_json: {
+      exchange: { instruction: "Hello", response: "Saved answer", outcome: "message" },
+      exchangeTruncated: true,
+      proposal: { operations: ["must never be restored"] },
+    },
+  };
+
+  it("loads display history through AI Service without restoring client-managed model history", async () => {
+    globalThis.fetch = async (url) => {
+      assert.equal(url, "http://ai.test/api/ai-editor/documents/doc-1/messages?before=5");
+      return Response.json({ items: [savedMessage], has_more: false });
+    };
+    const page = await createHttpChatHistoryStore("http://ai.test/api/ai-editor/chat").load("doc-1", { before: 5 });
+    assert.equal(page.messages[0].text, "Saved answer");
+    assert.equal(page.messages[0].metadata.exchange, undefined);
+    assert.equal(page.messages[0].metadata.proposal, undefined);
+    assert.throws(() => readChatMessage(savedMessage, "another-document"), /格式无效/);
+  });
+
+  it("starts a stable turn by sending only the user instruction to AI Service", async () => {
+    const store = createHttpChatHistoryStore("http://ai.test/api/ai-editor/chat");
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "http://ai.test/api/ai-editor/documents/doc-1/turns/turn-1");
+      assert.equal(options.method, "PUT");
+      assert.deepEqual(JSON.parse(options.body), { instruction: "Hello" });
+      return Response.json({ items: [] });
+    };
+    await store.begin("doc-1", "turn-1", "Hello");
+    assert.equal(store.save, undefined, "There must be no frontend API for saving assistant content");
+  });
+
+  it("reports only an editor outcome with the corresponding proposal ID", async () => {
+    const store = createHttpChatHistoryStore("http://ai.test/api/ai-editor/chat");
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "http://ai.test/api/ai-editor/documents/doc-1/turns/turn-1/outcome");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), { outcome: "accepted", proposalId: "p-1" });
+      return Response.json({ items: [savedMessage] });
+    };
+    assert.equal((await store.report("doc-1", "turn-1", { outcome: "accepted", proposalId: "p-1" }))[0].text, "Saved answer");
+  });
+
+  it("reports load and save failures instead of silently returning empty history", async () => {
+    globalThis.fetch = async () => Response.json({ error: { message: "Storage unavailable" } }, { status: 503 });
+    const store = createHttpChatHistoryStore("http://ai.test/api/ai-editor/chat");
+    await assert.rejects(store.load("doc-1"), /Storage unavailable/);
+    await assert.rejects(store.begin("doc-1", "turn-1", "Hello"), /Storage unavailable/);
+  });
+});
+
+function streamResponse(content, fragmentSize = 1) {
+  const bytes = new TextEncoder().encode(content);
+  let offset = 0;
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (offset === bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(offset, offset + fragmentSize));
+      offset = Math.min(bytes.length, offset + fragmentSize);
+    },
+  }), { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+}
+
+function sseEvent(type, payload) {
+  return `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+describe("AI editor SSE transport", () => {
+  function request() {
+    return createAiEditRequest(createSnapshot(), {
+      conversationId: "conversation-1", documentId: "document-1",
+      instruction: "Hello", requestId: "stream-request",
+    });
+  }
+  function result(activeRequest) {
+    return {
+      kind: "message", protocolVersion: activeRequest.protocolVersion,
+      offsetUnit: activeRequest.offsetUnit, requestId: activeRequest.requestId, message: "你好😀",
+    };
+  }
+
+  it("negotiates SSE and decodes split UTF-8, CRLF, comments and multiline data", async () => {
+    const activeRequest = request();
+    const events = [];
+    globalThis.fetch = async (_url, init) => {
+      assert.equal(init.method, "POST");
+      assert.equal(new Headers(init.headers).get("Accept"), "text/event-stream");
+      assert.equal(new Headers(init.headers).get("X-Chat-Turn-Id"), "turn-1");
+      assert.deepEqual(JSON.parse(init.body), activeRequest);
+      return streamResponse([
+        ": keep-alive\r\n\r\n",
+        'event: progress\r\ndata: {"requestId":"stream-request",\r\ndata: "stage":"generating","message":"生成中"}\r\n\r\n',
+        sseEvent("message-delta", { requestId: activeRequest.requestId, delta: "你好😀" }),
+        sseEvent("result", result(activeRequest)),
+      ].join(""));
+    };
+    const response = await createHttpAiEditTransport("https://ai.test/chat").send(activeRequest, {
+      turnId: "turn-1", onEvent: (event) => events.push(event),
+    });
+    assert.deepEqual(response, result(activeRequest));
+    assert.deepEqual(events.map((event) => event.type), ["progress", "message-delta"]);
+    assert.equal(events[1].delta, "你好😀");
+  });
+
+  it("delivers deltas while waiting for the result and cancels the reader at completion", async () => {
+    const activeRequest = request();
+    let source;
+    let cancelled = false;
+    let received;
+    const partial = new Promise((resolve) => { received = resolve; });
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      start(controller) { source = controller; },
+      cancel() { cancelled = true; },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+    const pending = createHttpAiEditTransport("https://ai.test/chat").send(activeRequest, {
+      onEvent: received,
+    });
+    source.enqueue(new TextEncoder().encode(sseEvent("message-delta", {
+      requestId: activeRequest.requestId, delta: "你好",
+    })));
+    assert.equal((await partial).delta, "你好");
+    source.enqueue(new TextEncoder().encode(sseEvent("result", result(activeRequest))));
+    assert.deepEqual(await pending, result(activeRequest));
+    assert.equal(cancelled, true);
+  });
+
+  it("rejects a stream that closes without a complete result and never retries automatically", async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return streamResponse(sseEvent("message-delta", { requestId: "stream-request", delta: "partial" }));
+    };
+    await assert.rejects(createHttpAiEditTransport("https://ai.test/chat").send(request()), /未收到完整结果/);
+    assert.equal(calls, 1);
+  });
+
+  it("rejects mismatched event IDs, malformed data and service error events", async () => {
+    for (const [body, pattern] of [
+      [sseEvent("message-delta", { requestId: "wrong", delta: "hi" }), /当前请求不匹配/],
+      ['event: result\ndata: not-json\n\n', /JSON|Unexpected/],
+      [sseEvent("error", { requestId: "stream-request", error: { message: "Gateway failed" } }), /Gateway failed/],
+      [sseEvent("result", { requestId: "stream-request", kind: "message" }), /协议|protocol|返回|响应/],
+    ]) {
+      globalThis.fetch = async () => streamResponse(body);
+      await assert.rejects(createHttpAiEditTransport("https://ai.test/chat").send(request()), pattern);
+    }
+  });
+
+  it("aborts a stalled reader without waiting for another network chunk", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    let ready;
+    const started = new Promise((resolve) => { ready = resolve; });
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      start(source) {
+        source.enqueue(new TextEncoder().encode(sseEvent("message-delta", {
+          requestId: "stream-request", delta: "partial",
+        })));
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+    const pending = createHttpAiEditTransport("https://ai.test/chat").send(request(), {
+      signal: controller.signal, onEvent: ready,
+    });
+    await started;
+    controller.abort();
+    await assert.rejects(pending, (error) => error.name === "AbortError");
+    assert.equal(cancelled, true);
+  });
+
+  it("does not accept a buffered result after cancellation in a delta callback", async () => {
+    const activeRequest = request();
+    const controller = new AbortController();
+    const body = sseEvent("message-delta", { requestId: activeRequest.requestId, delta: "hi" }) +
+      sseEvent("result", result(activeRequest));
+    globalThis.fetch = async () => streamResponse(body, 16_384);
+    await assert.rejects(createHttpAiEditTransport("https://ai.test/chat").send(activeRequest, {
+      signal: controller.signal, onEvent: () => controller.abort(),
+    }), (error) => error.name === "AbortError");
+  });
+});
 
 after(async () => {
   await vite.close();
@@ -234,7 +420,7 @@ describe("AI editor frontend transport", () => {
     assert.equal(
       createConfiguredAiEditTransport({ endpoint: " https://ai.test/chat " })
         .label,
-      "AI Service (HTTP)",
+      "AI Service (SSE)",
     );
   });
 

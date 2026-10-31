@@ -13,6 +13,26 @@ import { LunarSourceExportError } from '../../components/wt-lunar-editor/core/so
 import { WtHtmlEditor } from '../../components/wt-html-editor/wt-html-editor';
 
 describe('wt-html-editor source export handling', () => {
+  it('delegates toolbar undo/redo to rich editing history, not source checkpoints', async () => {
+    const editor = new WtHtmlEditor() as any;
+    editor.richEditorEl = {
+      getHistoryState: jest.fn().mockResolvedValue({ canUndo: true, canRedo: false }),
+      undo: jest.fn().mockResolvedValue(true),
+      redo: jest.fn().mockResolvedValue(false),
+    };
+    await expect(editor.getHistoryState()).resolves.toEqual({ canUndo: true, canRedo: false });
+    await expect(editor.undo()).resolves.toBe(true);
+    await expect(editor.redo()).resolves.toBe(false);
+    expect(editor.richEditorEl.undo).toHaveBeenCalledTimes(1);
+    expect(editor.richEditorEl.redo).toHaveBeenCalledTimes(1);
+    editor.editorMode = 'raw';
+    await expect(editor.getHistoryState()).resolves.toEqual({ canUndo: false, canRedo: false });
+    await expect(editor.undo()).resolves.toBe(false);
+    await expect(editor.redo()).resolves.toBe(false);
+    expect(editor.richEditorEl.undo).toHaveBeenCalledTimes(1);
+    expect(editor.richEditorEl.redo).toHaveBeenCalledTimes(1);
+  });
+
   it('delegates top-toolbar formatting only while Rich mode is active', async () => {
     const formatting = {
       available: true,
@@ -460,6 +480,7 @@ describe('wt-html-editor source export handling', () => {
         stale: false,
       }),
       revealAiEditPreviewChange: jest.fn().mockResolvedValue(true),
+      revealAiEditNode: jest.fn().mockResolvedValue(true),
       acceptAiEditPreview: jest.fn().mockResolvedValue(accepted),
       rejectAiEditPreview: jest.fn().mockResolvedValue({
         kind: 'discarded',
@@ -489,6 +510,9 @@ describe('wt-html-editor source export handling', () => {
       'operation-1',
     );
     await expect(editor.acceptAiEditPreview()).resolves.toBe(accepted);
+    const nodeReference = { version: 1, path: [0], label: 'Target' };
+    await expect(editor.revealAiEditNode(nodeReference)).resolves.toBe(true);
+    expect(editor.richEditorEl.revealAiEditNode).toHaveBeenCalledWith(nodeReference);
     await expect(editor.rejectAiEditPreview()).resolves.toMatchObject({
       kind: 'discarded',
     });
@@ -503,6 +527,7 @@ describe('wt-html-editor source export handling', () => {
       holdAiSelection: jest.fn(),
       previewAiEditProposal: jest.fn(),
       revealAiEditPreviewChange: jest.fn(),
+      revealAiEditNode: jest.fn(),
       acceptAiEditPreview: jest.fn(),
     };
 
@@ -515,6 +540,8 @@ describe('wt-html-editor source export handling', () => {
       code: 'source-not-synchronized',
     });
     await expect(editor.holdAiSelection()).resolves.toBe(false);
+    await expect(editor.revealAiEditNode({ version: 1, path: [0] })).resolves.toBe(false);
+    expect(editor.richEditorEl.revealAiEditNode).not.toHaveBeenCalled();
     await expect(
       editor.revealAiEditPreviewChange('operation-1'),
     ).resolves.toBe(false);

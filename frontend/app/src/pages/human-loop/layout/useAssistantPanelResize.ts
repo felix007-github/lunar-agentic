@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 
-const storageKey = "lunar-agentic-document-assistant-width-v1";
+const storageKey = "redline-document-assistant-width-v1";
 export const assistantPanelMinWidth = 300;
 export const assistantPanelMaxWidth = 700;
 const defaultWidth = 400;

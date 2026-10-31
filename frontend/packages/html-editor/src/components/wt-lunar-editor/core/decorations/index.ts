@@ -25,6 +25,7 @@ type LunarDecorationsState = {
 };
 
 type LunarDecorationsMeta = {
+  revealAt?: number;
   activateTagAt?: number;
   toggleSectionAt?: number;
 };
@@ -32,6 +33,64 @@ type LunarDecorationsMeta = {
 const decorationsKey = new PluginKey<LunarDecorationsState>('lunar-editor-decorations');
 const targetHighlightKey = new PluginKey<DecorationSet>('lunar-editor-target-highlight');
 const targetHighlightClass = 'rich-editor__selection-link-target';
+
+const reviewPresence = new WeakMap<ProseMirrorNode, boolean>();
+function containsReview(node: ProseMirrorNode): boolean {
+  const cached = reviewPresence.get(node);
+  if (cached !== undefined) return cached;
+  let present = ['review_block', 'review_add', 'review_del'].includes(node.type.name);
+  node.forEach(child => { if (!present) present = containsReview(child); });
+  reviewPresence.set(node, present);
+  return present;
+}
+
+function updateInlineDecorations(
+  transaction: Transaction,
+  decorations: DecorationSet,
+  collapsedSections: ReadonlySet<number>,
+  activeTagPosition: number | null,
+) {
+  if (containsReview(transaction.before) || containsReview(transaction.doc)) return undefined;
+  const from = transaction.before.content.findDiffStart(transaction.doc.content);
+  const end = transaction.before.content.findDiffEnd(transaction.doc.content);
+  if (from === null || !end) return undefined;
+  const oldEnd = Math.max(from, end.a);
+  const newEnd = Math.max(from, end.b);
+  const oldStart = transaction.before.resolve(from);
+  const newStart = transaction.doc.resolve(from);
+  if (!oldStart.sameParent(transaction.before.resolve(oldEnd)) ||
+      !newStart.sameParent(transaction.doc.resolve(newEnd)) ||
+      !oldStart.parent.sameMarkup(newStart.parent) ||
+      !oldStart.depth || !newStart.depth ||
+      !(oldStart.parent.isTextblock || oldStart.parent.isInline)) return undefined;
+  let onlyText = true;
+  transaction.before.slice(from, oldEnd).content.forEach(node => { if (!node.isText) onlyText = false; });
+  transaction.doc.slice(from, newEnd).content.forEach(node => { if (!node.isText) onlyText = false; });
+  if (onlyText && oldStart.parent.content.size && newStart.parent.content.size) {
+    return decorations.map(transaction.mapping, transaction.doc);
+  }
+  // Wrapping inline text may add/remove labels inside this container. Rebuild
+  // only those, retaining every unrelated DecorationSet branch and widget DOM.
+  let oldDepth = oldStart.depth;
+  let newDepth = newStart.depth;
+  while (oldDepth > 0 && !oldStart.node(oldDepth).isTextblock) oldDepth--;
+  while (newDepth > 0 && !newStart.node(newDepth).isTextblock) newDepth--;
+  if (!oldDepth || !newDepth) return undefined;
+  // SourceUnit canonicalization may replace the entire paragraph even when
+  // the visible difference is inside a nested inline element.
+  const oldFrom = oldStart.before(oldDepth);
+  const oldTo = oldStart.after(oldDepth);
+  const removed = decorations.find(oldFrom, oldTo).filter(
+    decoration => decoration.from === decoration.to
+      ? decoration.from > oldFrom && decoration.to < oldTo
+      : decoration.from >= oldFrom && decoration.to <= oldTo,
+  );
+  const mapped = decorations.remove(removed).map(transaction.mapping, transaction.doc);
+  const local = buildDecorations(transaction.doc, collapsedSections, activeTagPosition, {
+    from: newStart.before(newDepth), to: newStart.after(newDepth),
+  });
+  return mapped.add(transaction.doc, local.find());
+}
 
 export function getLunarActiveDataTypeTagPosition(
   state: EditorState | undefined,
@@ -204,10 +263,12 @@ function buildDecorations(
   doc: ProseMirrorNode,
   collapsedSections: ReadonlySet<number>,
   activeTagPosition: number | null,
+  range?: { from: number; to: number },
 ) {
   const decorations: Decoration[] = [];
 
-  doc.descendants((node, offset, parent) => {
+  doc.nodesBetween(range?.from ?? 0, range?.to ?? doc.content.size, (node, offset, parent) => {
+    if (range && offset < range.from) return true;
     const sectionType = node.attrs?.htmlAttrs?.['data-type'];
     if (!sectionType || node.content.size === 0) {
       return true;
@@ -225,6 +286,9 @@ function buildDecorations(
     }
 
     const active = activeTagPosition === offset;
+    // Position changes when an earlier inline wrapper is added/removed. Keep
+    // unchanged labels mounted by keying them to their source node identity.
+    const identity = node.attrs.sourceKey || offset;
     if (active) {
       decorations.push(
         Decoration.node(offset, offset + node.nodeSize, {
@@ -265,7 +329,7 @@ function buildDecorations(
           {
             key: [
               'section-label',
-              offset,
+              identity,
               sectionType,
               expanded ? 'expanded' : 'collapsed',
               active ? 'active' : 'inactive',
@@ -305,7 +369,8 @@ function buildDecorations(
         {
           key: [
             'type-label',
-            offset,
+            identity,
+            node.isInline ? 'inline' : 'block',
             sectionType,
             active ? 'active' : 'inactive',
           ].join('-'),
@@ -317,7 +382,7 @@ function buildDecorations(
     return true;
   });
 
-  getLunarReviewRanges(doc).forEach((range) => {
+  (range ? [] : getLunarReviewRanges(doc)).forEach((range) => {
     const position = range.from + 1;
     decorations.push(
       Decoration.widget(position, () => createReviewActions(range), {
@@ -392,6 +457,13 @@ export function createLunarDecorationsPlugin() {
           transaction,
         );
         const meta = transaction.getMeta(decorationsKey) as LunarDecorationsMeta | undefined;
+        if (meta?.revealAt !== undefined) {
+          const position = meta.revealAt;
+          collapsedSections.forEach(from => {
+            const node = transaction.doc.nodeAt(from);
+            if (node && from <= position && position < from + node.nodeSize) collapsedSections.delete(from);
+          });
+        }
         if (meta?.toggleSectionAt !== undefined) {
           if (collapsedSections.has(meta.toggleSectionAt)) {
             collapsedSections.delete(meta.toggleSectionAt);
@@ -410,13 +482,16 @@ export function createLunarDecorationsPlugin() {
         return {
           activeTagPosition,
           collapsedSections,
-          decorations: transaction.docChanged || meta
+          decorations: meta || (transaction.docChanged && pluginState.activeTagPosition !== activeTagPosition)
             ? buildDecorations(
               transaction.doc,
               collapsedSections,
               activeTagPosition,
             )
-            : pluginState.decorations.map(transaction.mapping, transaction.doc),
+            : transaction.docChanged
+              ? updateInlineDecorations(transaction, pluginState.decorations, collapsedSections, activeTagPosition)
+                ?? buildDecorations(transaction.doc, collapsedSections, activeTagPosition)
+              : pluginState.decorations.map(transaction.mapping, transaction.doc),
         };
       },
     },
@@ -481,6 +556,10 @@ export function highlightLunarTarget(view: EditorView, targetElement: HTMLElemen
   }
   view.dispatch(view.state.tr.setMeta(targetHighlightKey, range));
   return true;
+}
+
+export function expandLunarSectionsAt(view: EditorView, position: number) {
+  view.dispatch(view.state.tr.setMeta(decorationsKey, { revealAt: position } satisfies LunarDecorationsMeta));
 }
 
 export function clearLunarTargetHighlight(view: EditorView) {

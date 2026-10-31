@@ -1,4 +1,5 @@
 export type AiRequestProgressStepId =
+  | "server-response"
   | "read-context"
   | "resolve-scope"
   | "inspect-document"

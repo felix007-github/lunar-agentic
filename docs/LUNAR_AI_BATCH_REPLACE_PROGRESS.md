@@ -2,6 +2,10 @@
 
 > 文档角色：P5 阶段进度与历史测试证据，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
+> 2026-10-31：服务实现已迁至 Python Orchestrator，旧 Node 目录已删除。下方
+> `pnpm` 服务测试及旧页面 E2E 是原阶段证据；当前运行和验证入口见
+> [Orchestrator README](../services/orchestrator/README.md)。
+
 ## Goal
 
 实现无选区、完整全文候选上的安全字面量批量替换，并复用现有多 operation Proposal、Preview、SourceMutationStep 和 Undo/Redo 链路。
@@ -13,10 +17,10 @@
 ## Recovery Entry Points
 
 1. 阅读 `docs/LUNAR_AI_BATCH_REPLACE_RFC.md`。
-2. 检查 `services/ai-service/src/llm/model-output.ts`、`prompt.ts` 和 `providers/gateway-ai-provider.ts`。
-3. 检查 `frontend/app/scripts/ai-editor-e2e.mjs` 的批量 Preview/Accept/Undo 场景。
+2. 检查 `services/orchestrator/src/orchestrator/schemas/contracts/model_output.json`、`services/gateway/prompts.py` 和 `services/gateway/operations.py`。
+3. 前端入口为 `frontend/app/src/components/Assistant/ai/transport.ts`。旧 `ai-editor-e2e.mjs` 仍访问已删除页面，需迁移后再作为浏览器验证。
 4. 运行 `git status --short`，保留工作区中不属于 P5 的已有修改。
-5. 完成 focused tests 后再运行 html-editor、AI Service 和 app-tool broad regression。
+5. 完成 focused tests 后再运行 html-editor、Orchestrator 和前端应用回归；后端使用 `uv run --locked pytest -q`。
 
 ## Phase Plan
 

@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "const": "document-validation/v1"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "x-trim": true
+    },
+    "documentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "x-trim": true
+    },
+    "userPrompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "x-trim": true
+    },
+    "skill": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "x-trim": true
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "x-trim": true
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 30000
+        },
+        "rules": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "x-trim": true
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "x-trim": true
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "warning"
+                ]
+              },
+              "instruction": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 30000,
+                "x-trim": true
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "severity",
+              "instruction"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "references": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "x-trim": true
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 20000
+              }
+            },
+            "required": [
+              "name",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "examples": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "x-trim": true
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 20000
+              }
+            },
+            "required": [
+              "name",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "instructions",
+        "rules",
+        "references",
+        "examples"
+      ],
+      "additionalProperties": false
+    },
+    "items": {
+      "minItems": 1,
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "amendmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-trim": true
+          },
+          "amendmentType": {
+            "type": "string",
+            "enum": [
+              "insert",
+              "delete",
+              "replace",
+              "amend"
+            ]
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "sourceText": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "sourceFound": {
+            "type": "boolean"
+          },
+          "targetMarkers": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "anchorId": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 10000
+                },
+                "action": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "amendmentType": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "sourceProvision": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "targetProvision": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "effectiveDate": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "effectiveDateStatus": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "anchorId",
+                "text",
+                "action",
+                "amendmentType",
+                "sourceProvision",
+                "targetProvision",
+                "effectiveDate",
+                "effectiveDateStatus"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "amendmentId",
+          "amendmentType",
+          "instruction",
+          "sourceText",
+          "sourceFound",
+          "targetMarkers"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "requestId",
+    "documentId",
+    "skill",
+    "items"
+  ],
+  "additionalProperties": false
+}

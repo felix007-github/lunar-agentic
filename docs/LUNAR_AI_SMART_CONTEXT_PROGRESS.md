@@ -6,6 +6,10 @@
 > 完成时的历史结论；后续 P6 已实现混合检索。P6 的当前实现与外部验收状态见
 > [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)。
 
+> 2026-10-31：后端运行时已迁至 Python Orchestrator，原 Node 目录已删除。
+> 本文测试数字保留为 P4 历史证据；当前配置与验证见
+> [Orchestrator README](../services/orchestrator/README.md)。
+
 ## 目标
 
 实现“有选区锁定选区、无选区从全文智能定位”的安全 AI 编辑闭环，同时维持 SourceDocument 单一权威和编辑器最终校验。
@@ -19,8 +23,8 @@
 1. 阅读 `docs/LUNAR_AI_SMART_CONTEXT_RFC.md`。
 2. 打开 `outputs/lunar-ai-smart-context/task-board.xlsx`，从第一个 `In Progress` 任务继续。
 3. 运行 `git status --short`，保留工作区中已经完成的 P0-P3 修改。
-4. 重点入口：编辑器 `core/ai/context-builder.ts`、共享 `protocol.ts`、页面 `AiEditAssistant.tsx`、AI Service `prompt.ts` 与 `gateway-ai-provider.ts`。
-5. 先跑 focused tests，再跑 html-editor、AI Service 和 app-tool 的 broad regression。
+4. 重点入口：编辑器 `core/ai/context-builder.ts`、共享 `protocol.ts`、前端 `components/Assistant/chat/Assistant.tsx`，以及 Orchestrator 的 `services/gateway/prompts.py`、`provider.py` 与 `operations.py`。
+5. 先跑 focused tests，再跑编辑器、Orchestrator 和前端应用回归。旧页面浏览器 harness 需迁移，不能直接照搬下方历史 E2E 结果。
 
 ## 阶段计划
 

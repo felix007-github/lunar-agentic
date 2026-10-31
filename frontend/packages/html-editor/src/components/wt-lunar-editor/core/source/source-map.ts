@@ -159,6 +159,15 @@ function serializePositionMaps(mapping: Mapping) {
   });
 }
 
+type PendingPositionMapping = {
+  mapping: Mapping;
+  changedFrom: number;
+  changedTo: number;
+  offsetAfter: number;
+};
+
+const pendingMappings = new WeakMap<readonly LunarSourcePositionMap[], Map<number, PendingPositionMapping>>();
+
 function createPendingPositionMapping(
   positionMaps: readonly LunarSourcePositionMap[],
   fromRevision: number,
@@ -166,14 +175,47 @@ function createPendingPositionMapping(
   if (fromRevision >= positionMaps.length) {
     return undefined;
   }
+  let mappings = pendingMappings.get(positionMaps);
+  if (!mappings) {
+    mappings = new Map();
+    pendingMappings.set(positionMaps, mappings);
+  }
+  const cached = mappings.get(fromRevision);
+  if (cached) return cached;
   const mapping = new Mapping();
+  let changedFrom = Infinity;
+  let changedTo = -Infinity;
+  let offsetAfter = 0;
   positionMaps.slice(fromRevision).forEach((positionMap) => {
-    mapping.appendMap(new StepMap([...positionMap.ranges]));
+    const step = new StepMap([...positionMap.ranges]);
+    const inverse = mapping.invert();
+    step.forEach((oldStart, oldEnd, newStart, newEnd) => {
+      changedFrom = Math.min(changedFrom, inverse.map(oldStart, -1));
+      changedTo = Math.max(changedTo, inverse.map(oldEnd, 1));
+      offsetAfter += newEnd - newStart - (oldEnd - oldStart);
+    });
+    mapping.appendMap(step);
   });
-  return mapping;
+  const pending = { mapping, changedFrom, changedTo, offsetAfter };
+  mappings.set(fromRevision, pending);
+  return pending;
+}
+
+function mapPendingPosition(pending: PendingPositionMapping, position: number, assoc: number) {
+  // Most positions in a large document are outside every edit. They need
+  // only a constant offset, not one MapResult allocation per earlier edit.
+  if (position < pending.changedFrom || position > pending.changedTo) {
+    return {
+      pos: position < pending.changedFrom ? position : position + pending.offsetAfter,
+      deleted: false,
+      deletedAcross: false,
+    };
+  }
+  return pending.mapping.mapResult(position, assoc);
 }
 
 function withoutPositionRevision<T extends { positionRevision?: number }>(value: T) {
+  if (value.positionRevision === undefined) return value;
   const { positionRevision: _positionRevision, ...positioned } = value;
   return positioned as T;
 }
@@ -190,17 +232,17 @@ function resolveElementRange(
   if (!mapping) {
     return withoutPositionRevision(element);
   }
-  const from = mapping.mapResult(element.pmFrom, 1);
-  const to = mapping.mapResult(element.pmTo, -1);
+  const from = mapPendingPosition(mapping, element.pmFrom, 1);
+  const to = mapPendingPosition(mapping, element.pmTo, -1);
   if (from.deletedAcross || to.deletedAcross || to.pos <= from.pos) {
     return undefined;
   }
-  return withoutPositionRevision({
-    ...element,
+  return {
+    sourceKey: element.sourceKey,
+    nodeType: element.nodeType,
     pmFrom: from.pos,
     pmTo: to.pos,
-    positionRevision: positionMaps.length,
-  });
+  };
 }
 
 function resolveTextSpan(
@@ -215,15 +257,17 @@ function resolveTextSpan(
   if (!mapping) {
     return withoutPositionRevision(span);
   }
-  const from = mapping.mapResult(span.pmFrom, 1);
-  const to = mapping.mapResult(span.pmTo, -1);
+  const from = mapPendingPosition(mapping, span.pmFrom, 1);
+  const to = mapPendingPosition(mapping, span.pmTo, -1);
   if (to.pos < from.pos) {
     return undefined;
   }
   const oldLength = span.pmTo - span.pmFrom;
   const newLength = to.pos - from.pos;
-  return withoutPositionRevision({
-    ...span,
+  return {
+    sourceKey: span.sourceKey,
+    sourceFrom: span.sourceFrom,
+    sourceTo: span.sourceTo,
     pmFrom: from.pos,
     pmTo: to.pos,
     exact:
@@ -231,8 +275,7 @@ function resolveTextSpan(
       !from.deleted &&
       !to.deleted &&
       oldLength === newLength,
-    positionRevision: positionMaps.length,
-  });
+  };
 }
 
 export function findLunarSourceElementRange(
@@ -318,6 +361,75 @@ export function getLunarSourceTextSpans(sourceMap: LunarSourceMap) {
       left.pmTo - right.pmTo ||
       left.sourceFrom - right.sourceFrom
     ));
+}
+
+type TextSpanIntervalIndex = {
+  spans: readonly LunarSourceTextSpan[];
+  maxEnds: readonly number[];
+};
+
+const textSpanIndexes = new WeakMap<readonly LunarSourceTextSpan[], Map<number, TextSpanIntervalIndex>>();
+
+function indexTextSpans(spans: readonly LunarSourceTextSpan[]) {
+  const cached = textSpanIndexes.get(spans);
+  if (cached) return cached;
+  const revisions = new Map<number, LunarSourceTextSpan[]>();
+  spans.forEach(span => {
+    const revision = span.positionRevision || 0;
+    const group = revisions.get(revision) || [];
+    group.push(span);
+    revisions.set(revision, group);
+  });
+  const indexes = new Map<number, TextSpanIntervalIndex>();
+  revisions.forEach((group, revision) => {
+    group.sort((left, right) => left.pmFrom - right.pmFrom);
+    let maxEnd = -Infinity;
+    const maxEnds = group.map(span => maxEnd = Math.max(maxEnd, span.pmTo));
+    indexes.set(revision, { spans: group, maxEnds });
+  });
+  textSpanIndexes.set(spans, indexes);
+  return indexes;
+}
+
+/** Search immutable span arrays by interval instead of collecting every source
+ * run for each selection update. Base arrays stay shared across local edits;
+ * only the small replacement arrays need new indexes. */
+export function getLunarSourceTextSpansInRange(sourceMap: LunarSourceMap, from: number, to: number) {
+  const bounds = new Map<number, { from: number; to: number }>();
+  const positionMaps = sourceMap.positionMaps || [];
+  const supersededKeys = new Set<string>();
+  const matches: LunarSourceTextSpan[] = [];
+  const collect = (spans: readonly LunarSourceTextSpan[]) => {
+    indexTextSpans(spans).forEach((index, revision) => {
+      let bound = bounds.get(revision);
+      if (!bound) {
+        const inverse = createPendingPositionMapping(positionMaps, revision)?.mapping.invert();
+        bound = inverse ? { from: inverse.map(from, -1), to: inverse.map(to, 1) } : { from, to };
+        bounds.set(revision, bound);
+      }
+      let low = 0;
+      let high = index.spans.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (index.maxEnds[middle] < bound.from) low = middle + 1;
+        else high = middle;
+      }
+      for (let cursor = low; cursor < index.spans.length; cursor++) {
+        const span = index.spans[cursor];
+        if (span.pmFrom > bound.to) break;
+        if (span.pmTo < bound.from || supersededKeys.has(span.sourceKey)) continue;
+        const resolved = resolveTextSpan(sourceMap, span);
+        if (resolved && resolved.pmFrom <= to && resolved.pmTo >= from) matches.push(resolved);
+      }
+    });
+  };
+  const replacements = sourceMap.subtreeReplacements || [];
+  for (let index = replacements.length - 1; index >= 0; index--) {
+    collect(replacements[index].textSpans);
+    replacements[index].replacedSourceKeys.forEach(key => supersededKeys.add(key));
+  }
+  collect(sourceMap.textSpans);
+  return matches.sort((left, right) => left.pmFrom - right.pmFrom || left.pmTo - right.pmTo || left.sourceFrom - right.sourceFrom);
 }
 
 function materializeLunarSourceMap(sourceMap: LunarSourceMap): LunarSourceMap {

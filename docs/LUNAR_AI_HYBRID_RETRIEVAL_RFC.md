@@ -4,6 +4,11 @@
 
 状态：已实现 · 设计记录 · 2026-08-20
 
+2026-10-31 实现更新：后端为 Python Orchestrator，词法通道使用 BM25+，
+替代原 MiniSearch。文本向量缓存和发布记录持久化到独立 SQLite；新版本先暂存
+Qdrant points，完整成功后才切换发布记录。下文的运行时细节已同步这一实现，
+原 P6 阶段测试与部署证据仍保留在 Progress 文档中。
+
 实现后的验证状态：自动化编排测试以及真实 BGE-M3 + Qdrant API smoke
 已经通过；真实外部检索环境下的浏览器页面验收仍由
 [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)
@@ -43,7 +48,7 @@ flowchart LR
     CAT["检索目录\n完整 block chunks + candidateIds"]
     IDX["AI 服务索引 API"]
     VDB["Qdrant\n多语言稠密向量"]
-    LEX["MiniSearch\nBM25 词法索引"]
+    LEX["BM25+\n词法索引"]
     RRF["RRF Top-K"]
     CTX["编辑器\n重新展开精确候选"]
     LLM["LLM\n选择 candidateId + replacementText"]
@@ -99,7 +104,7 @@ type AiRetrievalChunk = {
 ```
 
 检索只负责返回 chunkId。浏览器根据 chunkId 在当前版本重新生成 exact
-candidates，再把受字符预算约束的 Top-K candidate 子集发送给 AI Service。
+candidates，再把受字符预算约束的 Top-K candidate 子集发送给 Orchestrator。
 
 ## 5. 两阶段协议
 
@@ -108,8 +113,9 @@ candidates，再把受字符预算约束的 Top-K candidate 子集发送给 AI S
 兼容入口：`POST /api/ai-editor/retrieval/index`
 
 请求携带 `conversationId`、`documentId`、`baseVersion` 和完整 retrieval
-chunks。服务生成 embedding、批量写入 Qdrant，同时建立 MiniSearch 索引。
-同一 conversation/document 的新版本会替换旧版本索引。
+chunks。服务复用持久化文本向量缓存、只为未缓存文本生成 embedding，再将完整
+新版本写入 Qdrant，成功后通过 SQLite 事务发布。BM25+ 在查询时按需构建，
+内存 LRU 最多保留 4 份。新版本切换发布记录，旧 points 暂不自动回收。
 
 大文档使用有界分批入口，避免浏览器一次上传数 MB JSON：
 
@@ -124,11 +130,13 @@ GET  /api/ai-editor/retrieval/index/{uploadId}/events
   无活动后过期。
 - `batch` 每批最多 256 个 chunk，sequence 必须连续；相同 sequence 和内容可以
   安全重试，重复 chunkId 或不同内容重放会返回冲突。
-- `commit` 只有在收到声明的全部 chunk 后才进入 embedding、Qdrant 与
-  MiniSearch 索引流程；索引成功前不会更新服务内 active index。
+- `commit` 只有在收到声明的全部 chunk 后才进入 embedding 缓存复用及 Qdrant
+  暂存/发布流程；全部写入确认前不会替换已发布索引。相同提交复用同一执行任务。
 - `events` 使用 SSE 回传 receiving/indexing/complete/failed。SSE 只承担
   server-to-browser 进度，不承担 chunk 上传；即使 SSE 断开，批次 HTTP 响应仍是
   权威进度回退。
+- 上传会话和任务保存在进程内：最多 32 个会话，每个最多 100K chunks / 32M
+  UTF-16 字符，请求体最多 64 MiB。服务重启后需重新上传，持久化向量缓存可复用。
 
 ### 5.2 检索
 
@@ -138,7 +146,7 @@ GET  /api/ai-editor/retrieval/index/{uploadId}/events
 
 1. 多语言 query embedding；
 2. Qdrant dense Top-N；
-3. MiniSearch BM25 Top-N；
+3. BM25+ Top-N；
 4. RRF 融合并返回 Top-K chunkId、rank 和通道分数。
 
 索引不存在、版本不同或 Provider 不可用时返回明确错误，不退化为文档
@@ -159,11 +167,12 @@ retrieval 坐标字段；局部候选通过现有 `editCandidatesTruncated=true`
 - `EmbeddingClient` 支持两种显式 wire provider：OpenAI-compatible
   `/embeddings`，以及公司 ACP model-serving
   `/v1/embeddings/{model}`（`texts` → `vectors`）。两者不得在失败时相互隐式退化。
-- Gateway 配置必须显式提供 embedding model。
+- Embedding 的 endpoint、provider 和 model 独立于聊天模型配置；默认模型名为 `BAAI/bge-m3`，部署时应核对实际模型。
 - Qdrant collection 使用 cosine distance 和固定 vector size。
 - 服务在 upsert 前拒绝维度不一致、NaN、Infinity 和空向量。
-- points 使用稳定 UUID；payload 至少包含 indexId、documentId、generation、
-  revision、chunkId、text 和结构元数据。
+- 每次完整暂存使用独立 `storageId`，point UUID 由它和 chunkId 确定；payload
+  包含 storageId、position、chunkId、tagName 和 text。conversation/document/version
+  与 storageId 的发布关系保存在 SQLite，payload 不包含源码坐标。
 - 批量 embedding 和 Qdrant upsert 必须有有界 batch size。
 
 ## 7. 混合排名
@@ -181,12 +190,13 @@ dense 通道召回。
 ## 8. 版本、隐私与生命周期
 
 - index key 绑定 conversationId + documentId + generation + revision。
-- 新 revision 建索引后删除同一 conversation/document 的旧 points。
+- 新 revision 全部写入成功后，通过 SQLite 事务替换同一 conversation/document 的
+  发布记录；并发发布使用比较并交换保护，冲突返回 409，失败不破坏旧索引。
 - Code commit/new generation 强制重建。
 - Rich 编辑导致已有检索结果 stale；前端必须重新检索。
-- Qdrant 不保存 sourceKey 或 SourceMap；AI Service 不成为文档权威。
-- 第一版在同一 conversation/document 建立新 revision 时删除旧 points；显式
-  DELETE 和 TTL 是后续运维增强。
+- Qdrant 不保存 sourceKey 或 SourceMap；Orchestrator 不成为文档权威。
+- 查询返回前复核发布版本。旧版本、失败暂存 points 和向量缓存尚未自动回收；
+  显式清理、TTL 和持久化任务恢复是后续运维工作。
 
 ## 9. 退化与失败
 
@@ -206,7 +216,10 @@ dense 通道召回。
 - dense、lexical、RRF、版本隔离、Provider 失败和 HTTP contract 有 focused tests。
 - 未配置外部 Qdrant 时测试使用注入式 fake store，不在产品运行时提供 mock。
 
-## 11. 阶段
+## 11. 原 P6 阶段验收（历史）
+
+以下保留最初 MiniSearch/Compose 实现的阶段目标；当前 Python 运行时细节见前文，
+旧部署资源已删除，不能把这一阶段清单作为当前部署文件清单。
 
 | ID | 切片 | 完成标准 |
 |---|---|---|

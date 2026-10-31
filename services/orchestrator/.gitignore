@@ -1,0 +1,7 @@
+.env
+.venv/
+data/
+.codex-temp/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

@@ -1,7 +1,7 @@
-# Lunar Agentic Review Application
+# Redline Review Application
 
-`app-tool` is the React frontend for managing and reviewing PDF/HTML repair
-cases. It consumes the Lunar Agentic FastAPI service and the shared
+`app` is the React frontend for managing and reviewing PDF/HTML repair
+cases. It consumes the Redline FastAPI service and the shared
 `@lpcp/html-editor` and `@lpcp/components` workspace packages.
 
 ## Current Routes
@@ -10,15 +10,15 @@ cases. It consumes the Lunar Agentic FastAPI service and the shared
 |---|---|
 | `/files-center` | List, paginate, upload, create, open, and delete review cases. |
 | `/preview/:id` | Review one PDF/HTML pair and save or download the result. |
-| `/html-detail/:id` | Preview and edit one HTML document with the Lunar AI editor client. |
 | `/human-loop/:id` | Review source amendments, edit the consolidated document, and run Skill-guided validation. |
 
 The root route redirects to `/files-center`.
 
-The checked-in development configuration connects the HTML detail AI panel to
-the Node.js AI Service. It sends the complete `lunar-ai-edit/v1` request and
-requires either a `proposal` or `message` response envelope with the same
-`requestId`.
+The checked-in development configuration connects the document Assistant to
+Orchestrator, the Python/FastAPI service on port 8001. It sends versioned
+`lunar-ai-edit/v1` requests and validates the matching `requestId` on responses.
+The `/human-loop/:id` page hosts the shared Assistant; the former HTML detail
+page is no longer a current route.
 
 ```env
 VITE_AI_EDITOR_ENDPOINT=http://127.0.0.1:8001/api/ai-editor/chat
@@ -51,24 +51,27 @@ semantic windows, uploads the catalog in batches of at most 256 chunks, and
 uses an SSE side channel for receiving/indexing/completion progress. The chat
 panel displays these operational stages; it does not expose model reasoning.
 
-The HTML detail assistant now sends bounded context with every request:
+The shared document Assistant sends bounded context with every request:
 
 - an explicit scope: smart full document (default), current block, surrounding
   content, or document outline;
 - the latest SourceDocument generation/revision and exact selected-text anchor;
 - optional source content capped by the scope's character budget, with visible
   usage/truncation metadata in the composer;
-- at most 6 completed conversation exchanges and 12000 history characters.
+- bounded conversation context; when history persistence is enabled,
+  Orchestrator restores at most 6 completed exchanges and 12000 UTF-16 units
+  from Core instead of trusting client-supplied history.
 
 P4 adds intelligent no-selection targeting. A non-empty selection remains the
 hard edit target. With only a caret, the editor sends ordered, exact,
 budget-bounded SourceText candidates for the whole document; the model chooses
-only a request-local candidate ID, and the AI Service resolves it to trusted
-source coordinates. Completed previews add before/after text to conversation
-history so follow-ups can refer to the previous sentence without reusing stale
-coordinates. Ambiguous or truncated targets return a message instead of an edit.
+only a request-local candidate ID, and Orchestrator resolves it to trusted
+source coordinates. Completed exchanges retain bounded instruction/response
+text and accepted/rejected outcomes so follow-ups can use semantic history
+without reusing stale coordinates. Ambiguous or truncated targets return a
+message instead of an edit.
 
-P5 adds explicit document-wide literal replace-all. The AI Service returns one
+P5 adds explicit document-wide literal replace-all. Orchestrator returns one
 proposal containing every trusted match as a normal `replace_text` operation.
 With no selection, a direct `replace X with Y` instruction defaults to all exact
 document occurrences; an extra `all`/`every` keyword is not required.
@@ -84,15 +87,18 @@ selections continue to advertise `replace_text`. P3 supports continuous sibling
 through `multi_block_text + replace_block_range`; nested-list boundaries,
 tables, different parents and model-generated block structure remain rejected.
 
-Run the repeatable Chromium round-trip regression with `pnpm test:e2e:ai`.
-The test uses product HTTP transport and test-only static responses; it does not
-call a real LLM. It covers bounded context/history, preview, accept/reject,
-SourceDocument export, Undo/Redo, stale protection and sibling-list replacement.
+The legacy `pnpm test:e2e:ai` harness uses product HTTP transport and test-only
+static responses, without a real LLM. Its scenarios cover bounded context/history,
+preview, accept/reject, SourceDocument export, Undo/Redo, stale protection and
+sibling-list replacement. It still navigates to the removed HTML detail route
+and must be migrated to the current page before it is runnable again.
 
-Conversation history is owned by the current frontend session and sent with
-each request. A proposal enters history only after the user accepts or rejects
-it. The AI Service does not maintain a second SourceDocument or rely on stale
-server-side editor state.
+The review page persists conversation history through Orchestrator to Core.
+Orchestrator restores bounded completed exchanges for the model; pending,
+failed and stopped proposals do not enter model history. Redux caches display
+state per document, and accept/reject reports update the stored proposal status.
+Without a history adapter, the reusable Assistant keeps only its session cache.
+Orchestrator does not maintain a second SourceDocument or reuse stale coordinates.
 
 Proposal response envelope:
 
@@ -110,6 +116,10 @@ For a normal chat answer, return `kind: "message"` and a non-empty `message`
 instead of `proposal`. Structured service error messages are shown to the user;
 invalid JSON, protocol mismatches, and responses belonging to another request
 are rejected by the transport layer.
+
+Ordinary assistant text, including streamed and restored replies, is rendered
+as Markdown with formula support. The HTTP envelope and editing operations
+remain structured JSON; see [Assistant](src/components/Assistant/README.md).
 
 AI proposals are always validated again inside the editor against the current
 SourceDocument version, SourceMap target, and `expectedText` before preview or
@@ -160,12 +170,22 @@ pnpm install
 pnpm dev:app
 ```
 
-Start `services/ai-service` with `pnpm dev` before exercising the HTTP AI flow.
-Select its Provider explicitly in `services/ai-service/.env`; use
+Start Orchestrator from the repository root before exercising the HTTP AI flow:
+
+```bash
+cd services/orchestrator
+uv sync --locked
+uv run orchestrator
+```
+
+Select its Provider explicitly in `services/orchestrator/.env`; use
 `AI_PROVIDER=gateway` for the real company model. `AI_PROVIDER=none` is only a
 fail-closed state for health/configuration checks and cannot produce proposals.
 
 The Vite server runs at `http://localhost:5000`.
+
+The removed Node service is no longer required. Embedding/Qdrant configuration
+and backend checks are documented in [Orchestrator](../../services/orchestrator/README.md).
 
 When changing `@lpcp/html-editor`, also keep its Stencil watch process running
 in another terminal:
@@ -186,13 +206,15 @@ From `frontend/app`:
 pnpm build
 pnpm lint
 pnpm test
-pnpm test:e2e:ai
 ```
 
-`pnpm test:e2e:ai` starts a temporary Vite server and headless Chromium. It
-loads a small HTML document through the normal page APIs and verifies the AI
-request, bounded multi-turn history, context metadata, preview, accept,
-SourceDocument export, Undo/Redo, reject, and stale proposal protection.
+`pnpm test:e2e:ai` is a legacy Vite/Chromium harness whose page route needs
+migration; do not count its historical result as current verification.
+
+`pnpm test:e2e:sse` still imports the deleted Node service and needs migration;
+it is not a runnable Orchestrator browser check in the current checkout.
+Orchestrator has separate API, persistence and real TCP disconnect tests under
+`services/orchestrator/tests`, run with `uv run --locked pytest -q` there.
 
 Or from the frontend workspace root:
 
@@ -204,14 +226,15 @@ pnpm build:app
 
 ```text
 src/
-|-- api/task.ts                    Lunar Agentic API client
+|-- api/task.ts                    Redline API client
 |-- components/
 |   |-- HtmlEditor/                React wrapper around wt-html-editor
+|   |-- Assistant/                 Shared chat, transport, retrieval and Markdown rendering
 |   `-- PdfPageStream/             PDF.js page rendering
 |-- pages/
 |   |-- files-center/              Review-case management
-|   |-- pdf-html/                  Linked PDF/HTML review workspace
-|   `-- html-detail/               HTML and AI editing workspace
+|   |-- preview/                   Linked PDF/HTML review workspace
+|   `-- human-loop/                Document, Assistant and validation workspace
 |-- router/                        Route definitions
 |-- store/                         Redux state
 `-- utils/                         API, download, and integration helpers

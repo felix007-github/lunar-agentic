@@ -11,6 +11,12 @@ import {
   Watch,
 } from '@stencil/core';
 import type { EditorView } from 'prosemirror-view';
+import {
+  EMPTY_LUNAR_HISTORY_STATE,
+  getLunarHistoryState,
+  runLunarHistoryCommand,
+  type LunarHistoryState,
+} from './core/history';
 import { clearEditorSelection } from '@/utils/dom-utils';
 import {
   captureEditorScrollPosition,
@@ -51,18 +57,20 @@ import type {
   SelectionMenuActionDetail,
 } from '@/utils/types';
 import { SelectionMenu } from './core/selection/selection-menu-view';
-import { clearLunarTargetHighlight, highlightLunarTarget } from './core/decorations';
+import { clearLunarTargetHighlight, expandLunarSectionsAt, highlightLunarTarget } from './core/decorations';
 import {
   acceptAiEditPreview as acceptCoreAiEditPreview,
   createAiEditorContext,
   createAiRetrievalCatalog,
   discardAiEditPreview,
   findAiEditPreviewChangeElement,
+  findAiEditNodePosition,
   getAiEditPreviewSnapshot,
   holdAiSelection as holdCoreAiSelection,
   releaseAiSelection as releaseCoreAiSelection,
   showAiEditPreview,
   type AiEditPreviewActionResult,
+  type AiEditNodeReference,
   type AiEditPreviewSnapshot,
   type AiEditorContextResult,
   type AiRetrievalCatalogResult,
@@ -109,6 +117,7 @@ export class WtLunarEditor {
   @Event() sourceStateChange!: EventEmitter<LunarSourceStatusDetail>;
   @Event() sourceExportError!: EventEmitter<LunarSourceExportErrorDetail>;
   @Event() aiEditPreviewChange!: EventEmitter<AiEditPreviewSnapshot>;
+  @Event() historyStateChange!: EventEmitter<LunarHistoryState>;
   @Event() selectionFormattingChange!:
     EventEmitter<LunarSelectionFormattingState>;
 
@@ -151,12 +160,14 @@ export class WtLunarEditor {
         }
       },
       onAiEditPreviewChange: (detail) => this.aiEditPreviewChange.emit(detail),
+      onHistoryStateChange: () => this.publishHistoryState(),
       onSelectionFormattingChange: (detail) =>
         this.selectionFormattingChange.emit(detail),
       onSourceStateChange: (detail) => this.publishSourceStatus(detail),
     });
     this.publishSourceStatus();
     this.publishSelectionFormattingState();
+    this.publishHistoryState();
     this.selectionMenuController.connect();
     this.updateActivePageMarker(false);
     this.scrollToUrlSelectionTarget();
@@ -185,6 +196,7 @@ export class WtLunarEditor {
   @Watch('readonly')
   onReadonlyChange() {
     this.view?.setProps({ editable: () => !this.readonly });
+    this.publishHistoryState();
     this.view?.dom
       .querySelectorAll<HTMLElement>('math-field.lunar-math-field')
       .forEach((mathfield) => {
@@ -260,6 +272,32 @@ export class WtLunarEditor {
     return this.view
       ? getLunarSelectionFormattingState(this.view.state)
       : EMPTY_LUNAR_SELECTION_FORMATTING_STATE;
+  }
+
+  @Method()
+  async getHistoryState(): Promise<LunarHistoryState> {
+    return this.readonly ? EMPTY_LUNAR_HISTORY_STATE : getLunarHistoryState(this.view?.state);
+  }
+
+  @Method()
+  async undo(): Promise<boolean> {
+    return this.runHistory('undo');
+  }
+
+  @Method()
+  async redo(): Promise<boolean> {
+    return this.runHistory('redo');
+  }
+
+  private runHistory(action: 'undo' | 'redo') {
+    if (!this.view || this.readonly) return false;
+    const applied = runLunarHistoryCommand(this.view, action);
+    if (applied) this.view.focus();
+    return applied;
+  }
+
+  private publishHistoryState() {
+    this.historyStateChange.emit(this.readonly ? EMPTY_LUNAR_HISTORY_STATE : getLunarHistoryState(this.view?.state));
   }
 
   @Method()
@@ -344,6 +382,19 @@ export class WtLunarEditor {
     return this.view
       ? acceptCoreAiEditPreview(this.view)
       : { kind: 'missing' };
+  }
+
+  @Method()
+  async revealAiEditNode(reference: AiEditNodeReference): Promise<boolean> {
+    if (!this.view) return false;
+    const position = findAiEditNodePosition(this.view.state.doc, reference);
+    if (position === undefined) return false;
+    expandLunarSectionsAt(this.view, position);
+    const element = this.view.nodeDOM(position);
+    if (!(element instanceof HTMLElement)) return false;
+    element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    this.highlightTarget(element);
+    return true;
   }
 
   @Method()
@@ -503,6 +554,7 @@ export class WtLunarEditor {
     this.applyingContent = false;
     this.publishSourceStatus();
     this.publishSelectionFormattingState();
+    this.publishHistoryState();
     this.updateActivePageMarker(false);
     this.scrollToUrlSelectionTarget();
   }

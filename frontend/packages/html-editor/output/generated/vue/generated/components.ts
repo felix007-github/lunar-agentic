@@ -37,6 +37,7 @@ export const WtHtmlEditor: StencilVueComponent<JSX.WtHtmlEditor> = /*@__PURE__*/
   'sourceExportError',
   'sourceCheckpointChange',
   'aiEditPreviewChange',
+  'historyStateChange',
   'selectionFormattingChange'
 ], [
   'pageSectionClick',
@@ -47,6 +48,7 @@ export const WtHtmlEditor: StencilVueComponent<JSX.WtHtmlEditor> = /*@__PURE__*/
   'sourceExportError',
   'sourceCheckpointChange',
   'aiEditPreviewChange',
+  'historyStateChange',
   'selectionFormattingChange'
 ]);
 
@@ -78,6 +80,7 @@ export const WtLunarEditor: StencilVueComponent<JSX.WtLunarEditor> = /*@__PURE__
   'sourceStateChange',
   'sourceExportError',
   'aiEditPreviewChange',
+  'historyStateChange',
   'selectionFormattingChange'
 ], [
   'pageSectionClick',
@@ -87,6 +90,7 @@ export const WtLunarEditor: StencilVueComponent<JSX.WtLunarEditor> = /*@__PURE__
   'sourceStateChange',
   'sourceExportError',
   'aiEditPreviewChange',
+  'historyStateChange',
   'selectionFormattingChange'
 ]);
 

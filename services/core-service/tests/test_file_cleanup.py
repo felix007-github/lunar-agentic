@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from core_service.cleanup_files import main as cleanup_main
+from core_service.storage import FileNotFoundInStore, Store
+
+PDF = b"%PDF-1.4 cleanup test"
+HTML = "<html><body>version zero</body></html>"
+OLD = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+
+
+def make_case(store: Store) -> tuple[str, str, str]:
+    pdf, _ = store.save_file("test.pdf", "application/pdf", PDF)
+    html, _ = store.save_file("test.html", "text/html", HTML.encode())
+    case = store.create_review_case(pdf["id"], html["id"])
+    return case["id"], pdf["id"], html["id"]
+
+
+def backdate(store: Store, file_id: str, *, pending: str | None = None) -> None:
+    with closing(store._connect()) as conn, conn:
+        conn.execute(
+            "UPDATE files SET created_at = ?, pending_upload_at = ? WHERE id = ?",
+            (OLD, pending, file_id),
+        )
+
+
+def test_http_save_twice_then_delete_reclaims_all_versions(client: TestClient) -> None:
+    store = client.app.state.store
+    case_id, pdf_id, original_id = make_case(store)
+    versions = [original_id]
+    for text in ("first update", "second update"):
+        response = client.put(f"/api/review-cases/{case_id}/html", json={"html": f"<p>{text}</p>"})
+        assert response.status_code == 200
+        versions.append(response.json()["html_file_id"])
+        assert client.get(f"/api/files/{versions[-2]}/download").status_code == 404
+        assert not (store.files_dir / versions[-2]).exists()
+    assert client.delete(f"/api/review-cases/{case_id}").status_code == 204
+    for file_id in [pdf_id, *versions]:
+        assert client.get(f"/api/files/{file_id}/download").status_code == 404
+    assert list(store.files_dir.iterdir()) == []
+    with closing(store._connect()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+
+
+def test_shared_versions_survive_until_the_last_reference_is_released(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    first_id, pdf_id, original_id = make_case(store)
+    second_id = store.create_review_case(pdf_id, original_id)["id"]
+    latest = store.update_review_case_html(first_id, "<p>shared replacement</p>")
+    assert store.file_path(original_id).is_file()
+    same_latest = store.update_review_case_html(second_id, "<p>shared replacement</p>")
+    assert same_latest["html_file_id"] == latest["html_file_id"]
+    with pytest.raises(FileNotFoundInStore):
+        store.get_file(original_id)
+    store.delete_review_case(first_id)
+    assert store.file_path(latest["html_file_id"]).is_file()
+    store.delete_review_case(second_id)
+    assert list(store.files_dir.iterdir()) == []
+
+
+def test_identical_save_and_invalid_update_preserve_current_content(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    case_id, _, original_id = make_case(store)
+    assert store.update_review_case_html(case_id, HTML)["html_file_id"] == original_id
+    with pytest.raises(ValueError, match="unclosed"):
+        store.update_review_case_html(case_id, "<script>invalid")
+    assert store.get_review_case(case_id)["html_file_id"] == original_id
+    assert store.file_path(original_id).read_text() == HTML
+    assert len(list(store.files_dir.iterdir())) == 2
+
+
+def test_concurrent_saves_leave_only_the_current_version(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    case_id, pdf_id, _ = make_case(store)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(
+            executor.map(
+                lambda number: store.update_review_case_html(case_id, f"<p>update {number}</p>"),
+                range(12),
+            )
+        )
+    latest_id = store.get_review_case(case_id)["html_file_id"]
+    assert {path.name for path in store.files_dir.iterdir()} == {pdf_id, latest_id}
+    with closing(store._connect()) as conn:
+        assert {row["id"] for row in conn.execute("SELECT id FROM files")} == {pdf_id, latest_id}
+
+
+def test_recent_reupload_is_available_for_a_new_case(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    case_id, pdf_id, original_id = make_case(store)
+    backdate(store, original_id)
+    store.save_file("again.html", "text/html", HTML.encode())
+    store.update_review_case_html(case_id, "<p>replacement</p>")
+    assert store.file_path(original_id).is_file()
+    second_id = store.create_review_case(pdf_id, original_id)["id"]
+    store.delete_review_case(second_id)
+    with pytest.raises(FileNotFoundInStore):
+        store.get_file(original_id)
+    assert store.file_path(pdf_id).is_file()
+
+
+def test_reupload_between_commit_and_unlink_keeps_its_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = Store(tmp_path)
+    case_id, _, original_id = make_case(store)
+    remove_contents = store._remove_file_contents
+
+    def reupload_then_remove(file_ids: list[str]) -> list[str]:
+        store.save_file("reuploaded.html", "text/html", HTML.encode())
+        return remove_contents(file_ids)
+
+    monkeypatch.setattr(store, "_remove_file_contents", reupload_then_remove)
+    store.update_review_case_html(case_id, "<p>replacement</p>")
+    assert store.file_path(original_id).read_text() == HTML
+
+
+def test_historical_cleanup_previews_then_removes_only_expired_orphans(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    _, pdf_id, active_id = make_case(store)
+    backdate(store, pdf_id)
+    backdate(store, active_id)
+    old, _ = store.save_file("historical.html", "text/html", b"<p>unreferenced history</p>")
+    backdate(store, old["id"])
+    fresh, _ = store.save_file("fresh.html", "text/html", b"<p>new upload</p>")
+    reupload, _ = store.save_file("reupload.html", "text/html", b"<p>upload again</p>")
+    backdate(store, reupload["id"])
+    store.save_file("reupload.html", "text/html", b"<p>upload again</p>")
+    disk_only_id = hashlib.sha256(b"abandoned physical write").hexdigest()
+    disk_only = store.files_dir / disk_only_id
+    disk_only.write_bytes(b"abandoned physical write")
+    old_time = datetime.fromisoformat(OLD).timestamp()
+    os.utime(disk_only, (old_time, old_time))
+    unrelated = store.files_dir / "do-not-remove.txt"
+    unrelated.write_text("not a managed file")
+    os.utime(unrelated, (old_time, old_time))
+    fresh_disk = store.files_dir / hashlib.sha256(b"fresh physical write").hexdigest()
+    fresh_disk.write_bytes(b"fresh physical write")
+
+    preview = store.cleanup_unreferenced_files()
+    assert preview["dry_run"] is True
+    assert {item["file_id"] for item in preview["candidates"]} == {old["id"], disk_only_id}
+    assert store.file_path(old["id"]).exists()
+    assert disk_only.exists()
+    applied = store.cleanup_unreferenced_files(dry_run=False)
+    assert applied["removed_contents"] == 2
+    assert not (store.files_dir / old["id"]).exists()
+    assert not disk_only.exists()
+    with pytest.raises(FileNotFoundInStore):
+        store.get_file(old["id"])
+    for file_id in (pdf_id, active_id, fresh["id"], reupload["id"]):
+        assert store.file_path(file_id).exists()
+    assert unrelated.exists()
+    assert fresh_disk.exists()
+
+
+def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = client.app.state.store
+    case_id, _, original_id = make_case(store)
+    original_path = store.files_dir / original_id
+    unlink = Path.unlink
+
+    def fail_old_content(path: Path, *args, **kwargs) -> None:
+        if path == original_path:
+            raise PermissionError("simulated file lock")
+        unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_old_content)
+        response = client.put(f"/api/review-cases/{case_id}/html", json={"html": "<p>new</p>"})
+        assert response.status_code == 200
+    assert client.get(f"/api/files/{original_id}/download").status_code == 404
+    assert original_path.exists()
+    old_time = datetime.fromisoformat(OLD).timestamp()
+    os.utime(original_path, (old_time, old_time))
+    assert store.cleanup_unreferenced_files(dry_run=False)["removed_contents"] == 1
+    assert not original_path.exists()
+
+
+def test_unknown_case_update_does_not_create_an_orphan(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    with pytest.raises(KeyError):
+        store.update_review_case_html("missing-case", "<p>must not be written</p>")
+    assert list(store.files_dir.iterdir()) == []
+
+
+def test_cleanup_cli_is_dry_run_until_apply(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    store = Store(tmp_path)
+    old, _ = store.save_file("old.html", "text/html", b"<p>old orphan</p>")
+    backdate(store, old["id"])
+    assert cleanup_main(["--data-dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
+    assert store.file_path(old["id"]).exists()
+    assert cleanup_main(["--data-dir", str(tmp_path), "--apply"]) == 0
+    assert json.loads(capsys.readouterr().out)["removed_contents"] == 1
+    assert not (store.files_dir / old["id"]).exists()
+
+
+def test_existing_database_migrates_without_losing_files(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "redline.db")) as conn, conn:
+        conn.execute(
+            "CREATE TABLE files (id TEXT PRIMARY KEY, filename TEXT NOT NULL, "
+            "content_type TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL)"
+        )
+        file_id = hashlib.sha256(b"legacy").hexdigest()
+        conn.execute(
+            "INSERT INTO files VALUES (?, ?, ?, ?, ?)",
+            (file_id, "legacy.html", "text/html", 6, OLD),
+        )
+    store = Store(tmp_path)
+    assert store.get_file(file_id)["filename"] == "legacy.html"
+    assert store.get_file(file_id)["pending_upload_at"] is None

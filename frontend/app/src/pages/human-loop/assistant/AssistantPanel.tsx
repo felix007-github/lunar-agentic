@@ -3,6 +3,7 @@ import {
   type AssistantProps,
   type AssistantTool,
 } from "@/components/Assistant";
+import { reviewCaseChatHistory } from "@/api/chat";
 import type { HtmlEditorElement } from "@/components/HtmlEditor";
 import { RobotOutlined, UploadOutlined } from "@ant-design/icons";
 import { useMemo, useRef, type RefObject } from "react";
@@ -88,6 +89,7 @@ export function AssistantPanel({
         }
         className="document-assistant"
         documentId={documentId}
+        historyStore={reviewCaseChatHistory}
         editorMode={editorMode}
         editorRef={editorRef}
         preview={preview}

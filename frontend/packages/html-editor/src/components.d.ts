@@ -8,16 +8,18 @@ import { HTMLStencilElement, JSXBase } from "@stencil/core/internal";
 import { CodeEditorRevealTarget } from "./components/wt-code-editor/core/types";
 import { HtmlEditorMode, HtmlSourceCheckpointChangeDetail, HtmlSourceHistoryState, ReviewChangeResolvedDetail, RichEditorNodeClickDetail, SelectionMenuActionDetail } from "./utils/types";
 import { LunarSourceCommit, LunarSourceExportErrorDetail, LunarSourceSnapshot, LunarSourceStatusDetail } from "./components/wt-lunar-editor/core/source";
-import { AiEditorContextResult, AiEditPreviewActionResult, AiEditPreviewSnapshot, AiRetrievalCatalogResult, CreateAiEditorContextOptions, CreateAiEditPreviewResult } from "./components/wt-lunar-editor/core/ai";
+import { AiEditNodeReference, AiEditorContextResult, AiEditPreviewActionResult, AiEditPreviewSnapshot, AiRetrievalCatalogResult, CreateAiEditorContextOptions, CreateAiEditPreviewResult } from "./components/wt-lunar-editor/core/ai";
+import { LunarHistoryState } from "./components/wt-lunar-editor/core/history";
 import { LunarSelectionFormattingState, LunarSelectionFormattingTagName } from "./components/wt-lunar-editor/core/selection/selection-formatting";
-import { RichEditorWithSelectionFormatting, RichEditorWithSourceState } from "./components/wt-html-editor/editor-element-capabilities";
+import { RichEditorWithHistory, RichEditorWithSelectionFormatting, RichEditorWithSourceState } from "./components/wt-html-editor/editor-element-capabilities";
 import { EditorScrollPosition, LunarSourceVersion, ReviewChangeResolvedDetail as ReviewChangeResolvedDetail1, RichEditorNodeClickDetail as RichEditorNodeClickDetail1, SelectionMenuActionDetail as SelectionMenuActionDetail1 } from "./utils/types";
 export { CodeEditorRevealTarget } from "./components/wt-code-editor/core/types";
 export { HtmlEditorMode, HtmlSourceCheckpointChangeDetail, HtmlSourceHistoryState, ReviewChangeResolvedDetail, RichEditorNodeClickDetail, SelectionMenuActionDetail } from "./utils/types";
 export { LunarSourceCommit, LunarSourceExportErrorDetail, LunarSourceSnapshot, LunarSourceStatusDetail } from "./components/wt-lunar-editor/core/source";
-export { AiEditorContextResult, AiEditPreviewActionResult, AiEditPreviewSnapshot, AiRetrievalCatalogResult, CreateAiEditorContextOptions, CreateAiEditPreviewResult } from "./components/wt-lunar-editor/core/ai";
+export { AiEditNodeReference, AiEditorContextResult, AiEditPreviewActionResult, AiEditPreviewSnapshot, AiRetrievalCatalogResult, CreateAiEditorContextOptions, CreateAiEditPreviewResult } from "./components/wt-lunar-editor/core/ai";
+export { LunarHistoryState } from "./components/wt-lunar-editor/core/history";
 export { LunarSelectionFormattingState, LunarSelectionFormattingTagName } from "./components/wt-lunar-editor/core/selection/selection-formatting";
-export { RichEditorWithSelectionFormatting, RichEditorWithSourceState } from "./components/wt-html-editor/editor-element-capabilities";
+export { RichEditorWithHistory, RichEditorWithSelectionFormatting, RichEditorWithSourceState } from "./components/wt-html-editor/editor-element-capabilities";
 export { EditorScrollPosition, LunarSourceVersion, ReviewChangeResolvedDetail as ReviewChangeResolvedDetail1, RichEditorNodeClickDetail as RichEditorNodeClickDetail1, SelectionMenuActionDetail as SelectionMenuActionDetail1 } from "./utils/types";
 export namespace Components {
     interface WtCodeEditor {
@@ -64,6 +66,7 @@ export namespace Components {
         "getAiContext": (options?: CreateAiEditorContextOptions) => Promise<AiEditorContextResult>;
         "getAiEditPreview": () => Promise<AiEditPreviewSnapshot>;
         "getAiRetrievalCatalog": () => Promise<AiRetrievalCatalogResult>;
+        "getHistoryState": () => Promise<LunarHistoryState>;
         "getHtml": () => Promise<string>;
         "getRemainingChangeCount": () => Promise<number>;
         "getSelectionFormattingState": () => Promise<LunarSelectionFormattingState>;
@@ -71,10 +74,12 @@ export namespace Components {
         "getSourceState": () => Promise<LunarSourceSnapshot | undefined>;
         "holdAiSelection": () => Promise<boolean>;
         "previewAiEditProposal": (proposal: unknown, requestId: string) => Promise<CreateAiEditPreviewResult>;
+        "redo": () => Promise<boolean>;
         "redoSourceCheckpoint": () => Promise<boolean>;
         "rejectAiEditPreview": () => Promise<AiEditPreviewActionResult>;
         "releaseAiSelection": () => Promise<boolean>;
         "restoreLastSynchronizedSource": () => Promise<boolean>;
+        "revealAiEditNode": (reference: AiEditNodeReference) => Promise<boolean>;
         "revealAiEditPreviewChange": (operationId: string) => Promise<boolean>;
         "revealTarget": (target: RichEditorNodeClickDetail) => Promise<boolean>;
         /**
@@ -96,6 +101,7 @@ export namespace Components {
          */
         "showSectionTags": boolean;
         "toggleInlineFormatting": (tagName: LunarSelectionFormattingTagName) => Promise<boolean>;
+        "undo": () => Promise<boolean>;
         "undoSourceCheckpoint": () => Promise<boolean>;
     }
     interface WtHtmlPreview {
@@ -133,6 +139,7 @@ export namespace Components {
         "getAiEditPreview": () => Promise<AiEditPreviewSnapshot>;
         "getAiRetrievalCatalog": () => Promise<AiRetrievalCatalogResult>;
         "getCurrentRevealTarget": () => Promise<RichEditorNodeClickDetail>;
+        "getHistoryState": () => Promise<LunarHistoryState>;
         "getHtml": () => Promise<string>;
         "getScrollPosition": () => Promise<EditorScrollPosition>;
         "getSelectionFormattingState": () => Promise<LunarSelectionFormattingState>;
@@ -146,11 +153,13 @@ export namespace Components {
           * @default false
          */
         "readonly": boolean;
+        "redo": () => Promise<boolean>;
         "rejectAiEditPreview": () => Promise<AiEditPreviewActionResult>;
         "releaseAiSelection": () => Promise<boolean>;
         "restoreLastSynchronizedSource": () => Promise<boolean>;
         "restoreScrollPosition": (position: EditorScrollPosition) => Promise<void>;
         "revealActivePage": () => Promise<void>;
+        "revealAiEditNode": (reference: AiEditNodeReference) => Promise<boolean>;
         "revealAiEditPreviewChange": (operationId: string) => Promise<boolean>;
         "revealTarget": (target: RichEditorNodeClickDetail) => Promise<boolean>;
         "scrollToPageToken"?: number;
@@ -162,6 +171,7 @@ export namespace Components {
         "showPageMarkers": boolean;
         "sourceVersion"?: LunarSourceVersion;
         "toggleInlineFormatting": (tagName: LunarSelectionFormattingTagName) => Promise<boolean>;
+        "undo": () => Promise<boolean>;
     }
 }
 export interface WtHtmlEditorCustomEvent<T> extends CustomEvent<T> {
@@ -192,6 +202,7 @@ declare global {
         "sourceExportError": LunarSourceExportErrorDetail;
         "sourceCheckpointChange": HtmlSourceCheckpointChangeDetail;
         "aiEditPreviewChange": AiEditPreviewSnapshot;
+        "historyStateChange": LunarHistoryState;
         "selectionFormattingChange": LunarSelectionFormattingState;
     }
     interface HTMLWtHtmlEditorElement extends Components.WtHtmlEditor, HTMLStencilElement {
@@ -233,6 +244,7 @@ declare global {
         "sourceStateChange": LunarSourceStatusDetail;
         "sourceExportError": LunarSourceExportErrorDetail;
         "aiEditPreviewChange": AiEditPreviewSnapshot;
+        "historyStateChange": LunarHistoryState;
         "selectionFormattingChange": LunarSelectionFormattingState;
     }
     interface HTMLWtLunarEditorElement extends Components.WtLunarEditor, HTMLStencilElement {
@@ -287,6 +299,7 @@ declare namespace LocalJSX {
         "content"?: string;
         "onAiEditPreviewChange"?: (event: WtHtmlEditorCustomEvent<AiEditPreviewSnapshot>) => void;
         "onEditorNodeClick"?: (event: WtHtmlEditorCustomEvent<RichEditorNodeClickDetail>) => void;
+        "onHistoryStateChange"?: (event: WtHtmlEditorCustomEvent<LunarHistoryState>) => void;
         "onPageSectionClick"?: (event: WtHtmlEditorCustomEvent<number>) => void;
         "onReviewChangeResolved"?: (event: WtHtmlEditorCustomEvent<ReviewChangeResolvedDetail>) => void;
         "onSelectionFormattingChange"?: (event: WtHtmlEditorCustomEvent<LunarSelectionFormattingState>) => void;
@@ -341,6 +354,7 @@ declare namespace LocalJSX {
         "editorClass"?: string;
         "onAiEditPreviewChange"?: (event: WtLunarEditorCustomEvent<AiEditPreviewSnapshot>) => void;
         "onEditorNodeClick"?: (event: WtLunarEditorCustomEvent<RichEditorNodeClickDetail>) => void;
+        "onHistoryStateChange"?: (event: WtLunarEditorCustomEvent<LunarHistoryState>) => void;
         "onPageSectionClick"?: (event: WtLunarEditorCustomEvent<number>) => void;
         "onReviewChangeResolved"?: (event: WtLunarEditorCustomEvent<ReviewChangeResolvedDetail>) => void;
         "onSelectionFormattingChange"?: (event: WtLunarEditorCustomEvent<LunarSelectionFormattingState>) => void;

@@ -1,6 +1,7 @@
 import type { HtmlEditorMode } from '../../utils/types';
 import type {
   AiEditPreviewActionResult,
+  AiEditNodeReference,
   AiEditPreviewSnapshot,
   AiEditorContextResult,
   AiRetrievalCatalogResult,
@@ -130,6 +131,12 @@ export class HtmlEditorAiBridge {
         message: 'The Rich editor source state is not available.',
       }
     );
+  }
+
+  async revealNode(reference: AiEditNodeReference): Promise<boolean> {
+    if (this.getMode() !== 'rich') return false;
+    return (await (this.getRichEditor() as RichEditorWithAiPreviewNavigation | undefined)
+      ?.revealAiEditNode?.(reference)) || false;
   }
 
   async rejectPreview(): Promise<AiEditPreviewActionResult> {

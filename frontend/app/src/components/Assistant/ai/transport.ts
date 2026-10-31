@@ -19,6 +19,7 @@ import {
   type AiRetrievalChunk,
   type AiSummaryChunkDescriptor,
 } from "@lpcp/html-editor/core";
+import { requestSse, type ServerSentEvent, type SseResponse } from "../../../utils/sse";
 
 export type AiEditTransportResponse =
   | {
@@ -74,8 +75,14 @@ export type AiEditTransportResponse =
       summary: string;
     };
 
+export type AiEditStreamEvent =
+  | { type: "progress"; requestId: string; stage: string; message: string }
+  | { type: "message-delta"; requestId: string; delta: string };
+
 export type AiEditTransportOptions = {
   signal?: AbortSignal;
+  turnId?: string;
+  onEvent?: (event: AiEditStreamEvent) => void;
 };
 
 export type AiEditTransport = {
@@ -676,15 +683,65 @@ export function splitAiSummaryChunkGroup(
   ];
 }
 
+async function readAiEventStream(
+  events: AsyncIterable<ServerSentEvent>,
+  requestId: string,
+  options: AiEditTransportOptions,
+): Promise<AiEditTransportResponse> {
+  let messageLength = 0;
+  try {
+    for await (const event of events) {
+      if (!["progress", "message-delta", "result", "error"].includes(event.event)) continue;
+      const payload: unknown = JSON.parse(event.data);
+      if (!isRecord(payload)) throw new Error("AI 事件格式无效。");
+      if (payload.requestId !== requestId) {
+        throw new AiEditTransportError("request-mismatch", "AI 事件与当前请求不匹配。");
+      }
+      if (event.event === "result") return parseAiEditTransportResponse(payload, requestId);
+      if (event.event === "error") {
+        throw new AiEditTransportError(
+          "request-failed",
+          isRecord(payload.error) && typeof payload.error.message === "string"
+            ? payload.error.message.slice(0, 10_000)
+            : "AI 服务处理失败。",
+        );
+      }
+      if (event.event === "message-delta") {
+        if (typeof payload.delta !== "string") throw new Error("AI 回复片段格式无效。");
+        messageLength += payload.delta.length;
+        if (messageLength > 100_000) throw new Error("AI 回复超过长度限制。");
+        options.onEvent?.({ type: "message-delta", requestId, delta: payload.delta });
+      } else {
+        if (typeof payload.stage !== "string" || typeof payload.message !== "string" ||
+            payload.stage.length > 100 || payload.message.length > 10_000) {
+          throw new Error("AI 进度事件格式无效。");
+        }
+        options.onEvent?.({
+          type: "progress", requestId, stage: payload.stage, message: payload.message,
+        });
+      }
+    }
+    throw new Error("AI 连接已中断，未收到完整结果，请重新发送。未应用任何修改。");
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (isAiEditRequestAborted(error) || error instanceof AiEditTransportError) throw error;
+    throw new AiEditTransportError(
+      "invalid-response",
+      error instanceof Error ? error.message : "AI 事件流读取失败。",
+    );
+  }
+}
+
 export function createHttpAiEditTransport(endpoint: string): AiEditTransport {
   return {
-    label: "AI Service (HTTP)",
+    label: "AI Service (SSE)",
     async send(request, options = {}) {
-      let response: Response;
+      let stream: SseResponse;
       try {
-        response = await fetch(endpoint, {
+        stream = await requestSse(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json",
+            ...(options.turnId ? { "X-Chat-Turn-Id": options.turnId } : {}) },
           body: JSON.stringify(request),
           signal: options.signal,
         });
@@ -698,6 +755,7 @@ export function createHttpAiEditTransport(endpoint: string): AiEditTransport {
         );
       }
 
+      const { response, events } = stream;
       if (!response.ok) {
         const serviceMessage = await readHttpErrorMessage(response);
         throw new AiEditTransportError(
@@ -706,10 +764,16 @@ export function createHttpAiEditTransport(endpoint: string): AiEditTransport {
         );
       }
 
+      if (events) {
+        return readAiEventStream(events, request.requestId, options);
+      }
+
       let payload: unknown;
       try {
         payload = await response.json();
-      } catch {
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (isAiEditRequestAborted(error)) throw error;
         throw new AiEditTransportError(
           "invalid-response",
           "AI 服务没有返回有效的 JSON。",

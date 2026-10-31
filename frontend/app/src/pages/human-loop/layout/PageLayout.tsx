@@ -1,5 +1,5 @@
 import { PanelResizer } from "@/components/PanelResizer";
-import Loading from "@/components/Loading";
+import PageLoading from "@/components/Loading/PageLoading";
 import type {
   ComponentProps,
   CSSProperties,
@@ -42,11 +42,7 @@ export function PageLayout({
           <span>{loadError}</span>
         </div>
       ) : null}
-      {loading ? (
-        <div className="document-page__loading-overlay">
-          <Loading size="medium" />
-        </div>
-      ) : null}
+      {loading ? <PageLoading /> : null}
       <main
         ref={layoutRef}
         className={`document-page__split${

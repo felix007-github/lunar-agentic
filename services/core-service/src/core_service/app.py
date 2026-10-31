@@ -7,13 +7,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .config import settings
-from .routers import files, review_cases
+from .routers import chat_messages, files, review_cases
 from .storage import Store
 
 
 def create_app(data_dir: str | None = None) -> FastAPI:
     app = FastAPI(
-        title="Lunar Agentic API",
+        title="Redline API",
         version=__version__,
         summary="Upload PDFs/HTML, pair them into review cases, download files.",
     )
@@ -34,6 +34,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     app.include_router(files.router)
     app.include_router(review_cases.router)
+    app.include_router(chat_messages.router)
 
     return app
 

@@ -9,6 +9,7 @@ import {
   Watch,
 } from '@stencil/core';
 import { HtmlEditorSession } from '../../utils/html-session';
+import { EMPTY_LUNAR_HISTORY_STATE, type LunarHistoryState } from '../wt-lunar-editor/core/history';
 import type {
   ReviewChangeResolvedDetail,
   RichEditorNodeClickDetail,
@@ -30,6 +31,7 @@ import {
 } from '../wt-lunar-editor/core/source';
 import type {
   AiEditPreviewActionResult,
+  AiEditNodeReference,
   AiEditPreviewSnapshot,
   AiEditorContextResult,
   AiRetrievalCatalogResult,
@@ -49,6 +51,7 @@ import {
   type RichEditorWithChangeState,
   type RichEditorWithScrollPosition,
   type RichEditorWithSelectionFormatting,
+  type RichEditorWithHistory,
   type RichEditorWithSourceState,
 } from './editor-element-capabilities';
 import { HtmlEditorAiBridge } from './html-editor-ai-bridge';
@@ -79,6 +82,7 @@ export class WtHtmlEditor {
   @Event()
   sourceCheckpointChange!: EventEmitter<HtmlSourceCheckpointChangeDetail>;
   @Event() aiEditPreviewChange!: EventEmitter<AiEditPreviewSnapshot>;
+  @Event() historyStateChange!: EventEmitter<LunarHistoryState>;
   @Event() selectionFormattingChange!:
     EventEmitter<LunarSelectionFormattingState>;
 
@@ -119,6 +123,32 @@ export class WtHtmlEditor {
   @Watch('content')
   onContentChange(value: string) {
     this.resetContent(value || '');
+  }
+
+  @Watch('editorMode')
+  async onEditorModeHistoryChange() {
+    const mode = this.editorMode;
+    const history = await this.getHistoryState();
+    if (this.editorMode === mode) this.historyStateChange.emit(history);
+  }
+
+  @Method()
+  async getHistoryState(): Promise<LunarHistoryState> {
+    if (this.editorMode !== 'rich') return EMPTY_LUNAR_HISTORY_STATE;
+    return (this.richEditorEl as RichEditorWithHistory | undefined)?.getHistoryState?.()
+      ?? EMPTY_LUNAR_HISTORY_STATE;
+  }
+
+  @Method()
+  async undo(): Promise<boolean> {
+    if (this.editorMode !== 'rich') return false;
+    return (this.richEditorEl as RichEditorWithHistory | undefined)?.undo?.() ?? false;
+  }
+
+  @Method()
+  async redo(): Promise<boolean> {
+    if (this.editorMode !== 'rich') return false;
+    return (this.richEditorEl as RichEditorWithHistory | undefined)?.redo?.() ?? false;
   }
 
   @Method()
@@ -248,6 +278,11 @@ export class WtHtmlEditor {
   @Method()
   async revealAiEditPreviewChange(operationId: string): Promise<boolean> {
     return this.aiBridge.revealPreviewChange(operationId);
+  }
+
+  @Method()
+  async revealAiEditNode(reference: AiEditNodeReference): Promise<boolean> {
+    return this.aiBridge.revealNode(reference);
   }
 
   @Method()
@@ -801,6 +836,9 @@ export class WtHtmlEditor {
         this.previewEditorEl = editor;
       },
       onHistoryKeyDown: event => this.handleSessionHistoryKeyDown(event),
+      onHistoryStateChange: detail => this.historyStateChange.emit(
+        this.editorMode === 'rich' ? detail : EMPTY_LUNAR_HISTORY_STATE,
+      ),
       onRestoreSource: () => void this.confirmSourceRestore(),
       onFormatCode: () => void this.formatCodeEditor(),
       onPageSectionClick: pageNumber => this.pageSectionClick.emit(pageNumber),

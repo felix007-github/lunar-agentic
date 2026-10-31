@@ -1,14 +1,13 @@
 import { useAssistantState } from "@/components/Assistant";
 import type { HtmlEditorElement } from "@/components/HtmlEditor";
 import { WtNotificationService } from "@lpcp/components/react";
-import type { RichEditorNodeClickDetail } from "@lpcp/html-editor/core";
+import type { HtmlEditorMode } from "@lpcp/html-editor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { extractTargetAmendments } from "../amendments/model";
 import { AssistantPanel } from "../assistant/AssistantPanel";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { EditorHeader } from "../editor/EditorHeader";
-import { RawPreviewDialog } from "../editor/raw-preview/RawPreviewDialog";
 import type { EditorSelectionContext } from "../editor/selection-context";
 import { useDocument } from "../document/useDocument";
 import { PageLayout } from "../layout/PageLayout";
@@ -22,13 +21,9 @@ export default function Page() {
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const htmlEditorRef = useRef<HtmlEditorElement>(null);
-  const lastEditorTargetRef = useRef<RichEditorNodeClickDetail | undefined>(
-    undefined,
-  );
-  const [rawPreview, setRawPreview] = useState<{
-    content: string;
-    revealTarget?: RichEditorNodeClickDetail;
-  }>();
+  const switchingEditorRef = useRef<HtmlEditorElement | null>(null);
+  const [editorMode, setEditorMode] = useState<HtmlEditorMode>("rich");
+  const [modeSwitching, setModeSwitching] = useState(false);
   const [editorSelectionContext, setEditorSelectionContext] =
     useState<EditorSelectionContext>();
   const [saving, setSaving] = useState(false);
@@ -78,55 +73,57 @@ export default function Page() {
   });
 
   useEffect(() => {
-    document.title = `Lunar Agentic - ${documentTitle}`;
+    document.title = `Wukong Redline - ${documentTitle}`;
   }, [documentTitle]);
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
       resetAiPreview();
-      lastEditorTargetRef.current = undefined;
       setEditorSelectionContext(undefined);
-      setRawPreview(undefined);
+      setEditorMode("rich");
+      setModeSwitching(false);
+      switchingEditorRef.current = null;
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [documentId, resetAiPreview]);
 
-  const handleOpenRawPreview = useCallback(async () => {
+  const handleEditorModeChange = useCallback(async (mode: HtmlEditorMode) => {
+    const editor = htmlEditorRef.current;
+    if (!editor || switchingEditorRef.current || saving) return false;
+    if (mode === editorMode) return true;
+    if (hasPendingPreview) {
+      WtNotificationService.warning(
+        "Please accept or reject the pending AI edit before switching views.",
+      );
+      return false;
+    }
+    switchingEditorRef.current = editor;
+    setModeSwitching(true);
     try {
-      const currentHtml = await htmlEditorRef.current?.getHtml();
-      setRawPreview({
-        content: currentHtml ?? targetDocumentHtml,
-        revealTarget: lastEditorTargetRef.current,
-      });
+      const didChangeMode = await editor.setEditorMode(mode);
+      if (didChangeMode && htmlEditorRef.current === editor) {
+        setEditorMode(mode);
+        setEditorSelectionContext(undefined);
+        return true;
+      }
+      return false;
     } catch (error) {
       WtNotificationService.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to open the document HTML.",
+        error instanceof Error ? error.message : "Failed to switch editor views.",
       );
+      return false;
+    } finally {
+      if (switchingEditorRef.current === editor) {
+        switchingEditorRef.current = null;
+        setModeSwitching(false);
+      }
     }
-  }, [targetDocumentHtml]);
-
-  const handleEditorNodeClick = useCallback(
-    (detail: RichEditorNodeClickDetail) => {
-      lastEditorTargetRef.current = detail;
-    },
-    [],
-  );
+  }, [editorMode, hasPendingPreview, saving]);
 
   const handleDismissSelectionContext = useCallback(() => {
     setEditorSelectionContext(undefined);
     void htmlEditorRef.current?.releaseAiSelection();
   }, []);
-
-  const handleApplyRawHtml = useCallback(
-    (html: string) => {
-      resetAiPreview();
-      updateTargetHtml(html);
-      setRawPreview(undefined);
-    },
-    [resetAiPreview, updateTargetHtml],
-  );
 
   const handleEditorAccepted = useCallback(async () => {
     const currentHtml = await htmlEditorRef.current?.getHtml();
@@ -136,7 +133,7 @@ export default function Page() {
   }, [updateTargetHtml]);
 
   const handleSave = useCallback(async () => {
-    if (!canSave || saving) {
+    if (!canSave || saving || switchingEditorRef.current) {
       return;
     }
     if (hasPendingPreview) {
@@ -148,11 +145,20 @@ export default function Page() {
 
     setSaving(true);
     try {
-      const currentHtml = await htmlEditorRef.current?.getHtml();
+      const editor = htmlEditorRef.current;
+      const currentHtml = await editor?.getHtml();
       if (!currentHtml) {
         throw new Error("The editor did not return HTML to save.");
       }
       await saveTargetHtml(currentHtml);
+      if (editorMode !== "rich") {
+        // Saving refreshes the content prop; restore the user's current view afterwards.
+        await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+        if (htmlEditorRef.current === editor) {
+          const restored = await editor?.setEditorMode(editorMode);
+          if (!restored) setEditorMode("rich");
+        }
+      }
       WtNotificationService.success("HTML saved.");
     } catch (error) {
       WtNotificationService.error(
@@ -161,15 +167,14 @@ export default function Page() {
     } finally {
       setSaving(false);
     }
-  }, [canSave, hasPendingPreview, saveTargetHtml, saving]);
+  }, [canSave, editorMode, hasPendingPreview, saveTargetHtml, saving]);
 
   return (
-    <>
-      <PageLayout
+    <PageLayout
       assistant={
         <AssistantPanel
           documentId={documentId}
-          editorMode="rich"
+          editorMode={modeSwitching ? "raw" : editorMode}
           editorRef={htmlEditorRef}
           onAccepted={() => void handleEditorAccepted()}
           onDismissSelectionContext={handleDismissSelectionContext}
@@ -185,12 +190,15 @@ export default function Page() {
       }
       editor={
         <DocumentEditor
+          key={documentId}
           content={targetDocumentHtml}
+          editorMode={editorMode}
+          modeSwitching={modeSwitching}
+          modeDisabled={modeSwitching || saving || !canSave}
           editorRef={htmlEditorRef}
           sectionRef={editorColumnRef}
           onAiEditPreviewChange={handleAiPreviewChange}
-          onEditorNodeClick={handleEditorNodeClick}
-          onOpenRawPreview={() => void handleOpenRawPreview()}
+          onModeChange={handleEditorModeChange}
           onSelectionContextChange={setEditorSelectionContext}
         />
       }
@@ -203,22 +211,13 @@ export default function Page() {
       validationStyles={targetNodeValidationStyles}
       workspaceHeader={
         <EditorHeader
-          canSave={canSave}
+          canSave={canSave && !modeSwitching}
           saving={saving}
           title={documentTitle}
           onClose={() => navigate("/files-center", { replace: true })}
           onSave={() => void handleSave()}
         />
       }
-      />
-      {rawPreview ? (
-        <RawPreviewDialog
-          content={rawPreview.content}
-          revealTarget={rawPreview.revealTarget}
-          onApply={handleApplyRawHtml}
-          onClose={() => setRawPreview(undefined)}
-        />
-      ) : null}
-    </>
+    />
   );
 }

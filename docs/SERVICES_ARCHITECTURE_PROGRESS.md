@@ -1,5 +1,24 @@
 # 服务架构实施进度
 
+> 2026-10-31 更新：Node AI Service 的全部 HTTP 能力已迁入独立 uv 项目
+> [`services/orchestrator`](../services/orchestrator/README.md)，默认复用 8001 端口。
+> 原 Node 目录现已删除。迁移实现、当前配置及资源限制见新服务 README。
+> 下文的 14 个服务拆分任务和旧测试数字是阶段历史，不表示仍存在 Node 运行时。
+
+## 当前运行基线（2026-10-31）
+
+- Core：`services/core-service`，Python / FastAPI / uv，端口 8000；保存文件、审核案例与聊天记录。
+- Orchestrator：`services/orchestrator`，Python / FastAPI / uv，端口 8001；全部 13 个原服务 HTTP 接口已迁入，运行时不依赖 Node。
+- 模型边界：Gateway HTTP、结构化语义动作、JSON Schema + Python 关系校验、可信 target 绑定。
+- 检索：Embedding + Qdrant + BM25+ + RRF；SQLite 持久化文本向量缓存和版本发布记录。
+- 聊天：JSON/SSE、Markdown/公式显示、按文档恢复历史、轮次状态与断开取消。
+- 迁移验收记录：113 项 Python 测试通过（含 35 个旧版 Provider 对照样例），Ruff、打包、真实 Gateway 与检索 API smoke 通过；这不是本次文档修改重新运行的测试。
+- 上传会话与任务仍在进程内，重启需重新上传；持久化 Worker、自动 TTL 回收和完整大文档性能基准尚未完成。
+
+当前配置、接口和验证命令见 [Orchestrator README](../services/orchestrator/README.md)。
+旧 Node 导出工具、前端旧路由 E2E 和 SSE E2E 仍有待迁移的非 Markdown 引用，不能
+用历史通过记录替代当前执行结果。旧检索部署资源已删除，外部服务需独立提供。
+
 > 文档口径：Core/AI 服务拆分的 14 个范围内任务已经完成；后来新增的
 > P6 混合检索实现与外部验收单独记录在
 > [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)。
@@ -10,7 +29,7 @@
 将 Core 与 AI 作为独立服务运行，再把 HTML 详情工作区连接到带版本的
 `lunar-ai-edit/v1` HTTP 边界，同时确保 AI 服务不会成为第二个数据权威。
 
-## 当前状态
+## 服务拆分阶段状态（历史）
 
 | 范围 | 状态 | 进度 |
 | --- | --- | ---: |
@@ -27,7 +46,7 @@
 | 真实外部检索浏览器验收 | 进行中 | 见 P6 进度 |
 | 部署与生产集成 | 当前范围之外 | 不计入 |
 
-## 总体进度
+## 服务拆分总体进度（历史）
 
 `14 / 14 个范围内任务已完成` — `100%`
 
@@ -39,15 +58,16 @@
 
 1. 阅读本文档及 `outputs/services-architecture/task-board.xlsx`。
 2. 在仓库根目录运行 `git status --short`，保留无关的前端修改。
-3. `AI-007` 已完成。如需复验，启动已配置的 AI 服务并在
-   `/html-detail/:id` 执行真实编辑；Gateway 凭据只允许存在于运行时，严禁将
+3. `AI-007` 的原验收已完成。如需复验，启动已配置的 Orchestrator 并在
+   `/human-loop/:id` 执行真实编辑；Gateway 凭据只允许存在于运行时，严禁将
    key 写入 Git。
-4. `E2E-001` 已完成。可在 `frontend/app` 中运行 `pnpm test:e2e:ai` 复验；
-   该测试只使用测试进程内的静态响应，不调用真实 LLM。
+4. `E2E-001` 是旧阶段的完成记录。现有 `pnpm test:e2e:ai` 仍访问已移除的
+   HTML detail 路由，`pnpm test:e2e:sse` 仍依赖旧 Node 实现，需迁移后再复验。
+   当前后端可在 `services/orchestrator` 运行 `uv run --locked pytest -q`。
 5. `OPS-001` 仅作为未来待办。部署与生产集成不在当前验收范围内，不应降低
    当前进度。
 6. Core 命令在 `services/core-service` 中验证，AI 命令在
-   `services/ai-service` 中验证，前端命令在 `frontend/app` 中验证。
+   `services/orchestrator` 中验证，前端命令在 `frontend/app` 中验证。
 7. AI 服务相对于 SourceDocument 必须保持无状态。它可以接收对话历史，但每个
    编辑提案都必须由 Lunar 校验。
 
@@ -57,25 +77,28 @@
 flowchart LR
     UI["前端 / Lunar 编辑器"]
     CORE["Core 服务\nFastAPI :8000"]
-    AI["AI 服务\nNode.js / Fastify :8001"]
+    AI["Orchestrator\nPython / FastAPI :8001"]
     PROVIDER["公司 AI Gateway"]
     EMBEDDING["多语言 Embedding"]
     QDRANT["Qdrant 稠密向量"]
-    BM25["MiniSearch BM25"]
+    BM25["BM25+ 词法索引"]
+    CACHE["SQLite 向量缓存 / 索引发布记录"]
 
     UI -->|"文件、审核案例、最终 HTML"| CORE
     UI -->|"带版本的 AiEditRequest"| AI
+    AI -->|"聊天历史与状态"| CORE
+    AI --> CACHE
     AI -->|"有界 prompt + schema"| PROVIDER
     PROVIDER -->|"不可信提案或消息"| AI
     AI -->|"检索 chunks / 查询"| EMBEDDING
-    EMBEDDING --> QDRANT
+    AI -->|"向量写入 / 查询"| QDRANT
     BM25 --> AI
     QDRANT --> AI
     AI -->|"与请求关联的响应"| UI
     UI -->|"依据 SourceDocument + SourceMap 校验"| UI
 ```
 
-## 阶段计划
+## 服务拆分阶段计划（历史）
 
 | 阶段 | 范围 | 完成标准 | 状态 |
 | --- | --- | --- | --- |
@@ -140,27 +163,30 @@ SourceDocument/HTML 更新和 Undo 恢复。
 排除在当前验收范围外。它不属于 14 个范围内任务的分母。因此服务拆分范围保持
 `14 / 14`；P6 外部检索验收使用自己的分母，不改变此结果。
 
-## 最新发现
+## 服务拆分阶段发现（历史，附迁移说明）
 
 | 发现 | 证据 | 决策 |
 | --- | --- | --- |
-| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `lunar-agentic-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
+| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `wukong-redline-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
 | Core 数据完整迁移 | 迁移时前后盘点 | 迁移时有 35 个文件、18,146,105 字节保存在 `services/core-service/data`；这是历史证据，不是当前可变数据盘点 |
 | 前端已支持可配置的 AI HTTP 端点 | `VITE_AI_EDITOR_ENDPOINT` transport | 在 AI 服务中实现 `/api/ai-editor/chat` |
-| 公司 Gateway 提供兼容 OpenAI 接口的模型边界 | 转换项目的 LiteLLM/AI Gateway 模式 | 使用官方 Node SDK 作为兼容 HTTP 客户端，同时保持 `AiProvider` 与供应商无关 |
+| 公司 Gateway 提供兼容 OpenAI 接口的模型边界 | 转换项目的 LiteLLM/AI Gateway 模式 | 原 Node 实现使用官方 SDK；当前 Orchestrator 使用原生 httpx 适配，保持 Provider 边界 |
 | 模型输出不能拥有源码身份 | Gateway Provider schema 与提案组装器 | 模型只返回消息或替换文本；服务复制请求中的可信版本和范围，Lunar 再校验提案 |
 | 确定性/正则 Provider 可能被误认为产品 AI | Provider 盘点与 HTTP 测试 | 运行时模式只有 `none`/`gateway`；静态行为仅存在于测试中 |
 | HTTP 错误曾丢弃结构化服务错误消息 | `createHttpAiEditTransport()` | transport 现在解析有界服务错误 envelope，并保留安全回退消息 |
-| 请求取消曾监听原始请求的 `close` 事件 | `services/ai-service/src/app.ts` | 现在只在客户端主动中止或响应未完成即关闭时执行取消 |
+| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/orchestrator/src/orchestrator/api/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
 | Vite HMR 使 `networkidle0` 无法作为可靠就绪信号 | 首次 `pnpm test:e2e:ai` 在导航时超时 | 先等待 DOM 内容，再以投影后的 ProseMirror 内容作为业务就绪条件 |
 | 真实浏览器选区必须覆盖法律文档的列表结构 | 页面 `008ea96ea08a4711b087b0d0cf46aa41` 与同级 `li` 回归 | 使用语义文本范围和稳定测试 ID，同时覆盖单段文本及同级列表块替换 |
 | 已配置的公司 Gateway 可穿过生产编辑器边界 | 实时页面选中 `advertisement`；模型返回 `replace_text` 值 `advertising notice`；接受后 SourceDocument HTML 改变，Undo 恢复原文 | 将 `AI-007` 标记为已完成，但不记录端点或凭据值 |
 
-## 最新测试证据
+## 服务拆分及后续扩展测试证据（历史）
+
+下表保留原 Node/前端验收命令和数字；Node 目录及旧页面移除后，部分命令不能在
+当前检出复跑。当前 Python 迁移验收记录见本文开头，验证方法见 Orchestrator README。
 
 | 命令 | 状态 | 证据 |
 | --- | --- | --- |
-| `uv sync` | 通过 | 从迁移后的源码构建并安装 `lunar-agentic-core-service` |
+| `uv sync` | 通过 | 从迁移后的源码构建并安装 `wukong-redline-core-service` |
 | Core 入口点元数据检查 | 通过 | `core -> core_service.__main__:main` |
 | `uv run pytest` | 通过 | 26 个测试通过；出现一条上游 Starlette/httpx 弃用警告 |
 | `uv run ruff check .` | 通过 | 所有检查通过 |
@@ -188,10 +214,10 @@ SourceDocument/HTML 更新和 Undo 恢复。
 | AI Provider 输出违反编辑器协议 | 返回前校验 envelope、源码版本和请求关联 | 已控制 |
 | AI 服务成为另一个文档权威 | 每次请求只发送带版本的有界上下文；永不持久化 SourceDocument | 已控制 |
 | 公司 Gateway 实时行为未验证 | 真实页面和直接块范围 HTTP 请求均返回与请求关联的有效提案 | 已解决 |
-| 部署、认证和对话方案仍未确定 | 仅在明确决定生产发布后重新进入范围 | 当前范围之外 |
+| 部署、认证和持久化任务队列尚未完成 | 聊天记录已落库 Core；部署与生产权限仍需单独设计 | 生产集成范围之外 |
 | 仅测试使用的静态 Provider 被误认为产品 AI | 运行时 Provider 模式只有 `none`/`gateway`；静态 Provider 保留在测试内部 | 已控制 |
 | 前端静默回退到伪行为 | 产品代码没有 Mock transport；生产环境必须配置显式端点 | 已解决 |
-| 缺少浏览器级“选区到接受”完整回归 | `pnpm test:e2e:ai` 控制语义 ProseMirror 范围和稳定测试 ID | 已解决 |
+| 当前浏览器完整回归仍引用已删除的页面或 Node 后端 | 迁移原 AI/SSE E2E harness；旧阶段浏览器通过记录仍保留 | 待迁移；不能视为当前检出的自动验收 |
 
 ## 更新规则
 

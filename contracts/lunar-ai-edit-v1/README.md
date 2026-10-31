@@ -1,6 +1,7 @@
 # Lunar AI Edit v1 跨运行时契约
 
-这里是 Lunar 编辑器前端和 `services/ai-service` 之间的兼容性边界。
+这里是 Lunar 编辑器前端和 [`services/orchestrator`](../../services/orchestrator/README.md)
+之间的兼容性边界。后端为 Python / FastAPI，运行时不依赖已删除的 Node 服务。
 
 > 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
@@ -14,10 +15,10 @@
 - `fixtures/insert-math-*` 覆盖相对单文本选区前/后插入一个行内公式；
 - `fixtures/upsert-summary-*` 覆盖以完整 `semantic-blocks/v1` 阅读结构生成摘要，并用固定模板在文首插入或更新；该请求不携带 edit candidate 或源码 target；
 - `fixtures/replace-candidate-request.json` 覆盖 P4 无选区全文候选定位；
-- 请求 fixture 必须通过 AI Service 的 Zod 校验；
-- proposal fixture 必须同时通过 AI Service 和 Lunar 编辑器校验。
+- 请求 fixture 必须通过 Orchestrator 的 JSON Schema 和 Python 关系校验；
+- proposal fixture 必须同时通过 Orchestrator 和 Lunar 编辑器校验。
 
-这些文件不能代替运行时校验。AI Service 仍会校验所有请求，Lunar 仍把返回的 proposal 当成不可信输入。v1 的可选字段和 operation 采用 additive union 演进，旧客户端保持可解析；当前 wire operation 以 `contract.json` 为准，用户能力及选择权限以统一能力清单为准。模型内部语义输出不是 wire operation，必须先由 AI Service 绑定请求中的可信 target。
+这些文件不能代替运行时校验。Orchestrator 仍会校验所有请求，Lunar 仍把返回的 proposal 当成不可信输入。v1 的可选字段和 operation 采用 additive union 演进，旧客户端保持可解析；当前 wire operation 以 `contract.json` 为准，用户能力及选择权限以统一能力清单为准。模型内部语义输出不是 wire operation，必须先由 Orchestrator 绑定请求中的可信 target。
 
 `documentStructure` 是 additive 的只读上下文字段，版本固定为
 `semantic-blocks/v1`。它通过 request-local block 关系表达阅读结构，不包含 SourceMap
@@ -29,12 +30,22 @@
 全部有序 `documentSummaryParts`。每个模型请求仍不超过 100K 内容预算，Map 目标为
 约 60K 正文字符，最多 64 块。缺块、重复、乱序、版本变化或预算超限均 fail closed。
 
-`wrap_selection` 是 wire-only 的 deprecated 兼容别名，模型不会输出它。仅当旧请求只允许 `wrap_selection`，且新模型语义恰好是添加一个安全标签、没有任何移除时，AI Service 才下转换为旧 proposal；组合添加或移除格式无法无损下转换，会返回升级提示。
+`wrap_selection` 是 wire-only 的 deprecated 兼容别名，模型不会输出它。仅当旧请求只允许 `wrap_selection`，且新模型语义恰好是添加一个安全标签、没有任何移除时，Orchestrator 才下转换为旧 proposal；组合添加或移除格式无法无损下转换，会返回升级提示。
 
 `format_selection` 可以在同一 proposal 中出现多次，但这一批必须全部是 `format_selection`，并且所有基准文档范围互不重叠。编辑器按范围倒序构造一个事务，任一目标无效时整批拒绝。
 
-请求可选携带 additive 的 `requestMode: scope-resolution`。该请求复用同一传输端点，但模型只做选区/全文的语义判断；响应为 `kind: scope-resolution` 与 `scope: selection | document`，不能携带 proposal 或源码坐标。App 仅在存在非空选区时执行这一步，判定为全文后再构建 `selection:none` 的正式编辑请求。
+请求可选携带 additive 的 `requestMode: scope-resolution`。该请求复用同一传输端点，
+作为普通聊天与文档流程的路由：自包含、无需文档的非编辑问题可直接返回
+`kind: message`；需要文档上下文或编辑时返回 `kind: scope-resolution` 与
+`scope: selection | document`，不能携带 proposal 或源码坐标。App 在正式文档请求前
+执行这一步；判定为全文后可重建 `selection:none` 请求。无选区时的 `selection`
+表示无需额外加载全文，不代表实际存在选区。
 
-全文字面格式化不新增 wire operation。AI Service 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
+全文字面格式化不新增 wire operation。Orchestrator 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
 
 修改 wire protocol 时，必须在同一次变更中更新 manifest、fixtures、前后端 validator 和契约测试。
+
+后端结构校验入口是 `services/orchestrator/src/orchestrator/schemas/contracts/`，
+关系校验入口是 `schemas/contracts.py`。在 `services/orchestrator` 中运行
+`uv run --locked pytest tests/contracts -q` 验证后端契约；前端继续运行其协议与
+proposal validator 测试。历史 Node 导出脚本已不能在当前检出中重新生成资源。

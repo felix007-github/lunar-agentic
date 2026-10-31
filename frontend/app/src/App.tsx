@@ -1,7 +1,7 @@
+import PageLoading from "@/components/Loading/PageLoading";
 import NProgress from "nprogress";
 import { Suspense, useEffect } from "react";
 import { Outlet, useLocation, useMatches } from "react-router-dom";
-import Loading from "@/components/Loading";
 NProgress.configure({ showSpinner: false });
 
 const LoadingFallback = () => {
@@ -12,9 +12,7 @@ const LoadingFallback = () => {
     };
   }, []);
 
-  return (
-    <Loading style={{ height: "100vh" }} text={"Loading page, please wait..."} />
-  );
+  return <PageLoading startup />;
 };
 
 function App() {
@@ -38,7 +36,7 @@ function App() {
         );
       })?.title;
 
-    document.title = title ? `${title} - Lunar Agentic` : "Lunar Agentic";
+    document.title = title ? `${title} - Red Line` : "Red Line";
   }, [matches]);
 
   return (

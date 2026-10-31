@@ -179,6 +179,7 @@ function findClosestSourceBlockKey(doc: ProseMirrorNode, position: number) {
 function findProjectedNodeBySourceKey(doc: ProseMirrorNode, sourceKey: string) {
   let result: ProseMirrorNode | undefined;
   doc.descendants((node) => {
+    if (result) return false;
     if (node.attrs?.sourceKey === sourceKey) {
       result = node;
       return false;
@@ -202,6 +203,45 @@ function getSourceAncestorPath(document: SourceDocument, key: string) {
   return path;
 }
 
+function sameOwnBlockContent(
+  before: ProseMirrorNode,
+  after: ProseMirrorNode,
+): boolean {
+  if (before === after) {
+    return true;
+  }
+  if (!before.sameMarkup(after)) {
+    return false;
+  }
+  if (before.isLeaf || after.isLeaf) {
+    return before.eq(after);
+  }
+  // Nested source blocks are handled by their own affected ranges (including
+  // blocks between the sampled boundaries of a deletion). Retain generated
+  // paragraphs, which represent this block's own inline content.
+  const isOwnContent = (node: ProseMirrorNode) => (
+    !node.isBlock || !node.attrs?.sourceKey
+  );
+  const beforeChildren = before.content.content.filter(
+    isOwnContent,
+  );
+  const afterChildren = after.content.content.filter(
+    isOwnContent,
+  );
+  if (beforeChildren.length !== afterChildren.length) {
+    return false;
+  }
+  for (let index = 0; index < beforeChildren.length; index += 1) {
+    if (!sameOwnBlockContent(
+      beforeChildren[index],
+      afterChildren[index],
+    )) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function removeUnchangedAffectedAncestors(
   transaction: Transaction,
   document: SourceDocument,
@@ -218,7 +258,12 @@ function removeUnchangedAffectedAncestors(
 
     const beforeNode = findProjectedNodeBySourceKey(transaction.before, key);
     const afterNode = findProjectedNodeBySourceKey(transaction.doc, key);
-    return !beforeNode || !afterNode || !beforeNode.sameMarkup(afterNode);
+    // Matching wrapper attributes alone do not mean it is unchanged: a batch
+    // can edit the ancestor's own text as well as a nested affected block.
+    return !beforeNode || !afterNode || !sameOwnBlockContent(
+      beforeNode,
+      afterNode,
+    );
   });
 }
 
@@ -275,6 +320,7 @@ function findProjectedParent(
   }
   let result: { node: ProseMirrorNode; contentFrom: number } | undefined;
   doc.descendants((node, position) => {
+    if (result) return false;
     if (node.attrs?.sourceKey === parentKey) {
       result = { node, contentFrom: position + 1 };
       return false;
@@ -339,19 +385,20 @@ function createStructuralProjectionDocument(
   document: SourceDocument,
   stableParentKey: string,
   replacementChildKeys: readonly string[],
+  limitToReplacementChildren: boolean,
 ): SourceDocument {
   const root = getSourceParentNode(document, document.rootKey);
+  const replacements = new Map<string, SourceNode>([[root.key, {
+    ...root,
+    childKeys: stableParentKey === root.key ? [...replacementChildKeys] : [stableParentKey],
+  }]]);
+  if (limitToReplacementChildren && stableParentKey !== root.key) {
+    const parent = getSourceParentNode(document, stableParentKey);
+    replacements.set(parent.key, { ...parent, childKeys: [...replacementChildKeys] });
+  }
   return {
     ...document,
-    nodes: createSourceNodeMapOverlay(document.nodes, new Map([[
-      root.key,
-      {
-        ...root,
-        childKeys: stableParentKey === root.key
-          ? [...replacementChildKeys]
-          : [stableParentKey],
-      },
-    ]])),
+    nodes: createSourceNodeMapOverlay(document.nodes, replacements),
   };
 }
 
@@ -581,6 +628,7 @@ function findNodeSelectionPosition(
   if (intended.sourceKey) {
     let position: number | undefined;
     doc.descendants((node, offset) => {
+      if (position !== undefined) return false;
       if (
         node.type.name === intended.nodeType &&
         node.attrs?.sourceKey === intended.sourceKey
@@ -666,6 +714,7 @@ function findTextSelectionPosition(
   if (intended.sourceKey) {
     let position: number | undefined;
     doc.descendants((node, offset) => {
+      if (position !== undefined) return false;
       if (node.attrs?.sourceKey === intended.sourceKey) {
         const contentFrom = offset + 1;
         position = contentFrom + Math.min(intended.offset, node.content.size);
@@ -1075,6 +1124,9 @@ export function compileSourceStructuralTransaction(
     applied.document,
     stableParentKey,
     imported.childKeys,
+    // A canonicalized SourceUnit is self-contained. Preserve the parent tag
+    // (list/table parsing context), but don't reparse all its untouched siblings.
+    Boolean(options.canonicalizeSourceUnitKey) && !rebuildGeneratedContainerParent,
   );
   const projection = projectLunarSourceDocument(projectionDocument);
   let placement = getStableParentProjectionPlacement(

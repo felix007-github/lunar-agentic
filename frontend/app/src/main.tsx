@@ -10,7 +10,7 @@ import "./assets/index.scss";
 
 new AppIntergration({
   mounted: () => {
-    createRoot(document.getElementById("lunar-agentic-app")!).render(
+    createRoot(document.getElementById("redline-app")!).render(
       <Provider store={store}>
         <ConfigProvider theme={theme}>
           <RouterProvider router={router} />

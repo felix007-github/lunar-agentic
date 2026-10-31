@@ -1,0 +1,69 @@
+default_install_hook_types: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: check-json
+        exclude: (^|/)(tsconfig[^/]*|components)\.json$
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: end-of-file-fixer
+        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+      - id: mixed-line-ending
+        args: [--fix=no]
+        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+      - id: trailing-whitespace
+        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+
+  - repo: local
+    hooks:
+      - id: core-service-ruff
+        name: core service · ruff check
+        entry: uv run --project services/core-service ruff check --config services/core-service/pyproject.toml
+        language: system
+        files: ^services/core-service/.*\.py$
+        types: [python]
+
+      - id: core-service-ruff-format
+        name: core service · ruff format
+        entry: uv run --project services/core-service ruff format --check --config services/core-service/pyproject.toml
+        language: system
+        files: ^services/core-service/.*\.py$
+        types: [python]
+
+      - id: frontend-app-eslint
+        name: frontend app · eslint
+        entry: node scripts/pre-commit-eslint.mjs
+        language: system
+        files: ^frontend/app/.*\.[cm]?[jt]sx?$
+
+      - id: frontend-html-editor-typecheck
+        name: frontend html-editor · typecheck
+        entry: pnpm --dir frontend --filter @lpcp/html-editor typecheck
+        language: system
+        files: ^frontend/packages/html-editor/.*\.[cm]?[jt]sx?$
+        pass_filenames: false
+
+      - id: frontend-components-typecheck
+        name: frontend components · typecheck
+        entry: pnpm --dir frontend --filter @lpcp/components typecheck
+        language: system
+        files: ^frontend/packages/components/(?!output/|dist/|www/).*\.(?:[cm]?[jt]sx?|s?css)$
+        pass_filenames: false
+
+      - id: frontend-icons-typecheck
+        name: frontend icons · typecheck
+        entry: pnpm --dir frontend --filter @lpcp/icons exec tsc -p tsconfig.json --noEmit
+        language: system
+        files: ^frontend/packages/icons/.*\.[cm]?[jt]sx?$
+        pass_filenames: false
+
+      - id: ai-service-typecheck
+        name: AI service · typecheck
+        entry: pnpm --dir services/ai-service typecheck
+        language: system
+        files: ^services/ai-service/.*\.[cm]?[jt]s$
+        pass_filenames: false

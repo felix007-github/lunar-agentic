@@ -4,6 +4,10 @@
 
 状态：Implemented · 2026-08-19
 
+2026-10-31 运行时说明：当前由 Python Orchestrator 实现，旧 Node 目录已删除。
+匹配仍按 UTF-16 code unit 和 JavaScript `indexOf` 等价语义执行，不使用 Python
+字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/orchestrator/README.md)。
+
 ## 1. 目标
 
 在不扩大模型源码权限的前提下，支持无选区指令中的“把 X 替换为 Y”。直接字面量替换默认作用于全文所有精确匹配，不要求用户额外说“全文”“所有”或“全部”。一次请求生成一个可预览、可整体接受/拒绝、可一次 Undo/Redo 的原子批量修改。
@@ -30,7 +34,7 @@
 }
 ```
 
-模型仍看不到 `sourceKey`、offset、requestId 或版本。AI Service 在当前请求携带的完整 `editCandidates` 中执行确定性的字面量匹配，把每处匹配转换成现有 `replace_text` operation：
+模型仍看不到 `sourceKey`、offset、requestId 或版本。Orchestrator 在当前请求携带的完整 `editCandidates` 中执行确定性的字面量匹配，把每处匹配转换成现有 `replace_text` operation：
 
 ```json
 {
@@ -86,4 +90,4 @@
 - 有选区时模型即使返回 `replace_all_text` 也不得越界。
 - Prompt 和模型 payload 不包含任何源码坐标。
 - 编辑器 Preview、Accept、SourceDocument HTML 和一次 Undo/Redo 保持一致。
-- AI Service、app-tool 和 html-editor 相关回归通过。
+- Orchestrator、app-tool 和 html-editor 相关回归通过。

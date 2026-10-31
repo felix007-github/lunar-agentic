@@ -86,26 +86,56 @@
   opacity: .36;
 }
 
-.document-editor-toolbar wt-button.document-editor-toolbar__view.plain {
-  width: 30px;
-  min-width: 30px;
+.document-editor-toolbar__modes {
+  display: block;
   flex: 0 0 auto;
-  justify-content: center;
-  padding: 0;
-  color: #344054;
+  border-radius: 8px;
+}
+
+.document-editor-toolbar__modes .wt-tab-bar {
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: #edf0fb;
+}
+
+.document-editor-toolbar__modes .wt-tab-bar-indicator {
+  top: 3px;
+  height: 26px;
   border-radius: 5px;
-  box-shadow: none;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(44 62 100 / 8%);
 }
 
-.document-editor-toolbar__view-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
+.document-editor-toolbar__modes .wt-tab-bar-item {
+  height: 26px;
+  padding-inline: 12px;
+  color: #285072;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 26px;
 }
 
-.document-editor-toolbar
-  wt-button.document-editor-toolbar__view.plain:hover {
-  background: #f7f8fa;
-  transform: none;
+.document-editor-toolbar__modes .wt-tab-bar-item.active {
+  color: #143755;
+}
+
+.document-editor-toolbar__modes .wt-tab-bar-item.active .wt-tab-bar-item-label {
+  text-shadow: none;
+}
+
+.document-editor-toolbar__modes:focus-visible {
+  outline: 2px solid #667eea;
+  outline-offset: 1px;
+}
+
+.document-editor-toolbar__modes[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: .65;
+}
+
+@media (max-width: 720px) {
+  .document-editor-toolbar__modes .wt-tab-bar-item {
+    padding-inline: 9px;
+  }
 }

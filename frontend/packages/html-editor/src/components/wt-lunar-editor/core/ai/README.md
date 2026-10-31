@@ -15,7 +15,7 @@
 7. 同一 proposal 中所有 target 都相对于同一个 `baseVersion`，不采用逐条累积 offset。
 8. 同一个 SourceTextNode 上的操作不能重叠；同一位置的多个插入也属于歧义操作。
 9. proposal 是惰性的。只有编辑器完成版本、目标、文本和权限校验后才能应用。
-10. AI 没有建议修改时应返回普通聊天回复，而不是包含空 operations 的 proposal。Gateway 直接返回的有界纯文本或缺少 `kind` 的 message-only JSON 可由 AI Service 安全归一化为 `message`；带编辑 `kind` 的输出仍须完整通过严格 Schema，纯文本路径不能生成 proposal。
+10. AI 没有建议修改时应返回普通聊天回复，而不是包含空 operations 的 proposal。Gateway 直接返回的有界纯文本或缺少 `kind` 的 message-only JSON 可由 Orchestrator 安全归一化为 `message`；带编辑 `kind` 的输出仍须完整通过严格 Schema，纯文本路径不能生成 proposal。
 11. 单个 proposal 最多包含 100 个操作，避免异常 AI 输出造成无界工作量。
 12. 当前请求始终携带最新 SourceDocument 版本和上下文；历史对话只能辅助理解，不能覆盖当前 source 快照。
 13. 历史最多保留 6 个已完成 exchange、共 12000 个内容字符；待确认 proposal 不进入历史，接受或拒绝后才记录结果。
@@ -26,10 +26,10 @@
 18. P4 普通光标生成 `selection:none`。`full-document` 上下文可携带最多 5000 个完整、精确映射的文本候选；模型只能选择 request-local candidateId，不能生成 target。
 19. 请求中的非空文本选区始终是硬目标；即使请求携带全文候选，模型也不能改到选区外。App 可先用独立的 AI `scope-resolution` 请求结合当前指令和对话语义判断作用域；只有返回 `document` 时，才可通过 `selectionScope: "document"` 只读构建 `selection:none` 正式上下文。这个过程不改变编辑器中的实际 UI 选区。
 20. 候选按 SourceTextNode 的连续 exact SourceMap 区间生成，避免整段替换压平 `<b>`、`<a>` 等 inline 结构；无法精确映射的浏览器归一化空白不会成为 target。
-21. P5 的“全文全部替换”和“全文全部格式化”不新增 wire operation。AI Service 把每个可信字面匹配分别展开为现有 `replace_text` 或纯 `format_selection` 批次；格式化语义用 `targetScope: matches` 表示词组本身，用 `targetScope: containing-blocks` 表示所有包含该词组的完整文本块。初始候选不完整或需要完整文本块时，App 根据服务端返回的精确字面目标重建完整候选并再次请求。编辑器统一校验后把整组操作编译成一个 `SourceMutationBatch`，因此一次接受、一次 Undo/Redo 保持原子性。
+21. P5 的“全文全部替换”和“全文全部格式化”不新增 wire operation。Orchestrator 把每个可信字面匹配分别展开为现有 `replace_text` 或纯 `format_selection` 批次；格式化语义用 `targetScope: matches` 表示词组本身，用 `targetScope: containing-blocks` 表示所有包含该词组的完整文本块。初始候选不完整或需要完整文本块时，App 根据服务端返回的精确字面目标重建完整候选并再次请求。编辑器统一校验后把整组操作编译成一个 `SourceMutationBatch`，因此一次接受、一次 Undo/Redo 保持原子性。
 22. 公式 NodeSelection 生成 `selection.kind: "math"`；文字或容器选区内的公式按选区顺序生成 request-local `mathEditCandidates`；无选区的智能全文请求则按全文顺序生成同类候选。模型只接收 candidateId、作用域、顺序和 `display + latex`，服务端保存可信 source target，并把“第一个/第二个公式”等模型结果解析为唯一 `set_math_latex`。原文字/容器选区保持不变，因此整段替换、选区内公式修改与全文公式定位可以兼容。
-23. P6 为大文档提供完整 block retrieval catalog。Qdrant 多语言 dense 与 MiniSearch BM25 只返回 opaque chunkId，编辑器在同一 generation/revision 下重新展开 exact candidates；向量命中不能直接成为 Source target。
-24. P7 的 `insert_math` 只接受一个非空 `selection.kind: "text"` 作为可信锚点，只能选择 `before`/`after`，且只创建 `math_inline`。模型只返回相对位置和无定界符 LaTeX；AI Service 绑定当前选区的 source target，编辑器再通过 SourceUnit compiler 创建公式节点并同步 SourceDocument。当前不支持块公式、跨 inline/跨段选区、无选区插入或与其他 operation 混合。
+23. P6 为大文档提供完整 block retrieval catalog。Qdrant 多语言 dense 与 BM25+ 只返回 opaque chunkId，编辑器在同一 generation/revision 下重新展开 exact candidates；向量命中不能直接成为 Source target。
+24. P7 的 `insert_math` 只接受一个非空 `selection.kind: "text"` 作为可信锚点，只能选择 `before`/`after`，且只创建 `math_inline`。模型只返回相对位置和无定界符 LaTeX；Orchestrator 绑定当前选区的 source target，编辑器再通过 SourceUnit compiler 创建公式节点并同步 SourceDocument。当前不支持块公式、跨 inline/跨段选区、无选区插入或与其他 operation 混合。
 25. 单个 `format_selection` 接受一个非空可信文本锚点；直接选区格式化仍要求 `selection.kind: "text"`，全文候选格式化则由服务端把可信候选绑定为多个锚点。`addTags`、`removeTags` 必须同时存在、各自唯一、彼此互斥且合计非空；标签只允许 `b`、`i`、`u`、`s`、`mark`、`code`、`sup`、`sub`。一次可添加多个标签，也可只移除指定祖先格式并保留其他标签；结果不能同时包含 `sup` 与 `sub`。局部移除只会拆分无属性且语义可安全拆分的普通格式 wrapper；`q`、`bdi`、`ruby`、链接、审阅节点等语义 inline 即使无属性也会拒绝拆分，带属性的待移除 wrapper 或 inline 节点同样拒绝，避免复制、丢失或改变语义。实际节点变换已抽到 `core/formatting`，由 AI proposal 和手动选区工具栏共同调用；SourceUnit 规范化会把新 inline 边界上可折叠的 U+0020 普通空格移到 wrapper 外（字符位置和可见文本不变）；NBSP、Tab 和换行不做这种处理。
 26. 摘要专用请求在 `selection:none` 下构建 `semantic-blocks/v1`，不发送 `editCandidates`、source target 或原始 HTML。小文档直接发送完整结构；超过单次预算时，App 按检索目录的阅读顺序组成约 60K 正文字符的组，再用同版本 opaque chunk ID 重建每个完整语义分块。由于 block ID、父子关系、章节路径和结构字段也会占用模型上下文，App 会在调用模型前测量每组实际序列化后的模型用户 Prompt；超过 90K 时按阅读顺序自动二次拆分。最多允许 64 个 Map 分块，所有有序中间摘要完整返回后才执行 Reduce 并广告最终 `upsert_summary`。模型只返回英文 `overview`、`keyPoints`；编辑器负责 HTML 转义和固定模板渲染。Preview widget 与接受后的 SourceDocument 共用同一个模板生成器和 CSS class，首次生成时插入文首，再次生成时只更新唯一的 `section[data-content-type="ai-summary"]`。该区域从后续全文上下文和检索目录中排除，避免摘要反复总结自身。
 
@@ -117,7 +117,7 @@
 
 ## 安全 inline 格式
 
-模型只选择语义标签；可信 target 由 AI Service 从当前单文本选区复制：
+模型只选择语义标签；可信 target 由 Orchestrator 从当前单文本选区复制：
 
 ```json
 {
@@ -160,7 +160,7 @@
 }
 ```
 
-AI Service 把模型返回的纯文本包装为：
+Orchestrator 把模型返回的纯文本包装为：
 
 ```json
 {
@@ -217,7 +217,7 @@ AI Service 把模型返回的纯文本包装为：
 }
 ```
 
-AI Service 只让模型生成 `Summary`，再复制请求中的可信 target，形成唯一 operation：
+Orchestrator 只让模型生成 `Summary`，再复制请求中的可信 target，形成唯一 operation：
 
 ```json
 {
@@ -280,7 +280,7 @@ AI Service 只让模型生成 `Summary`，再复制请求中的可信 target，�
 }
 ```
 
-AI Service 发给模型前删除每个 candidate 的 `target`。模型只返回：
+Orchestrator 发给模型前删除每个 candidate 的 `target`。模型只返回：
 
 ```json
 {
@@ -308,7 +308,7 @@ AI Service 发给模型前删除每个 candidate 的 `target`。模型只返回�
 
 这里的“明确要求”包括无选区时普通的直接字面量替换，例如“把 prepared by 改成 issued by”；产品语义默认作用于全文所有精确匹配，不要求用户必须额外写“全部”。上下文改写、删除或明确指定某一位置的修改仍使用单 candidate。
 
-这不是公开编辑协议的新 operation。AI Service 只在 `full-document` 候选完整且未裁剪时，使用 UTF-16、区分大小写的字面量匹配扫描每个 exact candidate，并从候选已有 target 推导每处 source range。1 到 100 个不重叠匹配会生成同一个 proposal 中的多个 `replace_text`。模型不接触 sourceKey、offset、requestId 或版本；0 个匹配、候选裁剪、no-op、重叠、超限和非空选区都会拒绝生成批量 proposal。
+这不是公开编辑协议的新 operation。Orchestrator 只在 `full-document` 候选完整且未裁剪时，使用 UTF-16、区分大小写的字面量匹配扫描每个 exact candidate，并从候选已有 target 推导每处 source range。1 到 100 个不重叠匹配会生成同一个 proposal 中的多个 `replace_text`。模型不接触 sourceKey、offset、requestId 或版本；0 个匹配、候选裁剪、no-op、重叠、超限和非空选区都会拒绝生成批量 proposal。
 
 编辑器沿用已有多 operation 编译链路：先验证全部 target，再按源码位置从后向前编译，最终只提交一个 `SourceMutationBatch`/`SourceMutationStep`。Preview 逐处显示 diff，Accept、Reject、stale 和 Undo/Redo 均作用于整批修改。
 
@@ -347,7 +347,7 @@ Prompt 执行 90K 预检并自动拆分。App 最多并发处理 3 组，将结�
 `createAiRetrievalCatalog` 不受 prompt 的 5000 candidate/100000 character
 预算影响，按可映射 block 聚合检索文本和 request-local candidate IDs。页面仅在
 完整候选超过 5000 项或 100000 字符上限时调用独立 retrieval index/search API：Qdrant dense 与
-MiniSearch lexical 结果通过 RRF 融合，返回 Top-K chunkId。
+BM25+ lexical 结果通过 RRF 融合，返回 Top-K chunkId。
 
 页面随后以 `retrievedChunkIds + retrievalBaseVersion` 再次调用
 `getAiContext`。编辑器从当前 SourceDocument 重建 exact candidates，并在版本不一致、
@@ -432,7 +432,9 @@ if (!result.ok) {
 
 `conversation.exchanges` 只保存已经完成的历史轮次。普通回复立即记录为
 `message`；修改提案只有在用户确认后才记录为 `accepted` 或 `rejected`。
-已完成修改还会保存文本形式的 `edit.before/edit.after`，支持“把刚才那句再简化”之类的后续指令；历史不保存旧 sourceKey 或 offset。
+wire 协议仍兼容可选的 `edit.before/edit.after` 文本提示。当前接入 Core 历史的
+Orchestrator 从服务端恢复有界的 instruction/response 及接受/拒绝结果，不依赖
+客户端历史，也不保存可重放操作、旧 sourceKey 或 offset。
 每次请求仍重新从当前编辑器提取带 `generation/revision` 的 source
 上下文，因此 AI 服务无需保存另一份 SourceDocument。
 

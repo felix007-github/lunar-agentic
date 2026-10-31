@@ -2,6 +2,10 @@
 
 > 文档角色：跨段落能力的阶段进度与历史测试证据，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
+> 2026-10-31：后端已迁至 Python Orchestrator，旧 Node 目录已删除。下方
+> TypeScript 服务测试是阶段历史；当前后端验证使用 uv/pytest，见
+> [Orchestrator README](../services/orchestrator/README.md)。
+
 ## Goal
 
 在保持 SourceDocument 单一权威、AI 坐标不可信和可逆历史的前提下，让聊天指令能够安全替换跨越多个段落的连续可见文本。
@@ -27,8 +31,8 @@
 1. 阅读本文档和 `frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/README.md`。
 2. 打开 `outputs/lunar-ai-cross-paragraph/task-board.xlsx`，从第一个 `In Progress` 任务继续。
 3. 运行 `git status --short --ignored`，保留用户现有 P0/P1/P2 修改。
-4. 重点检查 `context-builder.ts`、`protocol.ts`、`proposal-validator.ts`、`proposal-compiler.ts` 和 AI Service 的 v1 Zod schema/provider。
-5. focused tests 通过后再运行编辑器、AI Service 和 app transport 回归。
+4. 重点检查 `context-builder.ts`、`protocol.ts`、`proposal-validator.ts`、`proposal-compiler.ts` 和 Orchestrator 的 `schemas/contracts.py`、`schemas/contracts/`、`services/gateway/operations.py`。
+5. focused tests 通过后再运行编辑器、Orchestrator 和 app transport 回归；旧页面 E2E 需更新到当前页面后再运行。
 
 ## Architecture Slice Map
 

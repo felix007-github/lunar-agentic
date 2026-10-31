@@ -6,23 +6,14 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { createAiEditorContext } from '../ai/context-builder';
-import type {
-  AiMultiBlockTextRangeAnchor,
-  AiTextRangeAnchor,
-} from '../ai/protocol';
+import type { AiTextRangeAnchor } from '../ai/protocol';
 import {
   applyLunarInlineFormattingEdit,
   getLunarInlineFormattingTagsAt,
   isLunarInlineFormattingRangeSupported,
   type LunarInlineFormattingTagName,
 } from '../formatting';
-import { findLunarPmTextPosition } from '../source/source-map';
-import {
-  isSourceParentNode,
-  type SourceDocument,
-  type SourceNode,
-} from '../source/model';
+import { getLunarSourceTextSpansInRange } from '../source/source-map';
 import {
   getLunarSourceState,
   type LunarSourceState,
@@ -92,8 +83,10 @@ type ResolvedSelectionRange = {
   activeTags: ReadonlySet<LunarInlineFormattingTagName>;
 };
 
+type SelectionTextRange = Omit<ResolvedSelectionRange, 'activeTags'>;
+
 type SelectionTargetResult =
-  | { ok: true; targets: readonly AiTextRangeAnchor[] }
+  | { ok: true; ranges: readonly SelectionTextRange[] }
   | { ok: false; message: string };
 
 type ResolvedSelectionRangesResult =
@@ -136,139 +129,115 @@ function findPmPositionAtTextOffset(
   return position;
 }
 
-function collectSourceTextNodesInOrder(
-  document: SourceDocument,
-  rootKey: string,
-) {
-  const nodes: Array<Extract<SourceNode, { kind: 'text' }>> = [];
-  const visited = new Set<string>();
-  const visit = (key: string) => {
-    if (visited.has(key)) {
-      return;
-    }
-    visited.add(key);
-    const node = document.nodes.get(key);
-    if (!node) {
-      return;
-    }
-    if (node.kind === 'text') {
-      nodes.push(node);
-      return;
-    }
-    if (isSourceParentNode(node)) {
-      node.childKeys.forEach(visit);
-    }
-  };
-  visit(rootKey);
-  return nodes;
-}
-
-function collectMultiBlockSelectionTargets(
-  document: SourceDocument,
-  target: AiMultiBlockTextRangeAnchor,
+function collectSelectionTargets(
+  state: EditorState,
+  sourceState: LunarSourceState,
 ): SelectionTargetResult {
-  const textNodes = target.sourceUnitKeys.flatMap((sourceUnitKey) =>
-    collectSourceTextNodesInOrder(document, sourceUnitKey),
-  );
-  const startIndex = textNodes.findIndex(
-    (node) => node.key === target.start.sourceKey,
-  );
-  const endIndex = textNodes.findIndex(
-    (node) => node.key === target.end.sourceKey,
-  );
-  if (startIndex < 0 || endIndex < startIndex) {
+  const { selection } = state;
+  if (!(selection instanceof TextSelection) || selection.empty) {
     return {
       ok: false,
-      message: 'The cross-block formatting selection is no longer ordered.',
+      message: 'Select text before formatting.',
     };
   }
-  const targets = textNodes
-    .slice(startIndex, endIndex + 1)
-    .map((node, index, selectedNodes) => {
-      const from = index === 0 ? target.start.from : 0;
-      const to = index === selectedNodes.length - 1
-        ? target.end.to
-        : node.value.length;
-      return {
-        sourceKey: node.key,
-        from,
-        to,
-        expectedText: node.value.slice(from, to),
-      } satisfies AiTextRangeAnchor;
-    });
-  if (
-    targets[0]?.expectedText !== target.start.expectedText ||
-    targets.at(-1)?.expectedText !== target.end.expectedText
-  ) {
-    return {
-      ok: false,
-      message: 'The cross-block formatting boundaries are no longer exact.',
-    };
-  }
-  return { ok: true, targets };
-}
 
-function collectSelectionTargets(state: EditorState): SelectionTargetResult {
-  const context = createAiEditorContext(state, {
-    nearbySiblingCount: 0,
-    includeOutline: false,
-    includeDocumentEditCandidates: false,
-    includeDocumentMathCandidates: false,
-    maxContentCharacters: 1,
-  });
-  if (context.ok === false) {
-    return { ok: false as const, message: context.message };
-  }
-  const selection = context.value.context.selection;
-  let targets: readonly AiTextRangeAnchor[] = [];
-  if (selection.kind === 'text') {
-    targets = [selection.range];
-  } else if (selection.kind === 'multi_text') {
-    targets = selection.target.ranges;
-  } else if (selection.kind === 'multi_block_text') {
-    const sourceState = getLunarSourceState(state);
-    if (!sourceState) {
+  // Formatting changes individual text runs, not the surrounding blocks.
+  // Unlike AI replacement, it does not require sibling SourceUnits.
+  const ranges: SelectionTextRange[] = [];
+  for (const span of getLunarSourceTextSpansInRange(sourceState.sourceMap, selection.from, selection.to)) {
+    const pmFrom = Math.max(selection.from, span.pmFrom);
+    const pmTo = Math.min(selection.to, span.pmTo);
+    // Inexact whitespace spans can overlap inline wrappers. Only exact runs
+    // may become edits; the coverage checks below reject unmapped visible text.
+    if (!span.exact || pmFrom >= pmTo) {
+      continue;
+    }
+    const sourceNode = sourceState.document.nodes.get(span.sourceKey);
+    if (
+      span.pmTo - span.pmFrom !== span.sourceTo - span.sourceFrom ||
+      sourceNode?.kind !== 'text'
+    ) {
       return {
         ok: false,
-        message: 'The cross-block formatting source is unavailable.',
+        message: 'The selected text does not have an exact editor mapping.',
       };
     }
-    const collected = collectMultiBlockSelectionTargets(
-      sourceState.document,
-      selection.target,
-    );
-    if (!collected.ok) {
-      return collected;
+    const from = span.sourceFrom + pmFrom - span.pmFrom;
+    const to = span.sourceFrom + pmTo - span.pmFrom;
+    const target = {
+      sourceKey: span.sourceKey,
+      from,
+      to,
+      expectedText: sourceNode.value.slice(from, to),
+    };
+    const previous = ranges.at(-1);
+    if (previous && previous.pmTo > pmFrom) {
+      return { ok: false, message: 'The selected text has overlapping source mappings.' };
     }
-    targets = collected.targets;
+    if (state.doc.textBetween(previous?.pmTo ?? selection.from, pmFrom, '', '').trim()) {
+      return { ok: false, message: 'The selected text is not fully mapped to editor source.' };
+    }
+    if (
+      previous?.target.sourceKey === target.sourceKey &&
+      previous.target.to === from &&
+      previous.pmTo === pmFrom
+    ) {
+      previous.target.to = to;
+      previous.target.expectedText += target.expectedText;
+      previous.pmTo = pmTo;
+    } else {
+      ranges.push({ target, pmFrom, pmTo });
+    }
   }
-  const nonEmptyTargets = targets.flatMap((target) => {
+
+  // Never silently format only part of a selection containing unmapped text.
+  if (state.doc.textBetween(ranges.at(-1)?.pmTo ?? selection.from, selection.to, '', '').trim()) {
+    return {
+      ok: false,
+      message: 'The selected text is not fully mapped to editor source.',
+    };
+  }
+  const nonEmptyRanges = ranges.flatMap(({ target, pmFrom, pmTo }) => {
     const leadingSpaces = target.expectedText.match(/^ +/)?.[0].length || 0;
     const trailingSpaces = target.expectedText.match(/ +$/)?.[0].length || 0;
     const from = target.from + leadingSpaces;
     const to = target.to - trailingSpaces;
     return from < to
       ? [{
-          ...target,
-          from,
-          to,
-          expectedText: target.expectedText.slice(
-            leadingSpaces,
-            target.expectedText.length - trailingSpaces,
-          ),
+          pmFrom: pmFrom + leadingSpaces,
+          pmTo: pmTo - trailingSpaces,
+          target: {
+            ...target,
+            from,
+            to,
+            expectedText: target.expectedText.slice(
+              leadingSpaces,
+              target.expectedText.length - trailingSpaces,
+            ),
+          },
         }]
       : [];
   });
-  if (!nonEmptyTargets.length) {
+  if (!nonEmptyRanges.length) {
     return {
       ok: false as const,
-      message: 'Select text inside one paragraph-like block before formatting.',
+      message: 'Select non-empty text before formatting.',
     };
   }
-  return { ok: true as const, targets: nonEmptyTargets };
+  return { ok: true, ranges: nonEmptyRanges };
 }
 
-function resolveSelectionRanges(
+const selectionRanges = new WeakMap<EditorState, ResolvedSelectionRangesResult>();
+
+function resolveSelectionRanges(state: EditorState): ResolvedSelectionRangesResult {
+  const cached = selectionRanges.get(state);
+  if (cached) return cached;
+  const result = computeSelectionRanges(state);
+  selectionRanges.set(state, result);
+  return result;
+}
+
+function computeSelectionRanges(
   state: EditorState,
 ): ResolvedSelectionRangesResult {
   const sourceState = getLunarSourceState(state);
@@ -282,17 +251,18 @@ function resolveSelectionRanges(
       message: 'Inline formatting requires synchronized editor source.',
     };
   }
-  const collected = collectSelectionTargets(state);
+  const collected = collectSelectionTargets(state, sourceState);
   if (collected.ok === false) {
     return { ok: false, message: collected.message };
   }
 
   const ranges: ResolvedSelectionRange[] = [];
-  for (const target of collected.targets) {
+  for (const { target, pmFrom, pmTo } of collected.ranges) {
     const sourceNode = sourceState.document.nodes.get(target.sourceKey);
     if (
       !sourceNode ||
       sourceNode.kind !== 'text' ||
+      target.from < 0 ||
       target.from >= target.to ||
       target.to > sourceNode.value.length ||
       sourceNode.value.slice(target.from, target.to) !== target.expectedText
@@ -302,21 +272,7 @@ function resolveSelectionRanges(
         message: 'The selected source text is no longer an exact formatting target.',
       };
     }
-    const pmFrom = findLunarPmTextPosition(
-      sourceState.sourceMap,
-      target.sourceKey,
-      target.from,
-      1,
-    );
-    const pmTo = findLunarPmTextPosition(
-      sourceState.sourceMap,
-      target.sourceKey,
-      target.to,
-      -1,
-    );
     if (
-      pmFrom === undefined ||
-      pmTo === undefined ||
       pmFrom >= pmTo ||
       state.doc.textBetween(pmFrom, pmTo, '', '') !== target.expectedText
     ) {
@@ -453,8 +409,8 @@ export function createToggleLunarInlineFormattingTransaction(
   ) {
     transaction.setSelection(TextSelection.create(
       transaction.doc,
-      selectionFrom,
-      selectionTo,
+      state.selection.anchor <= state.selection.head ? selectionFrom : selectionTo,
+      state.selection.anchor <= state.selection.head ? selectionTo : selectionFrom,
     ));
   }
 

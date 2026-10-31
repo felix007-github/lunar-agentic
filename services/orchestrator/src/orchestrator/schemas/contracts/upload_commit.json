@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "const": "lunar-ai-retrieval/v1"
+    }
+  },
+  "required": [
+    "protocolVersion"
+  ],
+  "additionalProperties": false
+}

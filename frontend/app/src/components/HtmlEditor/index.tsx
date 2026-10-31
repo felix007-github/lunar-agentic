@@ -9,6 +9,7 @@ import type { ComponentType, RefAttributes } from "react";
 import { WtHtmlEditor } from "@lpcp/html-editor/react";
 import type {
   AiEditPreviewActionResult,
+  AiEditNodeReference,
   AiEditPreviewSnapshot,
   AiEditorContextResult,
   AiRetrievalCatalogResult,
@@ -21,12 +22,16 @@ import type {
   LunarSourceStatusDetail,
   LunarSelectionFormattingState,
   LunarSelectionFormattingTagName,
+  LunarHistoryState,
   ReviewChangeResolvedDetail,
   RichEditorNodeClickDetail,
   SelectionMenuActionDetail,
 } from "@lpcp/html-editor/core";
 
 export type HtmlEditorElement = HTMLElement & {
+  getHistoryState: () => Promise<LunarHistoryState>;
+  undo: () => Promise<boolean>;
+  redo: () => Promise<boolean>;
   getHtml: () => Promise<string>;
   getRemainingChangeCount: () => Promise<number>;
   focusFirstRemainingChange: () => Promise<void>;
@@ -53,6 +58,7 @@ export type HtmlEditorElement = HTMLElement & {
   ) => Promise<CreateAiEditPreviewResult>;
   getAiEditPreview: () => Promise<AiEditPreviewSnapshot>;
   revealAiEditPreviewChange: (operationId: string) => Promise<boolean>;
+  revealAiEditNode: (reference: AiEditNodeReference) => Promise<boolean>;
   acceptAiEditPreview: () => Promise<AiEditPreviewActionResult>;
   rejectAiEditPreview: () => Promise<AiEditPreviewActionResult>;
 };
@@ -72,6 +78,7 @@ export type HtmlEditorProps = {
   onSourceStateChange?: (detail: LunarSourceStatusDetail) => void;
   onSourceExportError?: (detail: LunarSourceExportErrorDetail) => void;
   onSourceCheckpointChange?: (detail: HtmlSourceCheckpointChangeDetail) => void;
+  onHistoryStateChange?: (detail: LunarHistoryState) => void;
   onAiEditPreviewChange?: (detail: AiEditPreviewSnapshot) => void;
   onSelectionFormattingChange?: (
     detail: LunarSelectionFormattingState,
@@ -88,6 +95,7 @@ type HtmlEditorComponentProps = Omit<
   | "onSourceStateChange"
   | "onSourceExportError"
   | "onSourceCheckpointChange"
+  | "onHistoryStateChange"
   | "onAiEditPreviewChange"
   | "onSelectionFormattingChange"
 > & {
@@ -118,6 +126,7 @@ const HtmlEditor = forwardRef<HtmlEditorElement, HtmlEditorProps>(function HtmlE
     onSourceStateChange,
     onSourceExportError,
     onSourceCheckpointChange,
+    onHistoryStateChange,
     onAiEditPreviewChange,
     onSelectionFormattingChange,
     ...props
@@ -143,6 +152,9 @@ const HtmlEditor = forwardRef<HtmlEditorElement, HtmlEditorProps>(function HtmlE
         (event as CustomEvent<HtmlSourceCheckpointChangeDetail>).detail,
       );
     };
+    const handleHistoryStateChange = (event: Event) => {
+      onHistoryStateChange?.((event as CustomEvent<LunarHistoryState>).detail);
+    };
     const handleAiEditPreviewChange = (event: Event) => {
       onAiEditPreviewChange?.(
         (event as CustomEvent<AiEditPreviewSnapshot>).detail,
@@ -156,12 +168,14 @@ const HtmlEditor = forwardRef<HtmlEditorElement, HtmlEditorProps>(function HtmlE
     element.addEventListener("sourceStateChange", handleSourceStateChange);
     element.addEventListener("sourceExportError", handleSourceExportError);
     element.addEventListener("sourceCheckpointChange", handleSourceCheckpointChange);
+    element.addEventListener("historyStateChange", handleHistoryStateChange);
     element.addEventListener("aiEditPreviewChange", handleAiEditPreviewChange);
     element.addEventListener("editorNodeClick", handleEditorNodeClick);
     return () => {
       element.removeEventListener("sourceStateChange", handleSourceStateChange);
       element.removeEventListener("sourceExportError", handleSourceExportError);
       element.removeEventListener("sourceCheckpointChange", handleSourceCheckpointChange);
+      element.removeEventListener("historyStateChange", handleHistoryStateChange);
       element.removeEventListener("aiEditPreviewChange", handleAiEditPreviewChange);
       element.removeEventListener("editorNodeClick", handleEditorNodeClick);
     };
@@ -169,6 +183,7 @@ const HtmlEditor = forwardRef<HtmlEditorElement, HtmlEditorProps>(function HtmlE
     onAiEditPreviewChange,
     onEditorNodeClick,
     onSourceCheckpointChange,
+    onHistoryStateChange,
     onSourceExportError,
     onSourceStateChange,
   ]);

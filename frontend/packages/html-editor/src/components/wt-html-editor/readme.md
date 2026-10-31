@@ -24,6 +24,7 @@
 | --------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `aiEditPreviewChange`       |             | `CustomEvent<{ preview?: AiEditPreview; stale: boolean; }>`                                                                                                                                                                |
 | `editorNodeClick`           |             | `CustomEvent<{ targetId?: string; targetPath?: RichEditorElementPathItem[]; targetText?: string; }>`                                                                                                                       |
+| `historyStateChange`        |             | `CustomEvent<{ canUndo: boolean; canRedo: boolean; }>`                                                                                                                                                                     |
 | `pageSectionClick`          |             | `CustomEvent<number>`                                                                                                                                                                                                      |
 | `reviewChangeResolved`      |             | `CustomEvent<{ action: ReviewChangeAction; changeId?: string; pairedChangeId?: string; pageNumber?: number; remainingAddCount: number; remainingDelCount: number; }>`                                                      |
 | `selectionFormattingChange` |             | `CustomEvent<{ available: boolean; tags: Record<"b" \| "i" \| "s" \| "sub" \| "sup" \| "u", LunarSelectionFormattingValue>; }>`                                                                                            |
@@ -88,6 +89,16 @@ Type: `Promise<AiEditPreviewSnapshot>`
 #### Returns
 
 Type: `Promise<AiRetrievalCatalogResult>`
+
+
+
+### `getHistoryState() => Promise<LunarHistoryState>`
+
+
+
+#### Returns
+
+Type: `Promise<LunarHistoryState>`
 
 
 
@@ -168,6 +179,16 @@ Type: `Promise<CreateAiEditPreviewResult>`
 
 
 
+### `redo() => Promise<boolean>`
+
+
+
+#### Returns
+
+Type: `Promise<boolean>`
+
+
+
 ### `redoSourceCheckpoint() => Promise<boolean>`
 
 
@@ -201,6 +222,22 @@ Type: `Promise<boolean>`
 ### `restoreLastSynchronizedSource() => Promise<boolean>`
 
 
+
+#### Returns
+
+Type: `Promise<boolean>`
+
+
+
+### `revealAiEditNode(reference: AiEditNodeReference) => Promise<boolean>`
+
+
+
+#### Parameters
+
+| Name        | Type                                                                                                                                                                       | Description |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `reference` | `{ version: 1; nodeType: string; path: number[]; label: string; textHash: string; beforeHash: string; afterHash: string; documentHash: string; occurrenceCount: number; }` |             |
 
 #### Returns
 
@@ -265,6 +302,16 @@ Type: `Promise<boolean>`
 | Name      | Type                                         | Description |
 | --------- | -------------------------------------------- | ----------- |
 | `tagName` | `"b" \| "i" \| "s" \| "sub" \| "sup" \| "u"` |             |
+
+#### Returns
+
+Type: `Promise<boolean>`
+
+
+
+### `undo() => Promise<boolean>`
+
+
 
 #### Returns
 

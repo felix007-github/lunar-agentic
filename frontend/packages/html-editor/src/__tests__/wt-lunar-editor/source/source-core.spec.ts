@@ -6,7 +6,9 @@ import {
   createReplaceNodesMutation,
   createReplaceTextMutation,
   createSourceMutationBatch,
+  createSourceNodeMapOverlay,
   createUnwrapNodeMutation,
+  findSourceParentKey,
   parseSourceHtml,
   serializeSourceDocument,
   SourceMutationError,
@@ -35,6 +37,49 @@ function findText(document: SourceDocument, value: string) {
 }
 
 describe('source-aware HTML core', () => {
+  it('preserves old node snapshots while compacting sparse updates', () => {
+    const document = parseSourceHtml('<p>Text</p>');
+    const text = findText(document, 'Text');
+    let nodes = document.nodes;
+    const expected = new Map(nodes);
+    const previous = createSourceNodeMapOverlay(nodes, new Map([[text.key, { ...text, value: 'Before' }]]));
+    nodes = previous;
+    expected.set(text.key, { ...text, value: 'Before' });
+    for (let index = 0; index < 1100; index++) {
+      const key = `inserted-text-${index}`;
+      const node = { ...text, key, value: String(index) };
+      nodes = createSourceNodeMapOverlay(nodes, new Map([[key, node]]));
+      expected.set(key, node);
+    }
+    nodes = createSourceNodeMapOverlay(nodes, new Map([[text.key, undefined]]));
+    expected.delete(text.key);
+    expect(nodes.size).toBe(expected.size);
+    expect(new Map(nodes)).toEqual(expected);
+    expected.forEach((value, key) => expect(nodes.get(key)).toEqual(value));
+    expect(nodes.has(text.key)).toBe(false);
+    expect(previous.get(text.key)?.value).toBe('Before');
+    expect(previous.size).toBe(document.nodes.size);
+    expect(document.nodes.get(text.key)?.value).toBe('Text');
+  });
+
+  it('ignores stale parent hints after a subtree is moved or detached', () => {
+    const original = parseSourceHtml('<section id="first"><p id="child">Text</p></section><section id="second">Keep</section>');
+    const first = findElement(original, 'first');
+    const second = findElement(original, 'second');
+    const child = findElement(original, 'child');
+    const text = findText(original, 'Text');
+    expect(findSourceParentKey(original, text.key)).toBe(child.key);
+    const nodes = new Map(original.nodes);
+    nodes.set(first.key, { ...first, childKeys: [] });
+    nodes.set(second.key, { ...second, childKeys: [...second.childKeys, child.key] });
+    const moved = { ...original, nodes };
+    expect(findSourceParentKey(moved, child.key)).toBe(second.key);
+    expect(findSourceParentKey(moved, text.key)).toBe(child.key);
+    nodes.set(second.key, second);
+    expect(findSourceParentKey(moved, child.key)).toBeUndefined();
+    expect(findSourceParentKey(moved, text.key)).toBeUndefined();
+  });
+
   it('round-trips untouched source including comments, unknown tags, entities, and formatting', () => {
     const html = [
       '<!-- page 11 -->',

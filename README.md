@@ -1,14 +1,14 @@
-# Lunar Agentic
+# Redline
 
-Lunar Agentic 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
+Redline 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
 
 上游转换或批注服务生成包含 `<add>`、`<del>` 等修订标记的 HTML。审核人员可在
-Lunar Agentic 中对照源 PDF，接受或拒绝每项修改建议，进行有针对性的手工编辑，并保存
+Redline 中对照源 PDF，接受或拒绝每项修改建议，进行有针对性的手工编辑，并保存
 或下载审核后的 HTML。
 
 ## 当前范围
 
-Lunar Agentic 当前提供：
+Redline 当前提供：
 
 - PDF 与 HTML 上传，并按内容去重。
 - 审核案例管理，将一个 PDF 与一个 HTML 文件配对。
@@ -17,9 +17,12 @@ Lunar Agentic 当前提供：
 - 对修订标记执行接受或拒绝操作。
 - HTML 富文本和源码编辑，以及跨模式定位与显示。
 - 保存、删除、下载 PDF 和下载审核后 HTML 的完整流程。
+- AI 聊天、Markdown/公式展示、编辑提案预览及接受/拒绝，并按审核案例保存聊天历史。
+- 大文档混合检索、分批索引进度和分块归并摘要。
 
-后端当前**不会**运行外部转换批注服务，只负责存储和提供 PDF/HTML 审核案例。
-前端 `/critic-review` 路由是本地数据流程与证据可视化，并非实时批注服务集成。
+Core 服务负责 PDF/HTML 审核案例和聊天记录的持久化，Orchestrator 负责模型与检索编排。
+后端当前**不会**运行外部转换批注服务。
+外部转换批注服务需要由上游独立提供。
 
 ## 工作流程
 
@@ -44,10 +47,10 @@ Lunar Agentic 当前提供：
 ## 仓库结构
 
 ```text
-lunar-agentic/
+wukong-redline/
 |-- services/
 |   |-- core-service/                FastAPI 审核与文件存储 API
-|   `-- ai-service/                  Node.js AI 对话与编辑提案 API
+|   `-- orchestrator/                Python / FastAPI 对话、编辑与检索编排
 `-- frontend/                        pnpm + Turborepo 工作区
     |-- app/                         React 审核应用
     `-- packages/
@@ -59,10 +62,11 @@ lunar-agentic/
 ## 技术栈
 
 - Core 服务：Python 3.12+、FastAPI、SQLite、文件系统存储、uv。
-- AI 服务：Node.js 20+、TypeScript、Fastify、Zod，以及兼容 OpenAI 接口的
-  公司 AI Gateway Provider。
+- Orchestrator：Python 3.12+、FastAPI、Pydantic、JSON Schema、httpx、uv，以及
+  兼容 OpenAI 接口的公司 AI Gateway Provider；运行时不依赖 Node。
 - 可选的大文档检索：多语言 embedding（当前为 BGE-M3）、Qdrant 稠密检索、
-  MiniSearch BM25 词法检索和倒数排名融合（RRF）；分批索引上传通过 SSE 报告进度。
+  BM25+ 词法检索和倒数排名融合（RRF）；分批索引上传通过 SSE 报告进度，SQLite
+  持久化文本向量缓存及已发布索引记录。
 - 前端应用：React、TypeScript、Vite、Redux Toolkit、Ant Design。
 - 编辑器包：基于 Stencil Web Components，并使用 CodeMirror 6 和 ProseMirror。
 - 工作区：pnpm 和 Turborepo。
@@ -87,12 +91,14 @@ flowchart LR
         CORE_API --> BLOBS
     end
 
-    subgraph AI["AI 服务 :8001"]
-        AI_API["Fastify<br/>对话 + 检索 API"]
-        VALIDATION["Zod 协议校验<br/>可信目标绑定"]
-        LEXICAL["MiniSearch BM25"]
+    subgraph AI["Orchestrator :8001"]
+        AI_API["FastAPI<br/>对话 + 检索 API"]
+        VALIDATION["JSON Schema + 原生关系校验<br/>可信目标绑定"]
+        LEXICAL["BM25+ 词法检索"]
+        CACHE[("SQLite 向量缓存<br/>索引发布记录")]
         AI_API --> VALIDATION
         AI_API --> LEXICAL
+        AI_API --> CACHE
     end
 
     GATEWAY["兼容 OpenAI 接口的<br/>公司 AI Gateway"]
@@ -101,11 +107,13 @@ flowchart LR
 
     USER --> APP
     APP -->|"文件、案例、已保存 HTML"| CORE_API
+    AI_API -->|"聊天记录与状态"| CORE_API
     EDITOR -->|"带版本的有界上下文"| AI_API
     VALIDATION -->|"有界语义请求"| GATEWAY
     GATEWAY -->|"不可信语义结果"| VALIDATION
     VALIDATION -->|"提案或消息"| EDITOR
-    AI_API --> EMBEDDING --> QDRANT
+    AI_API --> EMBEDDING
+    AI_API -->|"向量写入 / 查询"| QDRANT
     QDRANT --> AI_API
     LEXICAL --> AI_API
     EDITOR -->|"复验、预览、接受、撤销"| EDITOR
@@ -113,7 +121,7 @@ flowchart LR
 
 权威边界：
 
-- Core 服务是审核案例元数据及 PDF/HTML 文件内容的持久化边界。
+- Core 服务是审核案例元数据、PDF/HTML 文件内容及聊天记录的持久化边界。
 - `HtmlEditorSession` / Lunar 持有当前 `SourceDocument`。AI 服务不会成为第二个
   文档权威，也不会返回由模型选择的可执行源码坐标。
 - 检索仅用于缩小语义候选范围。浏览器依据当前文档版本重建精确候选，随后由
@@ -287,7 +295,9 @@ uvx pre-commit install
 
 提交时会检查常见文件问题，对暂存的 Core 服务 Python 文件运行 Ruff，对暂存的
 前端 App JavaScript 或 TypeScript 文件运行 ESLint，并按变更范围检查
-`html-editor`、`components`、`icons` 组件包及 AI Service。手动检查整个仓库：
+`html-editor`、`components`、`icons` 组件包。Orchestrator 的 Ruff 和测试目前需要
+单独运行；现有 hook 还残留已删除 Node 服务的类型检查配置，尚未迁移。手动运行
+现有 hook：
 
 ```bash
 uvx pre-commit run --all-files
@@ -314,24 +324,31 @@ pnpm dev
 
 审核应用地址为 `http://localhost:5000`。
 
-如需使用 `/html-detail/:id` 的 AI 编辑流程，请在第三个终端启动开发环境 AI 服务：
+如需使用 `/human-loop/:id` 的 AI 编辑与校验流程，请在第三个终端启动 Orchestrator：
 
 ```bash
-cd services/ai-service
-pnpm install
-pnpm dev
+cd services/orchestrator
+uv sync --locked
+uv run orchestrator
 ```
 
 前端从 `frontend/app/.env.development` 读取 `VITE_AI_EDITOR_ENDPOINT`，产品代码
-没有端点回退。AI 服务从 Git 忽略的 `services/ai-service/.env` 加载完整本地运行时
+没有端点回退。Orchestrator 默认监听 `http://127.0.0.1:8001`，从 Git 忽略的
+`services/orchestrator/.env` 加载完整本地运行时
 配置，可从 `.env.example` 开始配置。设置 `AI_PROVIDER=gateway`，并提供 Gateway
 端点、tenant key、模型、超时及重试参数，即可使用兼容 OpenAI 接口的公司
 AI Gateway。AI 服务只负责生成编辑提案；Lunar 始终是 SourceDocument 权威，
 并在应用提案前完成校验。
 
+原 Node 服务目录已删除。聊天历史仍存于 Core，无需迁移；新检索默认使用独立的
+`lunar_orchestrator_chunks` 集合，首次使用需重建索引。Embedding 与 Qdrant 需独立
+提供，本仓库当前没有可用的 Compose 部署文件。完整配置和验证命令见
+[Orchestrator README](services/orchestrator/README.md)。
+
 跨运行时 `lunar-ai-edit/v1` 兼容性清单及已接受的 request/proposal fixtures 位于
-`contracts/lunar-ai-edit-v1`。前端与 AI 服务测试共同使用这些文件，防止协议常量
-和 wire 数据结构静默漂移。
+`contracts/lunar-ai-edit-v1`，作为前后端兼容性基准。前端直接验证共享 fixtures，
+Orchestrator 还保留迁移时导出的独立对照样例；协议变化时应同步检查两处数据，
+防止协议常量和 wire 数据结构静默漂移。
 
 AI 编辑器当前支持的用户意图、固定 operation、选区权限、安全边界和明确不支持
 范围统一维护在
@@ -355,7 +372,7 @@ pnpm dev:app
 - [Source 引擎性能基准](docs/LUNAR_SOURCE_PERFORMANCE.md)
 - [服务总览](services/README.md)
 - [Core 服务](services/core-service/README.md)
-- [AI 服务](services/ai-service/README.md)
+- [Orchestrator 编排服务](services/orchestrator/README.md)
 - [前端工作区](frontend/README.md)
 - [审核应用](frontend/app/README.md)
 - [HTML 编辑器包](frontend/packages/html-editor/README.md)

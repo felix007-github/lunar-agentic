@@ -17,6 +17,7 @@ import {
 import { createMathInputPlugin } from './math/math-input';
 import { MathNodeView } from './math/math-node-view';
 import { projectLunarHtml } from './schema';
+import { getLunarHistoryState, type LunarHistoryState } from './history';
 import { TableNodeView } from './schema/table-node-view';
 import {
   getLunarSelectionFormattingState,
@@ -42,6 +43,7 @@ export type CreateLunarEditorOptions = {
   sourceGeneration?: number;
   sourceRevision?: number;
   onDocChanged: () => void;
+  onHistoryStateChange?: (detail: LunarHistoryState) => void;
   onAiEditPreviewChange?: (detail: AiEditPreviewSnapshot) => void;
   onSelectionFormattingChange?: (
     detail: LunarSelectionFormattingState,
@@ -104,9 +106,14 @@ export function createLunarEditor(
     },
     editable: options.editable,
     dispatchTransaction: (transaction) => {
+      const previousHistory = getLunarHistoryState(view.state);
       const previousPreviewState = getAiEditPreviewState(view.state);
       const preparedTransaction = compileLunarSourceTransaction(view.state, transaction);
       view.updateState(view.state.apply(preparedTransaction));
+      const nextHistory = getLunarHistoryState(view.state);
+      if (previousHistory.canUndo !== nextHistory.canUndo || previousHistory.canRedo !== nextHistory.canRedo) {
+        options.onHistoryStateChange?.(nextHistory);
+      }
       options.onSelectionFormattingChange?.(
         getLunarSelectionFormattingState(view.state),
       );

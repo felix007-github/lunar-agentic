@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "const": "consolidation-chat/v1"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "x-trim": true
+    },
+    "documentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "x-trim": true
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "x-trim": true
+    },
+    "history": {
+      "default": [],
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "x-trim": true
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reviewSummary": {
+      "type": "object",
+      "properties": {
+        "totalAmendments": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "validatedAmendments": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "amendmentsNeedingReview": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "totalAmendments",
+        "validatedAmendments",
+        "amendmentsNeedingReview"
+      ],
+      "additionalProperties": false
+    },
+    "selectedAmendment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "x-trim": true
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "insert",
+            "delete",
+            "replace",
+            "amend"
+          ]
+        },
+        "instruction": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "sourceText": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "targetChanges": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "anchorId": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "action": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "anchorId",
+              "text",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "instruction",
+        "sourceText",
+        "targetChanges"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "needs-review",
+            "mismatch",
+            "missing"
+          ]
+        },
+        "checks": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "verified",
+                  "needs-review",
+                  "mismatch",
+                  "missing"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "title",
+              "status",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "status",
+        "checks"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "requestId",
+    "documentId",
+    "message",
+    "reviewSummary"
+  ],
+  "additionalProperties": false
+}

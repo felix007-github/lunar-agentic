@@ -16,6 +16,8 @@
 }
 
 .ai-edit-assistant__message {
+  min-width: 0;
+  box-sizing: border-box;
   max-width: 92%;
   padding: 9px 11px;
   border: 1px solid #e1e6ed;
@@ -44,6 +46,79 @@
   border-color: #bfe5ce;
   background: #f0fbf4;
   color: #176b3d;
+}
+
+.ai-edit-assistant__message-status {
+  display: block;
+  margin-top: 5px;
+  color: #667085;
+  font-size: 11px;
+}
+
+.ai-edit-assistant__node-links {
+  margin-top: 6px;
+  font-size: 12px;
+
+  summary { cursor: pointer; color: #315fcb; }
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: #315fcb;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    &:hover { text-decoration: underline; }
+    &:focus-visible { outline: 2px solid #315fcb; outline-offset: 2px; }
+    &:disabled { cursor: default; opacity: 0.5; }
+  }
+
+  small { display: block; color: #9d2626; margin-top: 4px; }
+}
+
+.ai-edit-assistant__history-notice {
+  margin: 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+
+  &[role="alert"] {
+    color: #9d2626;
+  }
+}
+
+.ai-edit-assistant__history-more,
+.ai-edit-assistant__history-notice button {
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: #315fcb;
+  font: inherit;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+}
+
+.ai-edit-assistant__history-more {
+  align-self: center;
+  font-size: 12px;
+}
+
+.ai-edit-assistant__reply-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #667085;
 }
 
 .ai-edit-assistant__progress {

@@ -11,7 +11,7 @@ import type { EventName, StencilReactComponent } from '@stencil/react-output-tar
 import { createComponent } from '@stencil/react-output-target/runtime';
 import React from 'react';
 
-import { type AiEditPreviewSnapshot, type HtmlSourceCheckpointChangeDetail, type LunarSelectionFormattingState, type LunarSourceExportErrorDetail, type LunarSourceStatusDetail, type ReviewChangeResolvedDetail, type RichEditorNodeClickDetail, type SelectionMenuActionDetail, type WtHtmlEditorCustomEvent, type WtHtmlPreviewCustomEvent, type WtLunarEditorCustomEvent } from "@lpcp/html-editor";
+import { type AiEditPreviewSnapshot, type HtmlSourceCheckpointChangeDetail, type LunarHistoryState, type LunarSelectionFormattingState, type LunarSourceExportErrorDetail, type LunarSourceStatusDetail, type ReviewChangeResolvedDetail, type RichEditorNodeClickDetail, type SelectionMenuActionDetail, type WtHtmlEditorCustomEvent, type WtHtmlPreviewCustomEvent, type WtLunarEditorCustomEvent } from "@lpcp/html-editor";
 import type { Components } from "@lpcp/html-editor/dist/components";
 import { WtCodeEditor as WtCodeEditorElement, defineCustomElement as defineWtCodeEditor } from "@lpcp/html-editor/dist/components/wt-code-editor.js";
 import { WtHtmlEditor as WtHtmlEditorElement, defineCustomElement as defineWtHtmlEditor } from "@lpcp/html-editor/dist/components/wt-html-editor.js";
@@ -38,6 +38,7 @@ export type WtHtmlEditorEvents = {
     onSourceExportError: EventName<WtHtmlEditorCustomEvent<LunarSourceExportErrorDetail>>,
     onSourceCheckpointChange: EventName<WtHtmlEditorCustomEvent<HtmlSourceCheckpointChangeDetail>>,
     onAiEditPreviewChange: EventName<WtHtmlEditorCustomEvent<AiEditPreviewSnapshot>>,
+    onHistoryStateChange: EventName<WtHtmlEditorCustomEvent<LunarHistoryState>>,
     onSelectionFormattingChange: EventName<WtHtmlEditorCustomEvent<LunarSelectionFormattingState>>
 };
 
@@ -55,6 +56,7 @@ export const WtHtmlEditor: StencilReactComponent<WtHtmlEditorElement, WtHtmlEdit
         onSourceExportError: 'sourceExportError',
         onSourceCheckpointChange: 'sourceCheckpointChange',
         onAiEditPreviewChange: 'aiEditPreviewChange',
+        onHistoryStateChange: 'historyStateChange',
         onSelectionFormattingChange: 'selectionFormattingChange'
     } as WtHtmlEditorEvents,
     defineCustomElement: defineWtHtmlEditor
@@ -79,6 +81,7 @@ export type WtLunarEditorEvents = {
     onSourceStateChange: EventName<WtLunarEditorCustomEvent<LunarSourceStatusDetail>>,
     onSourceExportError: EventName<WtLunarEditorCustomEvent<LunarSourceExportErrorDetail>>,
     onAiEditPreviewChange: EventName<WtLunarEditorCustomEvent<AiEditPreviewSnapshot>>,
+    onHistoryStateChange: EventName<WtLunarEditorCustomEvent<LunarHistoryState>>,
     onSelectionFormattingChange: EventName<WtLunarEditorCustomEvent<LunarSelectionFormattingState>>
 };
 
@@ -95,6 +98,7 @@ export const WtLunarEditor: StencilReactComponent<WtLunarEditorElement, WtLunarE
         onSourceStateChange: 'sourceStateChange',
         onSourceExportError: 'sourceExportError',
         onAiEditPreviewChange: 'aiEditPreviewChange',
+        onHistoryStateChange: 'historyStateChange',
         onSelectionFormattingChange: 'selectionFormattingChange'
     } as WtLunarEditorEvents,
     defineCustomElement: defineWtLunarEditor

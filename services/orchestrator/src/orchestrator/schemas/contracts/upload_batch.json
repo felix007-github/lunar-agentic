@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "const": "lunar-ai-retrieval/v1"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "chunks": {
+      "minItems": 1,
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "chunkId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-trim": true
+          },
+          "tagName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "x-trim": true
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 250000,
+            "x-trim": true
+          }
+        },
+        "required": [
+          "chunkId",
+          "tagName",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "sequence",
+    "chunks"
+  ],
+  "additionalProperties": false
+}

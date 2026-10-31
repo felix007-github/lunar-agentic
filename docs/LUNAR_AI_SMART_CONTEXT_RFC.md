@@ -4,6 +4,10 @@
 
 状态：已实现 · 2026-08-19
 
+2026-10-31 运行时说明：服务已迁至 Python Orchestrator，原 Node 目录已删除。
+下文保留 P4 的设计边界；聊天持久化、SSE 和文本向量缓存已由后续实现补齐，
+不属于当前待实现项。配置与验证见 [Orchestrator README](../services/orchestrator/README.md)。
+
 > 阶段边界：本 RFC 的“非目标”描述 P4 实现时点。后续 P5/P6 已增加受约束的
 > 原子多目标编辑、全文字面操作和大文档混合检索；这些后续能力不回写为 P4
 > 的原始设计目标。当前支持范围以
@@ -21,7 +25,7 @@
 - 不允许模型返回 `sourceKey`、UTF-16 offset、文档版本或任意 HTML。
 - 不允许一次无选区请求修改多个不连续目标。
 - 不在 P4 里解决超过上下文预算的二阶段向量检索。
-- 不让 AI Service 保存或同步一份 SourceDocument。
+- 不让 Orchestrator 保存或同步一份 SourceDocument。
 - 不绕过编辑器现有 Preview、Accept/Reject、stale 检查和 Undo/Redo。
 
 ## 3. 权威边界
@@ -39,7 +43,7 @@ flowchart LR
     SD --> SM --> CTX --> AI --> RES --> PRE --> MUT --> SD
 ```
 
-模型输出中的 `candidateId` 是单次请求内的不透明 ID。AI Service 只允许将它解析为请求里已有的可信 target；模型不能创建 target。
+模型输出中的 `candidateId` 是单次请求内的不透明 ID。Orchestrator 只允许将它解析为请求里已有的可信 target；模型不能创建 target。
 
 ## 4. 协议增量
 
@@ -110,7 +114,7 @@ flowchart LR
 - 全文候选和 blockText 计入现有 context character budget。
 - 候选必须完整加入，禁止截断 candidate text 后仍把它当作可编辑 target。
 - 达到字符或候选数量上限时设置 `editCandidatesTruncated=true`。
-- 没有合法候选时，AI Service 不调用模型，返回可操作提示。
+- 没有合法候选时，Orchestrator 不调用模型，返回可操作提示。
 - 模型返回未知 candidateId、模式不匹配或 no-op 时只返回消息，不生成 proposal。
 
 ## 8. 验收标准
@@ -122,7 +126,7 @@ flowchart LR
 - 光标状态构建 `selection:none`，同时保留 focus block。
 - 候选预算只保留完整项并正确报告裁剪。
 - Preview、Accept/Reject、stale、SourceDocument、SourceMap、Undo/Redo 继续走现有链路。
-- 编辑器、AI Service、app transport 的 focused tests 与 broad regression 全部通过。
+- 编辑器、Orchestrator、app transport 的 focused tests 与 broad regression 全部通过。
 
 ## 9. 延后项
 
