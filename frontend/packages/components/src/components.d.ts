@@ -8,6 +8,7 @@ import { HTMLStencilElement, JSXBase } from "@stencil/core/internal";
 import { AvatarItem, AvatarShape, Direction, MsgType, ProgressShape, Size, TagType, WtTabBarListItem, WtTreeNode, WtTreeNodeUpdateDetail } from "./utils/index";
 import { BadgeType } from "./components/wt-badge/wt-badge";
 import { DividerDirection, DividerStyle, DividerVariant } from "./components/wt-divider/wt-divider";
+import { GridLayoutItem } from "./components/wt-grid-layout/layout";
 import { HeatBar, HeatItemData } from "./components/wt-heat-bar/heat-bar";
 import { Event } from "@stencil/core";
 import { SearchSize } from "./components/wt-search/wt-search";
@@ -15,6 +16,7 @@ import { TooltipPlacement, TooltipTrigger } from "./components/wt-tooltip/wt-too
 export { AvatarItem, AvatarShape, Direction, MsgType, ProgressShape, Size, TagType, WtTabBarListItem, WtTreeNode, WtTreeNodeUpdateDetail } from "./utils/index";
 export { BadgeType } from "./components/wt-badge/wt-badge";
 export { DividerDirection, DividerStyle, DividerVariant } from "./components/wt-divider/wt-divider";
+export { GridLayoutItem } from "./components/wt-grid-layout/layout";
 export { HeatBar, HeatItemData } from "./components/wt-heat-bar/heat-bar";
 export { Event } from "@stencil/core";
 export { SearchSize } from "./components/wt-search/wt-search";
@@ -170,6 +172,55 @@ export namespace Components {
           * @default 'default'
          */
         "variant": DividerVariant;
+    }
+    interface WtGridLayout {
+        /**
+          * Actual overlap in pixels required before live avoidance.
+          * @default 8
+         */
+        "collisionTolerance": number;
+        /**
+          * @default 192
+         */
+        "columns": number;
+        /**
+          * @default false
+         */
+        "editable": boolean;
+        /**
+          * Card spacing in grid cells.
+          * @default 1
+         */
+        "gap": number;
+        /**
+          * Current committed geometry; during a gesture returns its pre-drag snapshot.
+         */
+        "getLayout": () => Promise<GridLayoutItem[]>;
+        /**
+          * Initial/externally controlled cards. Replace the array to apply new data.
+          * @default []
+         */
+        "items": GridLayoutItem[];
+        /**
+          * Restore the initial items. Call saveLayout() to persist the reset.
+         */
+        "resetLayout": () => Promise<void>;
+        /**
+          * Discard edits made since the last save or items replacement.
+         */
+        "restoreLayout": () => Promise<void>;
+        /**
+          * Save a baseline, optionally persist it using storageKey. Rejects storage failures.
+         */
+        "saveLayout": () => Promise<GridLayoutItem[]>;
+        /**
+          * Set geometry without replacing the original reset target.
+         */
+        "setLayout": (items: GridLayoutItem[]) => Promise<void>;
+        /**
+          * Optional persistence key. Storage is only written by saveLayout().
+         */
+        "storageKey"?: string;
     }
     interface WtHeatBar {
         "blinkClass": string;
@@ -603,6 +654,10 @@ export interface WtCheckboxCustomEvent<T> extends CustomEvent<T> {
     detail: T;
     target: HTMLWtCheckboxElement;
 }
+export interface WtGridLayoutCustomEvent<T> extends CustomEvent<T> {
+    detail: T;
+    target: HTMLWtGridLayoutElement;
+}
 export interface WtInputCustomEvent<T> extends CustomEvent<T> {
     detail: T;
     target: HTMLWtInputElement;
@@ -702,6 +757,26 @@ declare global {
     var HTMLWtDividerElement: {
         prototype: HTMLWtDividerElement;
         new (): HTMLWtDividerElement;
+    };
+    interface HTMLWtGridLayoutElementEventMap {
+        "wt-layout-change": GridLayoutItem[];
+        "wt-layout-save": GridLayoutItem[];
+        "wt-layout-error": { message: string };
+        "wt-layout-interaction": { id: string; action: 'move' | 'resize'; phase: 'start' | 'end' | 'cancel' };
+    }
+    interface HTMLWtGridLayoutElement extends Components.WtGridLayout, HTMLStencilElement {
+        addEventListener<K extends keyof HTMLWtGridLayoutElementEventMap>(type: K, listener: (this: HTMLWtGridLayoutElement, ev: WtGridLayoutCustomEvent<HTMLWtGridLayoutElementEventMap[K]>) => any, options?: boolean | AddEventListenerOptions): void;
+        addEventListener<K extends keyof DocumentEventMap>(type: K, listener: (this: Document, ev: DocumentEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
+        addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLElement, ev: HTMLElementEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
+        addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
+        removeEventListener<K extends keyof HTMLWtGridLayoutElementEventMap>(type: K, listener: (this: HTMLWtGridLayoutElement, ev: WtGridLayoutCustomEvent<HTMLWtGridLayoutElementEventMap[K]>) => any, options?: boolean | EventListenerOptions): void;
+        removeEventListener<K extends keyof DocumentEventMap>(type: K, listener: (this: Document, ev: DocumentEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
+        removeEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLElement, ev: HTMLElementEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
+        removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
+    }
+    var HTMLWtGridLayoutElement: {
+        prototype: HTMLWtGridLayoutElement;
+        new (): HTMLWtGridLayoutElement;
     };
     interface HTMLWtHeatBarElement extends Components.WtHeatBar, HTMLStencilElement {
     }
@@ -937,6 +1012,7 @@ declare global {
         "wt-button": HTMLWtButtonElement;
         "wt-checkbox": HTMLWtCheckboxElement;
         "wt-divider": HTMLWtDividerElement;
+        "wt-grid-layout": HTMLWtGridLayoutElement;
         "wt-heat-bar": HTMLWtHeatBarElement;
         "wt-icon": HTMLWtIconElement;
         "wt-input": HTMLWtInputElement;
@@ -1112,6 +1188,39 @@ declare namespace LocalJSX {
           * @default 'default'
          */
         "variant"?: DividerVariant;
+    }
+    interface WtGridLayout {
+        /**
+          * Actual overlap in pixels required before live avoidance.
+          * @default 8
+         */
+        "collisionTolerance"?: number;
+        /**
+          * @default 192
+         */
+        "columns"?: number;
+        /**
+          * @default false
+         */
+        "editable"?: boolean;
+        /**
+          * Card spacing in grid cells.
+          * @default 1
+         */
+        "gap"?: number;
+        /**
+          * Initial/externally controlled cards. Replace the array to apply new data.
+          * @default []
+         */
+        "items"?: GridLayoutItem[];
+        "onWt-layout-change"?: (event: WtGridLayoutCustomEvent<GridLayoutItem[]>) => void;
+        "onWt-layout-error"?: (event: WtGridLayoutCustomEvent<{ message: string }>) => void;
+        "onWt-layout-interaction"?: (event: WtGridLayoutCustomEvent<{ id: string; action: 'move' | 'resize'; phase: 'start' | 'end' | 'cancel' }>) => void;
+        "onWt-layout-save"?: (event: WtGridLayoutCustomEvent<GridLayoutItem[]>) => void;
+        /**
+          * Optional persistence key. Storage is only written by saveLayout().
+         */
+        "storageKey"?: string;
     }
     interface WtHeatBar {
         "blinkClass": string;
@@ -1612,6 +1721,13 @@ declare namespace LocalJSX {
         "color": string;
         "borderWidth": string;
     }
+    interface WtGridLayoutAttributes {
+        "columns": number;
+        "editable": boolean;
+        "gap": number;
+        "collisionTolerance": number;
+        "storageKey": string;
+    }
     interface WtHeatBarAttributes {
         "blinkClass": string;
         "position": Direction;
@@ -1736,6 +1852,7 @@ declare namespace LocalJSX {
         "wt-button": Omit<WtButton, keyof WtButtonAttributes> & { [K in keyof WtButton & keyof WtButtonAttributes]?: WtButton[K] } & { [K in keyof WtButton & keyof WtButtonAttributes as `attr:${K}`]?: WtButtonAttributes[K] } & { [K in keyof WtButton & keyof WtButtonAttributes as `prop:${K}`]?: WtButton[K] };
         "wt-checkbox": Omit<WtCheckbox, keyof WtCheckboxAttributes> & { [K in keyof WtCheckbox & keyof WtCheckboxAttributes]?: WtCheckbox[K] } & { [K in keyof WtCheckbox & keyof WtCheckboxAttributes as `attr:${K}`]?: WtCheckboxAttributes[K] } & { [K in keyof WtCheckbox & keyof WtCheckboxAttributes as `prop:${K}`]?: WtCheckbox[K] };
         "wt-divider": Omit<WtDivider, keyof WtDividerAttributes> & { [K in keyof WtDivider & keyof WtDividerAttributes]?: WtDivider[K] } & { [K in keyof WtDivider & keyof WtDividerAttributes as `attr:${K}`]?: WtDividerAttributes[K] } & { [K in keyof WtDivider & keyof WtDividerAttributes as `prop:${K}`]?: WtDivider[K] };
+        "wt-grid-layout": Omit<WtGridLayout, keyof WtGridLayoutAttributes> & { [K in keyof WtGridLayout & keyof WtGridLayoutAttributes]?: WtGridLayout[K] } & { [K in keyof WtGridLayout & keyof WtGridLayoutAttributes as `attr:${K}`]?: WtGridLayoutAttributes[K] } & { [K in keyof WtGridLayout & keyof WtGridLayoutAttributes as `prop:${K}`]?: WtGridLayout[K] };
         "wt-heat-bar": Omit<WtHeatBar, keyof WtHeatBarAttributes> & { [K in keyof WtHeatBar & keyof WtHeatBarAttributes]?: WtHeatBar[K] } & { [K in keyof WtHeatBar & keyof WtHeatBarAttributes as `attr:${K}`]?: WtHeatBarAttributes[K] } & { [K in keyof WtHeatBar & keyof WtHeatBarAttributes as `prop:${K}`]?: WtHeatBar[K] } & OneOf<"blinkClass", WtHeatBar["blinkClass"], WtHeatBarAttributes["blinkClass"]> & OneOf<"containerSelector", WtHeatBar["containerSelector"], WtHeatBarAttributes["containerSelector"]>;
         "wt-icon": Omit<WtIcon, keyof WtIconAttributes> & { [K in keyof WtIcon & keyof WtIconAttributes]?: WtIcon[K] } & { [K in keyof WtIcon & keyof WtIconAttributes as `attr:${K}`]?: WtIconAttributes[K] } & { [K in keyof WtIcon & keyof WtIconAttributes as `prop:${K}`]?: WtIcon[K] } & OneOf<"name", WtIcon["name"], WtIconAttributes["name"]>;
         "wt-input": Omit<WtInput, keyof WtInputAttributes> & { [K in keyof WtInput & keyof WtInputAttributes]?: WtInput[K] } & { [K in keyof WtInput & keyof WtInputAttributes as `attr:${K}`]?: WtInputAttributes[K] } & { [K in keyof WtInput & keyof WtInputAttributes as `prop:${K}`]?: WtInput[K] };
@@ -1765,6 +1882,7 @@ declare module "@stencil/core" {
             "wt-button": LocalJSX.IntrinsicElements["wt-button"] & JSXBase.HTMLAttributes<HTMLWtButtonElement>;
             "wt-checkbox": LocalJSX.IntrinsicElements["wt-checkbox"] & JSXBase.HTMLAttributes<HTMLWtCheckboxElement>;
             "wt-divider": LocalJSX.IntrinsicElements["wt-divider"] & JSXBase.HTMLAttributes<HTMLWtDividerElement>;
+            "wt-grid-layout": LocalJSX.IntrinsicElements["wt-grid-layout"] & JSXBase.HTMLAttributes<HTMLWtGridLayoutElement>;
             "wt-heat-bar": LocalJSX.IntrinsicElements["wt-heat-bar"] & JSXBase.HTMLAttributes<HTMLWtHeatBarElement>;
             "wt-icon": LocalJSX.IntrinsicElements["wt-icon"] & JSXBase.HTMLAttributes<HTMLWtIconElement>;
             "wt-input": LocalJSX.IntrinsicElements["wt-input"] & JSXBase.HTMLAttributes<HTMLWtInputElement>;

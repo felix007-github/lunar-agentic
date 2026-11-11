@@ -11,7 +11,7 @@ import type { EventName, StencilReactComponent } from '@stencil/react-output-tar
 import { createComponent } from '@stencil/react-output-target/runtime';
 import React from 'react';
 
-import { type Event, type WtButtonCustomEvent, type WtCheckboxCustomEvent, type WtInputCustomEvent, type WtModalCustomEvent, type WtNotificationCustomEvent, type WtRadioCustomEvent, type WtScrollbarCustomEvent, type WtSearchCustomEvent, type WtSwitchCustomEvent, type WtTabBarCustomEvent, type WtTooltipCustomEvent, type WtTreeCustomEvent, type WtTreeNodeUpdateDetail } from "@lpcp/components";
+import { type Event, type GridLayoutItem, type WtButtonCustomEvent, type WtCheckboxCustomEvent, type WtGridLayoutCustomEvent, type WtInputCustomEvent, type WtModalCustomEvent, type WtNotificationCustomEvent, type WtRadioCustomEvent, type WtScrollbarCustomEvent, type WtSearchCustomEvent, type WtSwitchCustomEvent, type WtTabBarCustomEvent, type WtTooltipCustomEvent, type WtTreeCustomEvent, type WtTreeNodeUpdateDetail } from "@lpcp/components";
 import type { Components } from "@lpcp/components/dist/components";
 import { WtAvatarGroup as WtAvatarGroupElement, defineCustomElement as defineWtAvatarGroup } from "@lpcp/components/dist/components/wt-avatar-group.js";
 import { WtAvatar as WtAvatarElement, defineCustomElement as defineWtAvatar } from "@lpcp/components/dist/components/wt-avatar.js";
@@ -19,6 +19,7 @@ import { WtBadge as WtBadgeElement, defineCustomElement as defineWtBadge } from 
 import { WtButton as WtButtonElement, defineCustomElement as defineWtButton } from "@lpcp/components/dist/components/wt-button.js";
 import { WtCheckbox as WtCheckboxElement, defineCustomElement as defineWtCheckbox } from "@lpcp/components/dist/components/wt-checkbox.js";
 import { WtDivider as WtDividerElement, defineCustomElement as defineWtDivider } from "@lpcp/components/dist/components/wt-divider.js";
+import { WtGridLayout as WtGridLayoutElement, defineCustomElement as defineWtGridLayout } from "@lpcp/components/dist/components/wt-grid-layout.js";
 import { WtHeatBar as WtHeatBarElement, defineCustomElement as defineWtHeatBar } from "@lpcp/components/dist/components/wt-heat-bar.js";
 import { WtIcon as WtIconElement, defineCustomElement as defineWtIcon } from "@lpcp/components/dist/components/wt-icon.js";
 import { WtInput as WtInputElement, defineCustomElement as defineWtInput } from "@lpcp/components/dist/components/wt-input.js";
@@ -107,6 +108,27 @@ export const WtDivider: StencilReactComponent<WtDividerElement, WtDividerEvents,
     react: React,
     events: {} as WtDividerEvents,
     defineCustomElement: defineWtDivider
+});
+
+export type WtGridLayoutEvents = {
+    onWtLayoutChange: EventName<WtGridLayoutCustomEvent<GridLayoutItem[]>>,
+    onWtLayoutSave: EventName<WtGridLayoutCustomEvent<GridLayoutItem[]>>,
+    onWtLayoutError: EventName<WtGridLayoutCustomEvent<{ message: string }>>,
+    onWtLayoutInteraction: EventName<WtGridLayoutCustomEvent<{ id: string; action: 'move' | 'resize'; phase: 'start' | 'end' | 'cancel' }>>
+};
+
+export const WtGridLayout: StencilReactComponent<WtGridLayoutElement, WtGridLayoutEvents, Components.WtGridLayout> = /*@__PURE__*/ createComponent<WtGridLayoutElement, WtGridLayoutEvents, Components.WtGridLayout>({
+    tagName: 'wt-grid-layout',
+    elementClass: WtGridLayoutElement,
+    // @ts-ignore - ignore potential React type mismatches between the Stencil Output Target and your project.
+    react: React,
+    events: {
+        onWtLayoutChange: 'wt-layout-change',
+        onWtLayoutSave: 'wt-layout-save',
+        onWtLayoutError: 'wt-layout-error',
+        onWtLayoutInteraction: 'wt-layout-interaction'
+    } as WtGridLayoutEvents,
+    defineCustomElement: defineWtGridLayout
 });
 
 export type WtHeatBarEvents = NonNullable<unknown>;
