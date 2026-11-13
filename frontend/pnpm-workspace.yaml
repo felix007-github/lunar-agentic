@@ -31,3 +31,6 @@ allowBuilds:
   unrs-resolver: true
   vitepress-theme-demoblock: true
   vue-demi: true
+
+minimumReleaseAgeExclude:
+  - '@mache-hangar/components@0.1.3'

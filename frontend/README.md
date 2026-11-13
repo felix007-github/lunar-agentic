@@ -9,15 +9,14 @@ application and its reusable web-component packages.
 frontend/
 |-- app/                       React review application
 `-- packages/
-    |-- html-editor/           CodeMirror/ProseMirror HTML editor components
-    |-- components/            Shared Stencil UI components
-    `-- icons/                 Shared icons and wrappers
+    `-- html-editor/           CodeMirror/ProseMirror HTML editor components
 ```
 
-The application consumes the packages through workspace dependencies. The
-generated React wrappers for `@lpcp/html-editor` load compiled Stencil custom
-elements from `packages/html-editor/dist`, so editor development requires the
-Stencil watch task to remain active.
+The application consumes `@lpcp/html-editor` through a workspace dependency and
+`@mache-hangar/components` from npm. The generated React wrappers for
+`@lpcp/html-editor` load compiled Stencil custom elements from
+`packages/html-editor/dist`, so editor development requires the Stencil watch
+task to remain active.
 
 ## Requirements
 
@@ -65,10 +64,8 @@ pnpm clean
 Package-scoped commands are also available:
 
 ```bash
-pnpm dev:components
 pnpm dev:html-editor
 pnpm dev:app
-pnpm build:components
 pnpm build:html-editor
 pnpm build:app
 ```

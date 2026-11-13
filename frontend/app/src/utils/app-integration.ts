@@ -1,5 +1,5 @@
 import type { ThemeConfig } from 'antd';
-import { defineCustomElements } from "@lpcp/components/loader";
+import { defineCustomElements } from "@mache-hangar/components/loader";
 
 export class AppIntergration {
   constructor({ mounted }: { mounted: () => void }) {

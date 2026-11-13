@@ -39,8 +39,7 @@ export default () => {
     },
     optimizeDeps: {
       exclude: [
-        "@lpcp/components",
-        "@lpcp/icons",
+        "@mache-hangar/components",
         "@lpcp/html-editor",
       ],
     },

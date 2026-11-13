@@ -11,12 +11,12 @@ repos:
       - id: check-merge-conflict
       - id: check-yaml
       - id: end-of-file-fixer
-        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
       - id: mixed-line-ending
         args: [--fix=no]
-        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
       - id: trailing-whitespace
-        exclude: ^(?:outputs/|frontend/packages/(?:components|html-editor)/output/|frontend/packages/icons/src/components/)
+        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
 
   - repo: local
     hooks:
@@ -47,23 +47,16 @@ repos:
         files: ^frontend/packages/html-editor/.*\.[cm]?[jt]sx?$
         pass_filenames: false
 
-      - id: frontend-components-typecheck
-        name: frontend components · typecheck
-        entry: pnpm --dir frontend --filter @lpcp/components typecheck
+      - id: orchestrator-ruff
+        name: orchestrator · ruff check
+        entry: uv run --project services/orchestrator ruff check --config services/orchestrator/pyproject.toml
         language: system
-        files: ^frontend/packages/components/(?!output/|dist/|www/).*\.(?:[cm]?[jt]sx?|s?css)$
-        pass_filenames: false
+        files: ^services/orchestrator/.*\.py$
+        types: [python]
 
-      - id: frontend-icons-typecheck
-        name: frontend icons · typecheck
-        entry: pnpm --dir frontend --filter @lpcp/icons exec tsc -p tsconfig.json --noEmit
+      - id: orchestrator-ruff-format
+        name: orchestrator · ruff format
+        entry: uv run --project services/orchestrator ruff format --check --config services/orchestrator/pyproject.toml
         language: system
-        files: ^frontend/packages/icons/.*\.[cm]?[jt]sx?$
-        pass_filenames: false
-
-      - id: ai-service-typecheck
-        name: AI service · typecheck
-        entry: pnpm --dir services/ai-service typecheck
-        language: system
-        files: ^services/ai-service/.*\.[cm]?[jt]s$
-        pass_filenames: false
+        files: ^services/orchestrator/.*\.py$
+        types: [python]

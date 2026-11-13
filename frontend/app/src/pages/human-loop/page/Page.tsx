@@ -1,6 +1,6 @@
 import { useAssistantState } from "@/components/Assistant";
 import type { HtmlEditorElement } from "@/components/HtmlEditor";
-import { WtNotificationService } from "@lpcp/components/react";
+import { WtNotificationService } from "@mache-hangar/components/react";
 import type { HtmlEditorMode } from "@lpcp/html-editor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";

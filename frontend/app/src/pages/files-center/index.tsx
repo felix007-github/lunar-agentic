@@ -9,7 +9,7 @@ import {
   WtModal,
   WtButton,
   WtNotificationService
-} from "@lpcp/components/react";
+} from "@mache-hangar/components/react";
 import { tableColumns } from "./render.template";
 import type { DataType } from "@/model/FilesCenter";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";

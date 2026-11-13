@@ -9,7 +9,7 @@ import {
   WtHeatBar,
   WtNotificationService,
   type HeatItemData,
-} from "@lpcp/components/react";
+} from "@mache-hangar/components/react";
 import {
   EMPTY_LUNAR_HISTORY_STATE,
   EMPTY_LUNAR_SELECTION_FORMATTING_STATE,

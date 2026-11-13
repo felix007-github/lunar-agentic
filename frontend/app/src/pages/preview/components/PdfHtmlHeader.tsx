@@ -1,4 +1,4 @@
-import { WtButton, WtIcon } from "@lpcp/components/react";
+import { WtButton, WtIcon } from "@mache-hangar/components/react";
 import { OriginalPdfPreview } from "./OriginalPdfPreview";
 
 type PdfHtmlHeaderProps = {

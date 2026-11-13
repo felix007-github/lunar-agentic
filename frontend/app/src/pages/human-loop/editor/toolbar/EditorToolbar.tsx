@@ -1,4 +1,4 @@
-import { WtButton, WtIcon, WtTabBar } from "@lpcp/components/react";
+import { WtButton, WtIcon, WtTabBar } from "@mache-hangar/components/react";
 import { useState } from "react";
 import type {
   HtmlEditorMode,

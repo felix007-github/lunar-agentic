@@ -29,7 +29,7 @@ import {
   WtIcon,
   WtNotificationService,
   WtSwitch,
-} from "@lpcp/components/react";
+} from "@mache-hangar/components/react";
 import "./styles/index.scss";
 
 export default function PreviewPage() {

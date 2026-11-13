@@ -5,7 +5,7 @@ import {
   HtmlEditorPanelEmpty,
   HtmlEditorPanelHeader,
 } from "@/components/HtmlEditor/HtmlEditorPanel";
-import { WtNotificationService, WtTabBar, WtHeatBar, WtIcon, type HeatItemData } from "@lpcp/components/react";
+import { WtNotificationService, WtTabBar, WtHeatBar, WtIcon, type HeatItemData } from "@mache-hangar/components/react";
 import type {
   HtmlEditorMode,
   ReviewChangeResolvedDetail,

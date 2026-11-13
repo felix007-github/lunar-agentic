@@ -1,4 +1,4 @@
-import { WtIcon, WtTooltip } from "@lpcp/components/react";
+import { WtIcon, WtTooltip } from "@mache-hangar/components/react";
 import { Popconfirm } from "antd";
 import type { DataType } from "@/model/FilesCenter";
 import { getColumns } from "./config";

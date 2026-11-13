@@ -1,5 +1,5 @@
 import type { HtmlEditorElement } from "@/components/HtmlEditor";
-import { WtNotificationService } from "@lpcp/components/react";
+import { WtNotificationService } from "@mache-hangar/components/react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { extractTargetAmendments } from "../amendments/model";
 import {

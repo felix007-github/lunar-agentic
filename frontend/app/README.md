@@ -1,8 +1,8 @@
 # Redline Review Application
 
 `app` is the React frontend for managing and reviewing PDF/HTML repair
-cases. It consumes the Redline FastAPI service and the shared
-`@lpcp/html-editor` and `@lpcp/components` workspace packages.
+cases. It consumes the Redline FastAPI service, the `@lpcp/html-editor`
+workspace package, and the published `@mache-hangar/components` library.
 
 ## Current Routes
 
@@ -151,7 +151,7 @@ been accepted or rejected.
 - PDF.js
 - SCSS
 - `@lpcp/html-editor` for CodeMirror/ProseMirror HTML editing
-- `@lpcp/components` and `@lpcp/icons` for shared UI
+- `@mache-hangar/components` for shared UI
 
 ## API
 

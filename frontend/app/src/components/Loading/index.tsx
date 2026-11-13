@@ -1,5 +1,5 @@
 import React from 'react';
-import { WtLoading, type Size } from "@lpcp/components/react";
+import { WtLoading, type Size } from "@mache-hangar/components/react";
 import "./index.scss";
 
 interface LoadingProps {

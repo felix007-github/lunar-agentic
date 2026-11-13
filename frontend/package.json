@@ -5,12 +5,9 @@
   "scripts": {
     "dev": "turbo run dev",
     "dev:app": "turbo run dev --filter=app",
-    "dev:components": "turbo run dev --filter=@lpcp/components",
     "dev:html-editor": "turbo run dev --filter=@lpcp/html-editor",
     "build": "turbo run build",
     "build:app": "turbo run build --filter=app",
-    "build:icons": "turbo run build --filter=@lpcp/icons",
-    "build:components": "turbo run build --filter=@lpcp/components",
     "build:html-editor": "turbo run build --filter=@lpcp/html-editor",
     "test": "turbo run test",
     "lint": "turbo run lint",

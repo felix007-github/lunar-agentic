@@ -1,4 +1,4 @@
-import { WtIcon } from "@lpcp/components/react";
+import { WtIcon } from "@mache-hangar/components/react";
 import { CloseOutlined } from "@ant-design/icons";
 import type { EditorSelectionContext } from "../editor/selection-context";
 

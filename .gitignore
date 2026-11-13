@@ -63,3 +63,4 @@ samples/
 
 # Misc
 .versions/
+.pnpm-store/

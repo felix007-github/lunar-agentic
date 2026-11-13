@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { WtIcon } from "@lpcp/components/react"
+import { WtIcon } from "@mache-hangar/components/react"
 import "../styles/OriginalPdfPreview.scss";
 type OriginalPdfPreviewProps = {
   activePage?: number;

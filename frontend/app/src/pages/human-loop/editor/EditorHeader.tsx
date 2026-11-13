@@ -1,4 +1,4 @@
-import { WtButton } from "@lpcp/components/react";
+import { WtButton } from "@mache-hangar/components/react";
 import { Modal } from "antd";
 import { useState } from "react";
 import "./styles.scss";
