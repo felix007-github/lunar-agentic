@@ -36,7 +36,7 @@ MathLive 由可选公式扩展管理。lunar-agent 的修订、引文、PDF 页�
 ## 启动
 
 需要 Node.js `^20.19.0 || >=22.12.0`、pnpm `11.1.3`、Python 3.12+ 和 uv。
-首次开发推荐在仓库根目录运行 `node scripts/setup.mjs`，统一安装前后端依赖及 Git 钩子。
+首次开发在仓库根目录运行 `uv run --locked scripts/setup.py`，统一安装前后端依赖及 Git 钩子。
 在 `frontend` 执行：
 
 ```bash

@@ -320,10 +320,11 @@ Review 专用编译器也已接入局部投影：同样规模的文档中，常�
 准备好 Python 3.12+、uv、Node.js 和 pnpm 后，在仓库根目录统一安装：
 
 ```bash
-node scripts/setup.mjs
+uv run --locked scripts/setup.py
 ```
 
-该命令安装两个后端和前端的锁定依赖，并自动安装 Git pre-commit 钩子及其运行环境。
+uv 先安装根目录的锁定开发工具，再由脚本安装两个后端和前端的锁定依赖，
+并自动安装 Git pre-commit 钩子及其运行环境。
 pre-commit 由根目录 `pyproject.toml` / `uv.lock` 管理，安装在本项目 `.venv`，
 无需全局安装或单独执行钩子安装命令。统一入口直接执行钩子安装，
 不依赖包管理器是否执行生命周期脚本；`frontend` 下的 `pnpm install` 仅安装前端依赖。
