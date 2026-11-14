@@ -11,12 +11,12 @@ repos:
       - id: check-merge-conflict
       - id: check-yaml
       - id: end-of-file-fixer
-        exclude: ^docs/archive/
+        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
       - id: mixed-line-ending
         args: [--fix=no]
-        exclude: ^docs/archive/
+        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
       - id: trailing-whitespace
-        exclude: ^docs/archive/
+        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
 
   - repo: local
     hooks:
@@ -77,4 +77,32 @@ repos:
         entry: pnpm --dir frontend/apps/dex-lab typecheck
         language: system
         files: ^frontend/apps/dex-lab/.*\.[cm]?[jt]sx?$
+        pass_filenames: false
+
+      - id: legal-search-tests
+        name: legal search · tests
+        entry: uv run --directory services/legal-search python -m unittest discover -s tests -q
+        language: system
+        files: ^services/legal-search/.*\.py$
+        pass_filenames: false
+
+      - id: rsi-memory-tests
+        name: rsi memory · tests
+        entry: uv run --directory services/rsi-memory python -m unittest discover -s tests -q
+        language: system
+        files: ^services/rsi-memory/.*\.py$
+        pass_filenames: false
+
+      - id: lunar-loop-typecheck
+        name: lunar loop · typecheck
+        entry: pnpm --dir frontend/apps/lunar-loop typecheck
+        language: system
+        files: ^frontend/apps/lunar-loop/.*\.[cm]?[jt]sx?$
+        pass_filenames: false
+
+      - id: lunar-loop-tests
+        name: lunar loop · tests
+        entry: pnpm --dir frontend/apps/lunar-loop test
+        language: system
+        files: ^frontend/apps/lunar-loop/.*\.[cm]?[jt]sx?$
         pass_filenames: false

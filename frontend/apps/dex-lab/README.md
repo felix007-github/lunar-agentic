@@ -12,35 +12,31 @@
 
 本阶段只读取数据和切换网络，不发起授权或兑换，不需要充值。余额由浏览器通过公共 RPC 查询，Python 后端暂不参与钱包操作。
 
-## 启动（Windows PowerShell）
+## 安装与启动
 
-环境：Node.js 22.12+（或符合 Vite 要求的更新版本）、Python 3.12+、uv。
-
-首次开发在仓库根目录运行 `uv run --locked scripts/setup.py`，统一安装前后端依赖及 Git 钩子。
-
-终端一，从仓库根目录启动后端：
+环境要求和统一安装见[仓库说明](../../../README.md)。首次在仓库根目录运行：
 
 ```powershell
-cd services/dex-api
-uv sync --locked
-uv run dev
+uv run --locked scripts/setup.py
 ```
 
-`uv run dev` 启用自动重载；`uv run start` 关闭自动重载。两个命令均监听 `127.0.0.1:8002`，在 `services/dex-api/pyproject.toml` 的 `[project.scripts]` 中映射至 `src/dex_api/cli.py` 的函数。
-
-终端二，启动前端：
+然后在仓库根目录用两个终端分别启动：
 
 ```powershell
-cd frontend
-pnpm install --frozen-lockfile
-pnpm dev:dex-lab
+uv run --directory services/dex-api dev
+pnpm --dir frontend dev:dex-lab
 ```
 
-在安装了浏览器钱包的浏览器中打开 http://127.0.0.1:5173 。API 文档：http://127.0.0.1:8002/docs 。
+前端地址为 [127.0.0.1:5173](http://127.0.0.1:5173)，
+API 文档为 [127.0.0.1:8002/docs](http://127.0.0.1:8002/docs)。
+Vite 将 `/api` 代理到 DEX API。后端 `dev` 命令启用重载，`start` 命令关闭重载。
 
-可选：将 本应用目录的 `.env.example` 复制为 `.env.local`，修改公共 RPC 地址。`VITE_` 变量会暴露在浏览器，不能放需要保密的 API 密钥。默认公共 RPC 可能限流。
+如需更换公共 RPC，将本应用的 `.env.example` 复制为 `.env.local` 后修改。
+`VITE_` 变量会暴露在浏览器，不能保存秘密；默认公共 RPC 可能限流。
 
 ## 验证
+
+在仓库根目录执行：
 
 ```powershell
 pnpm --dir frontend build:dex-lab
@@ -63,7 +59,7 @@ uv run --directory services/dex-api pytest
 
 下一步按顺序完成：白名单 ERC-20 余额与金额精度 → AMM 教学计算器 → Python 代理 0x 报价 → 授权与 Swap → 交易恢复 → 基础行情。真实报价需要自行配置 0x API 密钥；当前不使用模拟报价冒充真实行情。
 
-依赖版本以 工作区 `frontend/pnpm-lock.yaml` 和 `services/dex-api/uv.lock` 为准。当前使用 wagmi 3.x，阅读教程时对应其 3.x 文档（`useConnection`、`useConnectors` 和 mutation API）。只使用浏览器注入钱包，不安装额外钱包 SDK。
+依赖版本以前端工作区 `frontend/pnpm-lock.yaml` 和 `services/dex-api/uv.lock` 为准。当前使用 wagmi 3.x，阅读教程时对应其 3.x 文档（`useConnection`、`useConnectors` 和 mutation API）。只使用浏览器注入钱包，不安装额外钱包 SDK。
 
 前端运行在 5173，Vite 将 `/api` 代理到 DEX API 的 8002 端口，可与审核应用并行运行。
 后端布局采用 `src/dex_api`、`tests`、独立 `pyproject.toml` 和 `uv.lock`，详见 [DEX API](../../../services/dex-api/README.md)。

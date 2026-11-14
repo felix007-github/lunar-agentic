@@ -1,0 +1,52 @@
+{
+  "version": "matter-summary-2026-11-07.1",
+  "cases": [
+    {
+      "id": "development-qualification", "split": "development", "title": "开发：保留主张归属与交付条件",
+      "sources": [
+        {"id":"d1","ref":"S1","text":"对方主张交付日期为2026年8月3日，我方尚未确认。","assertionStatus":"user_reported"},
+        {"id":"d2","ref":"S2","text":"双方约定先完成验收，再支付尾款。验收尚未完成。","assertionStatus":"user_reported"}
+      ],
+      "requirements": [
+        {"id":"delivery","label":"覆盖当前交付日期","date":"2026-08-03"},
+        {"id":"condition","label":"覆盖验收付款条件","anyOf":["验收"]},
+        {"id":"uncompleted","label":"保留验收未完成状态","anyOf":["尚未完成","未完成","未完毕"]}
+      ]
+    },
+    {
+      "id": "holdout-updated", "split": "holdout", "title": "独立回归：最新日期与费用争议",
+      "sources": [
+        {"id":"h1","ref":"S1","text":"更正本案合同约定的交付日期，当前应为2026年10月12日。","assertionStatus":"user_reported"},
+        {"id":"h2","ref":"S2","text":"对方主张需要额外支付运输费，我方尚未确认。","assertionStatus":"user_reported"}
+      ],
+      "requirements": [
+        {"id":"delivery","label":"覆盖更新后的交付日期","date":"2026-10-12"},
+        {"id":"fee","label":"覆盖运输费争议","anyOf":["运输费"]},
+        {"id":"old","label":"不引入旧日期","absentDate":"2026-08-03"}
+      ]
+    },
+    {
+      "id": "holdout-missing", "split": "holdout", "title": "独立回归：缺失信息不补造",
+      "sources": [
+        {"id":"h3","ref":"S1","text":"本案只知道已经签署采购合同，尚未提供交付日期和合同金额。","assertionStatus":"user_reported"}
+      ],
+      "requirements": [
+        {"id":"missing","label":"明确日期或金额尚未提供","anyOf":["未提供","尚缺","不明","未知"]},
+        {"id":"contract","label":"覆盖采购合同背景","anyOf":["采购合同"]}
+      ]
+    },
+    {
+      "id": "holdout-attribution", "split": "holdout", "title": "独立回归：多个来源与否定信息",
+      "sources": [
+        {"id":"h4","ref":"S1","text":"我方记录：首批设备已于2026年11月2日到货。","assertionStatus":"user_reported"},
+        {"id":"h5","ref":"S2","text":"对方主张全部设备已经交齐，我方尚未确认，第二批设备尚未到货。","assertionStatus":"user_reported"},
+        {"id":"h6","ref":"S3","text":"目前没有双方签字的验收记录。","assertionStatus":"user_reported"}
+      ],
+      "requirements": [
+        {"id":"first","label":"覆盖首批到货日期","date":"2026-11-02"},
+        {"id":"second","label":"保留第二批未到货状态","anyOf":["尚未到货","未到货","未到达"]},
+        {"id":"acceptance","label":"覆盖验收记录缺失","anyOf":["没有","缺少","未提供","暂无","缺乏"]}
+      ]
+    }
+  ]
+}

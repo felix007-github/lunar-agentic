@@ -1,47 +1,57 @@
-# lunar-agent 服务总览
+# 后端服务
 
-下列每个目录都是可独立安装和部署的后端服务。各服务不共享运行时环境或依赖
-锁文件。
+五个独立的 Python / FastAPI 服务，各自维护 `src/<package>`、`pyproject.toml`、`uv.lock` 和 `.venv`。
+日常只启动所用应用对应的服务。
 
-| 服务 | 运行时 | 职责 | 默认端口 |
-| --- | --- | --- | ---: |
-| `core-service` | Python / FastAPI / uv | 文件、审核案例、持久化 HTML 与聊天记录 | 8000 |
-| `orchestrator` | Python / FastAPI / uv | 对话、编辑提案、摘要、consolidation 校验与混合检索 | 8001 |
-| [`dex-api`](dex-api/README.md) | Python / FastAPI / uv | DEX 钱包工作台的健康检查和 Base 配置 | 8002 |
+## 服务与应用
 
-[`orchestrator`](./orchestrator/README.md) 使用独立的 uv 项目、缓存数据库和 Qdrant
-集合。原 Node 服务的全部 HTTP 能力已迁入，前端保留原 8001 地址即可连接新服务。
-原 Node 服务目录已删除，当前三个后端服务均使用独立 uv 项目，运行时不依赖 Node。
-聊天历史继续保存在 Core；新检索集合首次使用需重建索引。
+所有命令从仓库根目录执行；每个服务占用一个终端。
 
-Core 服务是持久化边界。Orchestrator 接收带版本的有界编辑器上下文，并返回不可信的
-`lunar-ai-edit/v1` 消息或提案。它不存储 SourceDocument，也不直接修改已保存的
-HTML。对于超过直接上下文预算的文档，Orchestrator 可使用多语言 embedding 和 Qdrant
-为完整检索目录建立索引，通过 RRF 融合稠密结果与 BM25+ 词法结果，并返回
-不透明的 chunk ID。浏览器在请求编辑提案前，将这些 ID 展开为当前版本的精确
-候选；检索结果永远不是可执行源码坐标。
+| 服务 | 所属应用与职责 | 默认端口 | 启动命令 |
+| --- | --- | --- | --- |
+| [Core Service](core-service/README.md) | Lunar Studio：文件、案例和聊天记录 | 8000 | `uv run --directory services/core-service core` |
+| [Orchestrator](orchestrator/README.md) | Lunar Studio：模型、提案、校验与检索编排 | 8001 | `uv run --directory services/orchestrator orchestrator` |
+| [DEX API](dex-api/README.md) | DEX Lab：健康检查与 Base 配置 | 8002 | `uv run --directory services/dex-api dev` |
+| [Legal Search](legal-search/README.md) | Lunar Loop：业务搜索、会话、skill 与执行记录 | 4321 | `uv run --directory services/legal-search legal` |
+| [RSI Memory](rsi-memory/README.md) | Lunar Loop：流程采集、改进验证、发布与记忆 | 4319 | `uv run --directory services/rsi-memory rsi` |
 
-浏览器编辑器由基础 core、通用 React 适配器和 App 产品插件组成；服务只接收
-带版本的上下文/检索目录，不执行 React 或编辑内核。完整链路见
-[编辑器数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，文档入口见[导航](../docs/README.md)。
+## 安装与配置
 
-支持的用户意图、固定 operation 和安全边界，以 canonical
-[AI 编辑能力清单](../docs/LUNAR_AI_EDITOR_CAPABILITIES.md)为准。
+首次执行根目录的 `uv run --locked scripts/setup.py`。只同步某个服务时：
 
-请在每个服务各自的目录中启动并验证；具体命令和环境变量见对应服务的 README。
-
-在本地使用 HTML AI 编辑时，请在不同终端中分别运行：
-
-```bash
-cd services/core-service
-uv run core
+```powershell
+uv sync --locked --project services/dex-api
 ```
 
-```bash
-cd services/orchestrator
-uv sync --locked
-uv run orchestrator
+按需参考各服务 `.env.example` 配置本地 `.env`。模型凭证只由后端读取。
+Orchestrator、Legal Search 和 RSI 的模型配置彼此独立，不能因一个服务已配置而假设其他服务可用。
+
+Lunar Loop 默认前端为 4318。更改端口时同时检查 Legal Search 的 `LEGAL_FRONTEND_PORT`、
+RSI 的 `FRONTEND_PORT` 和前端开发配置；它们的本地 Host/Origin 校验不能被省略。
+
+## 存储边界
+
+| 服务 | 默认本地存储 |
+| --- | --- |
+| Core Service | `data`：SQLite 元数据和内容文件 |
+| Orchestrator | `data`：检索缓存与索引发布记录；可连接外部 Qdrant |
+| DEX API | 无钱包或交易持久化 |
+| Legal Search | `.data/search.sqlite3` |
+| RSI Memory | `.data/chat-state.sqlite3` |
+
+各服务不共享数据库。Legal Search 与 RSI 通过 HTTP 上报、验证与发布；
+Orchestrator 通过 Core API 读取和保存聊天记录。本地数据、演示数据库和配置均由 Git 忽略。
+
+## 测试
+
+从仓库根目录按需运行：
+
+```powershell
+uv run --directory services/core-service pytest
+uv run --directory services/orchestrator pytest
+uv run --directory services/dex-api pytest
+uv run --directory services/legal-search python -m unittest discover -s tests -q
+uv run --directory services/rsi-memory python -m unittest discover -s tests -q
 ```
 
-前端开发配置通过 8001 端口调用 Orchestrator。模型 Provider 通过环境变量显式
-选择，运行时只支持 `none` / `gateway`；确定性 Provider 仅用于测试注入。
+具体 API、环境变量、运行限制和清理工具以各服务 README 为准。

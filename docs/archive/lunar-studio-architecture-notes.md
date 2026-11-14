@@ -1,0 +1,252 @@
+# Lunar Studio 历史架构与性能记录
+
+归档日期：2026-11-14。以下内容来自原根 README，保留当时的架构图、已知问题和性能证据。
+其中 PDF 联动和已删除页面不代表当前前端功能；当前运行方式见[应用说明](../../frontend/apps/lunar-studio/README.md)。
+测试数量与性能数值不是本次文档整理的重新验收结果。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    USER["审核人员"]
+
+    subgraph BROWSER["浏览器 / 前端 :5000"]
+        APP["React 审核应用"]
+        EDITOR["Lunar 编辑器<br/>SourceDocument 权威"]
+        APP --> EDITOR
+    end
+
+    subgraph CORE["Core 服务 :8000"]
+        CORE_API["FastAPI<br/>文件 + 审核案例"]
+        SQLITE[("SQLite 元数据")]
+        BLOBS[("PDF / HTML 文件")]
+        CORE_API --> SQLITE
+        CORE_API --> BLOBS
+    end
+
+    subgraph AI["Orchestrator :8001"]
+        AI_API["FastAPI<br/>对话 + 检索 API"]
+        VALIDATION["JSON Schema + 原生关系校验<br/>可信目标绑定"]
+        LEXICAL["BM25+ 词法检索"]
+        CACHE[("SQLite 向量缓存<br/>索引发布记录")]
+        AI_API --> VALIDATION
+        AI_API --> LEXICAL
+        AI_API --> CACHE
+    end
+
+    GATEWAY["兼容 OpenAI 接口的<br/>公司 AI Gateway"]
+    EMBEDDING["多语言 embedding<br/>BGE-M3"]
+    QDRANT[("Qdrant 稠密向量")]
+
+    USER --> APP
+    APP -->|"文件、案例、已保存 HTML"| CORE_API
+    AI_API -->|"聊天记录与状态"| CORE_API
+    EDITOR -->|"带版本的有界上下文"| AI_API
+    VALIDATION -->|"有界语义请求"| GATEWAY
+    GATEWAY -->|"不可信语义结果"| VALIDATION
+    VALIDATION -->|"提案或消息"| EDITOR
+    AI_API --> EMBEDDING
+    AI_API -->|"向量写入 / 查询"| QDRANT
+    QDRANT --> AI_API
+    LEXICAL --> AI_API
+    EDITOR -->|"复验、预览、接受、撤销"| EDITOR
+```
+
+权威边界：
+
+- Core 服务是审核案例元数据、PDF/HTML 文件内容及聊天记录的持久化边界。
+- `HtmlEditorSession` / Lunar 持有当前 `SourceDocument`。AI 服务不会成为第二个
+  文档权威，也不会返回由模型选择的可执行源码坐标。
+- 检索仅用于缩小语义候选范围。浏览器依据当前文档版本重建精确候选，随后由
+  Lunar 校验并编译提案。
+- 模型 Provider、embedding 服务和 Qdrant 是可选的外部运行时依赖；依赖缺失
+  或状态过期时，系统会安全拒绝请求。
+
+## 编辑器架构图
+
+基础内核 `lunar-editor-core` 负责 SourceDocument、编译、版本、历史及扩展契约。
+ProseMirror 的依赖和版本也由 core 管理，App/共享扩展统一从 `@mache-hangar/lunar-editor-core/pm`
+导入 API，无需重复声明 prosemirror-*；MathLive 仅由共享公式扩展管理。
+`lunar-editor-react` 提供通用 React 适配器和按需公式/表格扩展。
+主应用在 `apps/lunar-studio/src/editor` 装配 lunar-agent 修订、引文、PDF 页码和 AI 协议，
+通过产品组件的类型化 ref 与 detail 回调连接页面。
+通用包的源码、测试和发布统一在 web-components 仓库维护，本仓库已删除本地组件副本、
+Stencil 构建、Turbo、Changesets 和共享包 watch 脚本。App 的业务扩展与集成测试保留。
+
+```mermaid
+flowchart TB
+    CALLER["业务调用方<br/>保存 / 模式切换 / 接受 / 拒绝"]
+
+    subgraph HOST["App：lunar-agent 编辑器协调层"]
+        HTML_EDITOR["HtmlEditorController<br/>React HtmlEditor 挂载"]
+        SESSION["HtmlEditorSession<br/>单一 source 权威"]
+        AUTH_SOURCE[("完整 HTML SourceDocument<br/>generation + revision")]
+        CHECKPOINTS["跨编辑器 Source 检查点<br/>源码模式撤销 / 重做边界"]
+
+        HTML_EDITOR --> SESSION
+        SESSION --> AUTH_SOURCE
+        SESSION --> CHECKPOINTS
+    end
+
+    subgraph RICH["App 组合 + lunar-editor-core Rich 编辑投影"]
+        LUNAR["LunarEditorController<br/>接收 content + sourceVersion"]
+        PM_STATE["ProseMirror EditorState<br/>可见文档 + Selection"]
+        PM_TX["ProseMirror Transaction"]
+
+        subgraph COMPILE["Source Transaction 编译层"]
+            ROUTER["compileLunarSourceTransaction"]
+            UNIT_COMPILER["SourceUnit Compiler<br/>段落 / 标题 / 容器单元 / Math atom 局部规范化"]
+            RANGE_FALLBACK["Source Range Fallback<br/>source-only / review 内纯文本安全回退"]
+            REVIEW_COMPILER["Review Compiler<br/>remove / unwrap"]
+            STRUCT_COMPILER["Structural Compiler<br/>split / merge / paste / 跨块删除"]
+            SCOPED_PROJECTION["局部 Source 子树投影<br/>Stable Parent"]
+        end
+
+        SOURCE_STEP["SourceMutationStep<br/>forward / inverse mutation + 正反 SourceMap"]
+        REVIEW_STEP["ReviewOperationStep<br/>业务语义和精确 targets"]
+        PM_HISTORY["ProseMirror History<br/>Rich Undo / Redo"]
+
+        subgraph RICH_SOURCE["Rich Source 投影状态"]
+            SOURCE_PLUGIN["Source Map Plugin"]
+            BODY_SOURCE[("Body SourceDocument 投影<br/>继承同一 generation/revision")]
+            SOURCE_MAP["LunarSourceMap<br/>element ranges + text spans"]
+            STATUS["同步状态<br/>已同步 / 未跟踪 / 冲突"]
+        end
+
+        LUNAR --> PM_STATE
+        PM_STATE --> PM_TX
+        PM_TX --> ROUTER
+
+        ROUTER --> UNIT_COMPILER
+        ROUTER -. "unsupported fallback" .-> RANGE_FALLBACK
+        ROUTER --> EXTENSION_HOOK["当前 Schema 扩展编译钩子"]
+        EXTENSION_HOOK -->|"App review 插件"| REVIEW_COMPILER
+        ROUTER --> STRUCT_COMPILER
+        REVIEW_STEP --> REVIEW_COMPILER
+
+        UNIT_COMPILER --> SCOPED_PROJECTION
+        RANGE_FALLBACK --> SOURCE_STEP
+        REVIEW_COMPILER --> SOURCE_STEP
+        STRUCT_COMPILER --> SCOPED_PROJECTION
+        SCOPED_PROJECTION --> SOURCE_STEP
+
+        SOURCE_STEP --> SOURCE_PLUGIN
+        SOURCE_STEP --> PM_HISTORY
+        PM_TX --> PM_HISTORY
+
+        SOURCE_PLUGIN --> BODY_SOURCE
+        SOURCE_PLUGIN --> SOURCE_MAP
+        SOURCE_PLUGIN --> STATUS
+
+        SOURCE_MAP -. "source key / 兼容 text span 定位" .-> ROUTER
+        BODY_SOURCE -. "mutation 前置校验" .-> ROUTER
+
+        PM_TX -- "SourceUnit 普通输入<br/>追加惰性 position map" --> SOURCE_MAP
+        SCOPED_PROJECTION -- "只追加受影响子树 overlay" --> SOURCE_MAP
+    end
+
+    subgraph CODE["lunar-editor-core：Code 投影"]
+        CODE_EDITOR["CodeMirror HTML 编辑器"]
+        FORMATTER["HTML Formatter<br/>仅格式化显示或显式提交"]
+        CODE_HISTORY["CodeMirror 本地历史"]
+
+        CODE_EDITOR --> FORMATTER
+        CODE_EDITOR --> CODE_HISTORY
+    end
+
+    CALLER --> HTML_EDITOR
+
+    AUTH_SOURCE -- "body projection + sourceVersion" --> LUNAR
+    LUNAR -- "getSourceCommit()<br/>html + generation + revision" --> SESSION
+
+    AUTH_SOURCE -- "完整、无损 HTML" --> CODE_EDITOR
+    CODE_EDITOR -- "Code commit<br/>重新解析完整文档" --> SESSION
+
+    SESSION -- "采纳 Rich revision<br/>替换完整文档 body" --> AUTH_SOURCE
+    SESSION -- "Code/Reset/Checkpoint<br/>开启新 generation" --> AUTH_SOURCE
+
+    STATUS -- "sourceStateChange" --> HTML_EDITOR
+    STATUS -- "导出失败" --> HTML_EDITOR
+    CHECKPOINTS -- "sourceCheckpointChange" --> HTML_EDITOR
+
+    AUTH_SOURCE -- "最终保存 HTML" --> CALLER
+```
+
+架构约束：
+
+- `HtmlEditorSession` 中的完整 `SourceDocument` 是唯一权威源。
+- Rich 内部的 `SourceDocument` 是可编辑投影，不是第二个权威源。
+- Host 和 Rich 使用同一套 `generation + revision` 协议，旧 generation 的提交会被拒绝。
+- 单个段落、标题、直接承载内联内容的列表项/表格单元格或 Math atom 内，普通 transaction 优先按 SourceUnit 编译；整个被编辑单元允许规范化，未编辑单元继续复用原始 HTML。`li` / `td` / `th` 为满足 ProseMirror schema 而生成的 paragraph 只存在于投影层，不会写回 HTML。Review accept/reject 继续由专用编译器负责，page marker 不作为可编辑 SourceUnit。
+- 含 HTML comment 等 PM 无法表达的 source-only 内容，或 review wrapper 内无法安全归属 SourceUnit 的纯文本编辑，会进入窄范围 `Source Range Fallback`：只修改一个 exact SourceTextNode，优先保留解析上下文并投影所属 block 子树，要求结果与 transaction 对应节点完全相等；无法局部验证时仍做完整投影校验。不再维护字符级 `projectionChanges` 第二状态。
+- `SourceTextNode` 只保留连续 `value`、`originalValue` 和整体 `sourceRange`，不再保存 source/inserted 字符 pieces。未编辑节点与 Undo 恢复后的节点直接复用原始 HTML 切片；被编辑文本节点按确定性 HTML 规则规范化。
+- SourceUnit 普通编辑、可局部验证的源码范围回退和结构编辑使用惰性 position maps 和小型 subtree overlay：基础 ranges/text spans 保持结构共享，范围查询通过增量层解析当前坐标；显式全量读取或 overlay 达到阈值时物化压平。
+- `SourceDocument.nodes` 使用单层稀疏 persistent overlay：一次普通编辑只记录替换/删除的少量 key，不再 `new Map()` 复制全量节点索引；累计变化达到 1024 项时压平。局部 SourceMap 构建也只遍历临时 root 下可达子树。
+- 结构 transaction 优先只投影受影响的 stable-parent 子树中的变化子节点；生成容器段落依赖兄弟上下文或局部校验不足时保留完整 stable parent。边界采样包含的未编辑邻居直接复用原 Source 子树，保留注释与实体。
+- Review Accept/Reject 按原始 source key 规划局部 block 范围，合并相邻/重叠目标，保留解析上下文并增量替换 SourceMap；生成段落需要重新组合时扩大到局部父级。局部投影与未修改的 PM 文档共同组成完整校验结果，全部通过后才提交；无法建立稳定局部边界时保留完整校验。
+- 父节点查询按不可变 node map 与 `rootKey` 缓存当前可达树的父子索引；首次查询构建一次，后续直接查表。纯文本 mutation 复用索引，SourceUnit 规范化和结构变更按变化的子树更新；大范围脱离或局部投影视图惰性重建，避免逐次扫描兄弟和祖先。`originalParentKey` 继续只表示源码原始归属。
+- ProseMirror 文档变化和 `SourceMutationStep` 位于同一个历史事件中。
+
+## Lunar 编辑内核当前问题
+
+目前 source-aware 主链路已经可以工作，并有定向回归覆盖；下表记录仍存在的
+问题、风险和已解决事项。“部分解决”表示已有优化，但该项仍有剩余问题；
+“设计保留”表示为正确性或增量状态的规模上限保留的机制。“已解决”只针对
+对应问题，不表示当前整仓测试全部通过。“待性能验证”表示缺少实际测量，不能直接
+视为已复现的性能缺陷。
+
+| 严重程度 | 问题 | 影响 | 解决状态 |
+|---|---|---|---|
+| 高 | 缺少真实生产文档与浏览器堆内存数据 | 已有固定 1000/300 段合成基准和结构规模断言，但仍缺少真实法律文档在目标浏览器中的解析、IME 输入、粘贴、Accept/Reject、模式切换、导出耗时和 heap snapshot。 | 未解决 |
+| 高 | source parent 查询存在重复遍历 | 已按不可变 node map 和 `rootKey` 缓存父索引，纯文本修改复用，结构变更按受影响子树更新；1 万段落预热后查询 50 次的额外兄弟项读取从 50 万次降为 0，首次建索引和大范围变更仍有遍历成本。回归覆盖与边界见[性能说明](../LUNAR_SOURCE_PERFORMANCE.md#父节点查询2026-11-03)。 | 已解决（2026-11-03） |
+| 中 | 常规结构编辑更新 SourceMap 时急切全量映射 | 结构编辑默认追加增量映射，并优先只投影变化子节点；100/1000/10000 段嵌套文档的合段用例均复用基础数组，新增映射仅包含变化子树。这里不包含达到阈值后的周期压平。详见[局部投影说明](../LUNAR_SOURCE_PERFORMANCE.md#局部投影与增量映射2026-11-03)。 | 已解决（2026-11-03） |
+| 中 | 可局部验证的源码范围回退仍重投影全文 | 已支持带解析上下文的 block 局部回退；100/1000/10000 段嵌套文档中编辑含注释段落时只投影上下文与该段，并复用基础映射。覆盖 inline review、列表、表格、空文本锚点和 Undo/Redo。无足够局部上下文时仍进入下述完整校验。 | 已解决（2026-11-03） |
+| 限制 | 局部校验不足时扩大投影范围，以及增量映射周期压平 | 文本回退或 Review 缺少可验证的 source-backed block 边界时继续完整投影校验；生成容器依赖兄弟上下文时可保留完整局部父级；累计 64 个 SourceMap overlay 后物化压平以限制增量层数量。这些机制仍可能产生较大的单次开销，后续可根据真实浏览器数据继续优化。 | 设计保留 |
+| 待评估 | 自定义 Source 撤销数据的真实内存占用尚未验证 | ProseMirror 已负责历史分组与旧事件淘汰，当前使用默认 depth=100。待验证的是 SourceMutationStep 在真实大文档、长会话及大范围粘贴/删除时保留的数据量，需要浏览器堆测量。 | 待性能验证 |
+| 高 | 畸形 HTML 的处理边界不明确 | `parse5` 会自动修复部分畸形 HTML，但目前没有明确区分哪些修复可以安全进入 Rich 编辑、哪些情况必须阻止导出、哪些情况只能在 Code 模式修复。 | 未解决 |
+| 维护项 | 结构编译职责集中 | `structural-compiler.ts` 已缩减为串联阶段的编排入口；范围规划、节点身份、源码导入、投影校验和选区恢复拆至 `source/structural/`。原调用入口和编译行为保留，拆分前后回归无新增失败。分工见[内核说明](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/README.md#结构编译模块)。 | 已完成职责拆分（2026-11-04） |
+| 中 | 常规 Review Accept/Reject 无条件重投影整份文档 | 已改为带解析上下文的局部 block 校验和增量 SourceMap。100/1000/10000 段文档的段内、块级接受/拒绝用例均复用基础映射；覆盖成对/分散目标、70 次连续 Review、跨压平阈值的批次、Undo/Redo 和范围外改动拒绝。缺少稳定局部边界的情况归入上述完整校验机制。详见[Review 优化说明](../LUNAR_SOURCE_PERFORMANCE.md#review-局部投影与映射2026-11-03)。 | 已解决（2026-11-03） |
+| 中 | 缺少属性测试和 fuzz 测试 | 现有测试主要覆盖已知案例，无法充分覆盖 entity 边界、复杂 mutation 顺序、parser recovery、inverse 组合和随机结构编辑。 | 未解决 |
+| 中 | 缺少真实浏览器编辑回归 | 当前 spec 无法完整覆盖中文 IME、原生粘贴/拖放、浏览器 selection、MathLive focus、滚动恢复和跨编辑器历史快捷键等真实交互。 | 未解决 |
+| 中 | source 诊断信息不够细 | 目前可以知道 source 进入 `untracked` 或 `conflict`，但缺少编译路径、受影响父节点、投影规模和耗时等信息，生产环境中定位慢操作或偶发冲突比较困难。 | 未解决 |
+| 中 | SourceNode 清理策略尚未覆盖结构/review 路径 | SourceUnit、结构编辑和 Review 已统一在事务提交前清理本次变更产生的不可达节点；删除记录纳入正反 mutation，保留移动/unwrap 后仍可达的内容，Undo/Redo 恢复完整节点表。复用已有树校验，不额外遍历整张节点表；历史载荷及实际堆占用仍单独验证。见[清理说明](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/README.md#sourcenode-清理)。 | 已解决（2026-11-04） |
+| 低 | 当前说明与历史快照混用 | 已增加统一文档导航，当前数据流、包职责和验证命令与历史 RFC/Progress 分开；旧测试数字和运行器保留阶段语境。后续目录/API 变更需同步引用。 | 已整理（2026-11-03） |
+| 低 | 编辑内核测试依赖 Stencil 运行器 | 核心源码与测试已迁入 lunar-editor-core，改用 Jest + ts-jest + jsdom；独立构建和类型检查，旧运行器配置与依赖已移除。 | 已解决（2026-11-03） |
+| 限制 | 当前架构不支持多人协同编辑 | `SourceMutationStep` 和 source key 面向单个本地 session，没有远端 operation rebase、共享稳定 identity 和冲突归属协议，不能直接用于多人实时协作。 | 暂不支持 |
+
+## 固定规模性能基准
+
+核心与通用 React 的基础测试随源码在 web-components 仓库维护。修订、AI、业务模式协调和性能合同的集成回归保留于 `frontend/apps/lunar-studio/src/editor/__tests__/`，直接验证 npm 发布产物。
+
+命令（在 `frontend` 中运行）：`pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/source/source-performance.spec.ts`。当前完整验证结果与已知基线见[性能说明](../LUNAR_SOURCE_PERFORMANCE.md#p2-内核与-react-组件拆分2026-11-03)。
+
+2026-08-14 同一轮本地运行结果：
+
+| 场景 | 固定规模 | 本轮耗时 | 稳定结构断言 |
+|---|---:|---:|---|
+| 初始化 | 1000 paragraphs | 711.48 ms | 2001 SourceNodes、1000 element ranges、3000 text spans |
+| P4 智能全文候选构建 | 1000 paragraphs / 1000 candidates | 292.09 ms | 一次性索引 SourceMap，候选按源码顺序生成，无逐节点全表扫描 |
+| 编辑最后一个 SourceUnit | 1000 paragraphs | 22.53 ms | node overlay depth 1、仅 4 个 node changes、1 个 map overlay、基础 ranges/spans 数组同引用 |
+| Source Range Fallback | 300 paragraphs | 93.87 ms | 明确重建 300 element ranges / 899 text spans |
+| Structural join | 300 paragraphs | 25.25 ms | Source 保持 synchronized、node overlay depth 1 |
+| Undo + Redo | 1000 paragraphs | 6.11 ms | 正反 map 复用、最终 node overlay depth 3 |
+
+毫秒值受机器和并发负载影响，测试使用宽松的 30 秒防退化阈值；真正稳定的性能合同是变更条目数量、数组引用复用和 overlay 深度，而不是某个单次毫秒数字。
+
+基准方法、复杂度变化和后续真实浏览器验证项见 [`docs/LUNAR_SOURCE_PERFORMANCE.md`](../LUNAR_SOURCE_PERFORMANCE.md)。
+
+2026-11-03 已补齐父节点查询的结构性回归：1 万个同级段落中，同一节点预热后查询
+50 次，兄弟数组的额外读取从旧实现的 50 万次降为 0。该计数不包含首次建索引或
+mutation 自身的树校验，不代表整次结构编辑为常数耗时。回归同时覆盖 SourceUnit
+输入、移动、脱离、重新挂接、局部投影视图、索引压平及 Undo/Redo。
+
+2026-11-03 已补齐局部投影回归：100/1000/10000 段嵌套文档中，修改一个含注释的
+段落或合并两个段落时，投影仅包含上下文 section 与变化段落，新增映射仅包含
+变化子树。源码范围回退、结构编辑与普通 SourceUnit 的增量层可混用，覆盖列表、
+表格、空文本锚点、72 次连续编辑、映射压平和 Undo/Redo。该证据只约束投影规模
+与映射共享，不代表整次编辑没有其他线性成本，也不包含真实浏览器耗时结论。
+
+Review 专用编译器也已接入局部投影：同样规模的文档中，常规段内操作仅投影
+上下文 section 与所属段落，块级接受仅投影上下文与保留的块，块级拒绝无需重建
+其他段落。批次中的位置变化只累计一次，多个局部映射共享基础数组。
+

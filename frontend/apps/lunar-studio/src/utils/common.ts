@@ -16,38 +16,6 @@ export const formatTime = (value: ConfigType, format: string = 'YYYY-MM-DD HH:mm
 };
 
 
-export const downloadHtmlFile = (html: string, filename: string) => {
-  const blobUrl = URL.createObjectURL(
-    new Blob([html], { type: "text/html;charset=utf-8" }),
-  );
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(blobUrl);
-}
-
-export async function downloadPdfFile(url: string, filename: string) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to download PDF: ${response.status}`);
-  }
-
-  const blob = await response.blob();
-  const blobUrl = URL.createObjectURL(
-    blob.type ? blob : new Blob([blob], { type: "application/pdf" }),
-  );
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.download = filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(blobUrl);
-}
-
 async function waitForElement(selector: string, timeout = 5000): Promise<void> {
   return new Promise((resolve) => {
     const startTime = Date.now();

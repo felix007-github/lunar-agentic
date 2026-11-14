@@ -3,7 +3,6 @@ export interface DataType {
   id: string;
   fileName: string;
   htmlName: string;
-  type: string;
   created_at: {
     time: string;
     user: string;

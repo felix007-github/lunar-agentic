@@ -12,6 +12,10 @@
     "preview": "pnpm --dir apps/lunar-studio preview",
     "preinstall": "npx only-allow pnpm",
     "dev:dex-lab": "pnpm --dir apps/dex-lab dev",
-    "build:dex-lab": "pnpm --dir apps/dex-lab build"
+    "build:dex-lab": "pnpm --dir apps/dex-lab build",
+    "dev:lunar-loop": "pnpm --dir apps/lunar-loop dev",
+    "build:lunar-loop": "pnpm --dir apps/lunar-loop build",
+    "test:lunar-loop": "pnpm --dir apps/lunar-loop test",
+    "test:browser:lunar-loop": "pnpm --dir apps/lunar-loop test:browser"
   }
 }

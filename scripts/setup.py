@@ -37,6 +37,16 @@ def install_hooks() -> None:
     if Path(git.stdout.strip()).resolve() != ROOT:
         raise RuntimeError("Refusing to install hooks into a parent repository.")
     run(sys.executable, "-m", "pre_commit", "install", "--install-hooks")
+    hook_path = subprocess.check_output(
+        ["git", "rev-parse", "--git-path", "hooks/pre-commit"], cwd=ROOT, text=True
+    ).strip()
+    hook = (ROOT / hook_path).resolve()
+    content = hook.read_text(encoding="utf-8")
+    if "export PYTHONUTF8=1" not in content:
+        first, rest = content.split("\n", 1)
+        hook.write_text(
+            first + "\nexport PYTHONUTF8=1\n" + rest, encoding="utf-8", newline="\n"
+        )
 
 
 def main() -> int:
@@ -47,7 +57,13 @@ def main() -> int:
 
     # uv run has already synced the root development tools into this interpreter.
     install_hooks()
-    for service in ("core-service", "orchestrator", "dex-api"):
+    for service in (
+        "core-service",
+        "orchestrator",
+        "dex-api",
+        "legal-search",
+        "rsi-memory",
+    ):
         run("uv", "sync", "--locked", "--project", f"services/{service}")
 
     if os.name == "nt":

@@ -1,0 +1,8 @@
+.env
+.venv/
+.data/
+.data-demo/
+.cache/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

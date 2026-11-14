@@ -1,12 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
-import { pdfjsAssetsPlugin } from "./scripts/pdfjs-assets-plugin";
 
 // https://vite.dev/config/
 export default () => {
   return defineConfig({
-    plugins: [react(), pdfjsAssetsPlugin()],
+    plugins: [react()],
     server: {
       port: 5000,
       watch: {
@@ -29,9 +28,6 @@ export default () => {
           javascriptEnabled: true,
         },
       },
-    },
-    worker: {
-      format: "es",
     },
     // 开启 source map，以便在开发时能够看到源码级别的错误位置
     esbuild: {

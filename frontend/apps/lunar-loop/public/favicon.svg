@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Loop · AI Memory Lab</title>
+  <rect width="64" height="64" rx="16" fill="#eef0fe"/>
+  <path d="M46 22a20 20 0 1 1-16-10" fill="none" stroke="#425ef2" stroke-width="7" stroke-linecap="round"/>
+  <path d="m20 6 12 6-10 9" fill="none" stroke="#425ef2" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="5" fill="#425ef2"/>
+</svg>

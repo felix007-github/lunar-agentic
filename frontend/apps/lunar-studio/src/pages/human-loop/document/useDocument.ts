@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 type DocumentState = Readonly<{
   documentId: string;
   error?: string;
+  pdfUrl?: string;
   sourceHtml: string;
   status: "error" | "loading" | "ready";
   targetHtml: string;
@@ -70,6 +71,7 @@ export function useDocument(reviewCaseId?: string) {
       if (!cancelled) {
         setLoadedDocument({
           documentId: caseId,
+          pdfUrl: getFileDownloadUrl(reviewCase.pdf_file_id),
           sourceHtml: "",
           status: "ready",
           targetHtml,

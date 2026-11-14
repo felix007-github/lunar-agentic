@@ -22,9 +22,12 @@ Accepting an AI proposal is not itself a file save.
 
 ## Setup
 
+For first-time repository setup, run `uv run --locked scripts/setup.py` from the
+repository root to install dependencies and Git hooks. To sync only this service:
+
 ```bash
 cd services/core-service
-uv sync
+uv sync --locked
 ```
 
 Configuration is read from environment variables or an optional `.env` file.

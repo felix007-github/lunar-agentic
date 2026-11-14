@@ -1,0 +1,29 @@
+{
+  "name": "lunar-loop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "test": "node --test --test-isolation=none tests/*.test.mjs",
+    "test:browser": "node tests/legal-chat.browser.mjs && node tests/flow.browser.mjs && node tests/agent.browser.mjs",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.9.4",
+    "@mache-hangar/components": "0.1.4"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "puppeteer": "catalog:",
+    "@types/node": "^24.10.1"
+  }
+}

@@ -50,7 +50,6 @@ const filesCenterSlice = createSlice({
           id: item.review_case_id,
           fileName: item.pdf_filename,
           htmlName: item.html_filename,
-          type: "preview",
           created_at: {
             time: formatTime(item.created_at)
           },

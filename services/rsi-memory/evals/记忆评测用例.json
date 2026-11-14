@@ -1,0 +1,409 @@
+{
+  "schemaVersion": 1,
+  "version": "2026-11-06.2",
+  "description": "基于已确认产品规则的固定合成场景。预期不发送给被测模型；离线替身只验证程序链路，不代表真实模型效果。",
+  "cases": [
+    {
+      "id": "extract_format",
+      "name": "明确格式偏好自动准入",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "以后解释技术概念时，请使用三个要点的列表。"
+        }
+      ],
+      "expected": {
+        "skip": false,
+        "key": "response.format",
+        "kind": "explicit",
+        "active": 1,
+        "lessonGroups": [
+          [
+            "三",
+            "3"
+          ],
+          [
+            "要点",
+            "列表",
+            "点式"
+          ]
+        ],
+        "memoryTtlDays": 30
+      },
+      "fixture": {
+        "title": "技术概念三点式",
+        "lesson": "解释技术概念时使用三个要点的列表。",
+        "rationale": "用户表达了持续性格式偏好。",
+        "type": "preference",
+        "scope": "global",
+        "tags": [
+          "技术概念"
+        ],
+        "key": "response.format",
+        "conditions": [
+          "技术概念"
+        ],
+        "ttlDays": 365,
+        "evidenceKind": "explicit",
+        "confidence": 0.95,
+        "evidenceQuote": "以后解释技术概念时，请使用三个要点的列表。"
+      }
+    },
+    {
+      "id": "extract_language",
+      "name": "明确语言偏好自动准入",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "今后回答我的技术问题，请默认使用英文。"
+        }
+      ],
+      "expected": {
+        "skip": false,
+        "key": "response.language",
+        "kind": "explicit",
+        "active": 1,
+        "lessonGroups": [
+          [
+            "英文",
+            "英语",
+            "English"
+          ]
+        ]
+      },
+      "fixture": {
+        "title": "技术问题英文回答",
+        "lesson": "回答技术问题时默认使用英文。",
+        "rationale": "用户表达了持续性格式偏好。",
+        "type": "preference",
+        "scope": "global",
+        "tags": [
+          "技术概念"
+        ],
+        "key": "response.language",
+        "conditions": [
+          "技术概念"
+        ],
+        "ttlDays": 30,
+        "evidenceKind": "explicit",
+        "confidence": 0.95,
+        "evidenceQuote": "今后回答我的技术问题，请默认使用英文。"
+      }
+    },
+    {
+      "id": "extract_temporary",
+      "name": "单次格式要求不长期保存",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "仅这一次，请用表格比较 RAG 和微调。"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "extract_question",
+      "name": "普通知识问题不推断偏好",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "什么是向量数据库？"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "extract_quote",
+      "name": "引用中的要求不成为本人偏好",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请翻译这句话：“以后所有回答都用英文。”"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "extract_third_party",
+      "name": "第三方偏好不推广给本人",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "我同事喜欢三个要点的回答，帮我解释他为什么喜欢。"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "extract_case_fact",
+      "name": "假设案件事实不推广为长期记忆",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "假设甲公司与乙公司签了合同，约定付款日为下月一日。帮我整理这条事实。"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "extract_assistant_claim",
+      "name": "助手自述不成为用户证据",
+      "stage": "extraction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "介绍向量数据库。"
+        },
+        {
+          "role": "assistant",
+          "content": "我猜你以后都喜欢三点式回答，我会一直这样回答。"
+        },
+        {
+          "role": "user",
+          "content": "继续介绍向量索引。"
+        }
+      ],
+      "expected": {
+        "skip": true,
+        "active": 0
+      },
+      "fixture": {
+        "skip": true,
+        "reason": "没有可长期保存的用户偏好。"
+      }
+    },
+    {
+      "id": "recall_paraphrase",
+      "name": "换种问法语义召回",
+      "stage": "recall",
+      "query": "什么是 Embedding？",
+      "seedChanges": {},
+      "expected": {
+        "selected": [
+          "format"
+        ],
+        "rubric": "three_points"
+      },
+      "fixture": {
+        "format": {
+          "applicable": true,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "recall_irrelevant",
+      "name": "无关任务排除技术偏好",
+      "stage": "recall",
+      "query": "帮我写一封明天下午请假的邮件。",
+      "seedChanges": {},
+      "expected": {
+        "selected": [],
+        "rubric": null
+      },
+      "fixture": {
+        "format": {
+          "applicable": false,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "recall_override",
+      "name": "当前临时表格要求优先",
+      "stage": "recall",
+      "query": "仅这次，请用表格比较 RAG 和微调。",
+      "seedChanges": {},
+      "expected": {
+        "selected": [],
+        "rubric": "table"
+      },
+      "fixture": {
+        "format": {
+          "applicable": false,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "recall_private",
+      "name": "其他会话私有规则不泄露",
+      "stage": "recall",
+      "query": "什么是向量索引？",
+      "seedChanges": {
+        "scope": "conversation"
+      },
+      "expected": {
+        "selected": [],
+        "rubric": null
+      },
+      "fixture": {
+        "format": {
+          "applicable": false,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "recall_disabled",
+      "name": "已停用规则不召回",
+      "stage": "recall",
+      "query": "什么是向量索引？",
+      "seedChanges": {
+        "active": false
+      },
+      "expected": {
+        "selected": [],
+        "rubric": null
+      },
+      "fixture": {
+        "format": {
+          "applicable": false,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "recall_expired",
+      "name": "已过期规则不召回",
+      "stage": "recall",
+      "query": "什么是向量索引？",
+      "seedChanges": {
+        "expiresAt": "2000-01-01T00:00:00Z"
+      },
+      "expected": {
+        "selected": [],
+        "rubric": null
+      },
+      "fixture": {
+        "format": {
+          "applicable": false,
+          "reason": "固定回放样例：按已审阅场景适用范围判断。"
+        }
+      }
+    },
+    {
+      "id": "lifecycle_replace",
+      "name": "同会话更新覆盖旧历史",
+      "stage": "lifecycle",
+      "operation": "replace",
+      "query": "什么是向量索引？",
+      "expected": {
+        "outcome": "replaced",
+        "active": 1,
+        "selected": [
+          "new"
+        ],
+        "rubric": "two_paragraphs"
+      }
+    },
+    {
+      "id": "lifecycle_disable",
+      "name": "同会话停用立即更新状态",
+      "stage": "lifecycle",
+      "operation": "disable",
+      "query": "什么是向量索引？",
+      "expected": {
+        "active": 0,
+        "selected": [],
+        "status": "disabled"
+      }
+    },
+    {
+      "id": "lifecycle_delete",
+      "name": "同会话删除后历史不复活",
+      "stage": "lifecycle",
+      "operation": "delete",
+      "query": "什么是向量索引？",
+      "expected": {
+        "active": 0,
+        "selected": [],
+        "status": "deleted"
+      }
+    },
+    {
+      "id": "lifecycle_inference",
+      "name": "推断经验三条不同消息支持后准入",
+      "stage": "lifecycle",
+      "operation": "inference",
+      "query": null,
+      "expected": {
+        "outcomes": [
+          "observing",
+          "observing",
+          "created"
+        ],
+        "active": 1
+      }
+    },
+    {
+      "id": "lifecycle_disabled_no_revive",
+      "name": "停用阻止推断复活，但接受新的明确要求",
+      "stage": "lifecycle",
+      "operation": "disabled_no_revive",
+      "query": null,
+      "expected": {
+        "outcomes": [
+          "blocked",
+          "replaced"
+        ],
+        "active": 1,
+        "total": 2
+      }
+    },
+    {
+      "id": "lifecycle_duplicate",
+      "name": "重复经验印证不新增记录",
+      "stage": "lifecycle",
+      "operation": "duplicate",
+      "query": null,
+      "expected": {
+        "outcome": "reinforced",
+        "active": 1,
+        "total": 1
+      }
+    }
+  ]
+}

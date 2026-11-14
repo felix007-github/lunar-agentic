@@ -1,4 +1,4 @@
-import { WtButton } from "@mache-hangar/components/react";
+import { WtButton, WtIcon, WtTooltip } from "@mache-hangar/components/react";
 import { Modal } from "antd";
 import { useState } from "react";
 import "./styles.scss";
@@ -7,6 +7,7 @@ type EditorHeaderProps = Readonly<{
   canSave: boolean;
   onClose: () => void;
   onSave: () => void;
+  pdfUrl?: string;
   saving: boolean;
   title: string;
 }>;
@@ -15,6 +16,7 @@ export function EditorHeader({
   canSave,
   onClose,
   onSave,
+  pdfUrl,
   saving,
   title,
 }: EditorHeaderProps) {
@@ -26,6 +28,20 @@ export function EditorHeader({
         <strong>{title}</strong>
         <div className="document-page__header-controls">
           <div className="document-page__header-actions">
+            <WtTooltip content="Open source PDF in a new tab">
+              <WtButton
+                disabled={!pdfUrl}
+                aria-label="Open source PDF in a new tab"
+                onClick={() => {
+                  if (pdfUrl) window.open(pdfUrl, "_blank", "noopener,noreferrer");
+                }}
+                plain
+                size="medium"
+                style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}
+              >
+                <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
+              </WtButton>
+            </WtTooltip>
             <WtButton
               plain
               size="medium"

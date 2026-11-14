@@ -3,7 +3,7 @@ import type { HtmlEditorElement } from "@/components/HtmlEditor";
 import { WtNotificationService } from "@mache-hangar/components/react";
 import type { HtmlEditorMode } from "../../../editor/index";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { extractTargetAmendments } from "../amendments/model";
 import { AssistantPanel } from "../assistant/AssistantPanel";
 import { DocumentEditor } from "../editor/DocumentEditor";
@@ -17,7 +17,6 @@ import { useTargetValidationStyles } from "../validation/useTargetValidationStyl
 
 export default function Page() {
   const { id: reviewCaseId } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const htmlEditorRef = useRef<HtmlEditorElement>(null);
@@ -213,8 +212,9 @@ export default function Page() {
         <EditorHeader
           canSave={canSave && !modeSwitching}
           saving={saving}
+          pdfUrl={documentState.pdfUrl}
           title={documentTitle}
-          onClose={() => navigate("/files-center", { replace: true })}
+          onClose={() => window.close()}
           onSave={() => void handleSave()}
         />
       }

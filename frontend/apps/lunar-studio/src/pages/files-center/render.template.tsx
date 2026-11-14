@@ -14,7 +14,7 @@ export const tableColumns = (params: {
       <div
         className="task-id"
         title={id}
-        onClick={() => handleNavigate("/" + record.type, record.id)}
+        onClick={() => handleNavigate("/human-loop", record.id)}
       >
         {id}
       </div>
@@ -39,13 +39,6 @@ export const tableColumns = (params: {
     ),
     action: (_: unknown, record: DataType) => (
       <div className="action-icons flex">
-        <WtTooltip content="View">
-          <WtIcon
-            name="remove_red_eye"
-            size="20px"
-            onClick={() => handleNavigate("/" + record.type, record.id)}
-          ></WtIcon>
-        </WtTooltip>
         <WtTooltip content="Human Loop">
           <WtIcon
             name="dashboard"

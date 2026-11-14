@@ -6,6 +6,9 @@ lunar-agent 的 Python 编排服务，使用 **uv** 独立管理依赖、锁文�
 
 ## 启动与配置
 
+首次开发先在仓库根目录运行 `uv run --locked scripts/setup.py`，统一安装依赖与提交钩子。
+以下命令用于单独同步和启动本服务：
+
 ```powershell
 cd services/orchestrator
 uv sync --locked
