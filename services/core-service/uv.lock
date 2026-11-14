@@ -628,7 +628,7 @@ wheels = [
 ]
 
 [[package]]
-name = "wukong-redline-core-service"
+name = "lunar-agent-core-service"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

@@ -61,7 +61,7 @@ def create_app(
             finally:
                 await app.state.uploads.close()
 
-    app = FastAPI(title="Redline Orchestrator", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="lunar-agent Orchestrator", version=__version__, lifespan=lifespan)
     app.add_middleware(RequestSizeLimit)
     app.add_middleware(
         CORSMiddleware,

@@ -11,7 +11,7 @@ def test_disabled_health_configuration_and_migration_boundary(tmp_path, contract
     app = create_app(Settings(_env_file=None, retrieval_provider="none", data_dir=unused))
     with TestClient(app) as client:
         health = client.get("/health").json()
-        assert health["service"] == "wukong-redline-orchestrator"
+        assert health["service"] == "lunar-agent-orchestrator"
         assert health["retrieval"] == "unconfigured" and health["chatAvailable"] is False
         unavailable = client.post("/api/ai-editor/retrieval/index", json=contract["indexRequest"])
         assert unavailable.status_code == 503

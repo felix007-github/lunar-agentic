@@ -1,15 +1,21 @@
 # Lunar Editor SourceUnit 迁移进度
 
+> 2026-11-03 核对：本文保留 2026-08-14 的 14 项 SourceUnit 迁移记录，不再表示
+> 当前包布局或全量测试结果。基础引擎现位于 lunar-editor-core，公式/表格扩展位于
+> lunar-editor-react，Review/AI/页码位于 App。当前实现见[完整数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> 当前回归、局部范围回退、Review 和父索引优化见[性能说明](LUNAR_SOURCE_PERFORMANCE.md)。
+> 下方旧 Stencil 命令和 64 层 node overlay 均是阶段记录，不能照作当前实现。
+
 ## Goal
 
-将 `wt-lunar-editor` 从字符级 SourceMap 双向编译逐步迁移为 SourceUnit 局部序列化：未编辑单元保留原始 HTML，被编辑单元按确定性 HTML 规则规范化输出。
+将 Lunar 编辑器（当时的 `wt-lunar-editor`）从字符级 SourceMap 双向编译逐步迁移为 SourceUnit 局部序列化：未编辑单元保留原始 HTML，被编辑单元按确定性 HTML 规则规范化输出。
 
-## Current State
+## 迁移范围状态（历史）
 
 | 区域 | 状态 | 完成度 | 说明 |
 |---|---|---:|---|
 | 设计契约 | 已确认 | 100% | 用户已接受被编辑单元的属性引号、空格和实体写法规范化。 |
-| 迁移基线 | 已完成 | 100% | 当前 11 个测试套件、116 个测试、TypeScript 类型检查及 Stencil production build 通过。 |
+| 迁移基线 | 已完成 | 100% | 当时 11 个测试套件、116 个测试、TypeScript 类型检查及 Stencil production build 通过。 |
 | 段落/标题 SourceUnit | 已完成 | 100% | 单块识别、canonical subtree、邻块保真、Undo/Redo 和安全回退已通过。 |
 | 容器/特殊节点归属 | 已完成 | 100% | `li`、`td`、`th`、Math atom 已迁移；review、preserved、page marker 的专用归属已验证。 |
 | 字符级旧链路移除 | 已完成 | 100% | Text Compiler、projection changes 与 SourceTextPiece 生产模型均已删除。 |
@@ -24,18 +30,15 @@
 
 ## Recovery Entry Points
 
-后续继续本迁移时按以下顺序恢复：
+迁移范围已经完成；后续问题按当前实现定位，不重新启动旧任务板：
 
-1. 阅读本文件，确认 `Active Slice` 和最新测试证据。
-2. 打开 `outputs/lunar-editor-source-unit-migration/task-board.xlsx`，从第一个 `In Progress` 任务继续。
-3. 检查当前 goal 和 `git status --short --ignored`，保护与本迁移无关的用户改动。
-4. 运行 `pnpm exec stencil test -- --spec --runInBand` 和 `pnpm run typecheck` 确认基线。
-5. 重点阅读：
-   - `core/source/compile-transaction.ts`
-   - `core/source/structural-compiler.ts`
-   - `core/source/source-map.ts`
-   - `core/source/source-map-plugin.ts`
-   - `core/schema/index.ts`
+1. 阅读数据流和性能文档，确认当前已解决项、设计保留与未解决问题。
+2. `docs/archive/lunar-editor-source-unit-migration/task-board.xlsx` 只作为原阶段辅助记录。
+3. 检查 `git status --short`，保护无关修改。
+4. 在本仓库 `frontend` 运行 `pnpm --filter lunar-studio test:editor`；core 包内测试在
+   web-components 仓库运行。类型/构建入口见[文档导航](README.md)。
+5. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
+   `frontend/apps/lunar-studio/src/editor/runtime/source/`，业务集成回归在 `frontend/apps/lunar-studio/src/editor/__tests__/`。
 
 ## Architecture Slice Map
 
@@ -156,7 +159,7 @@ flowchart LR
   4. Undo/Redo 同时恢复 PM 与 SourceDocument。
   5. 聚焦测试、完整 spec 和类型检查通过。
 
-## Latest Findings
+## 迁移阶段发现（历史）
 
 | Finding | Evidence | Decision |
 |---|---|---|
@@ -229,15 +232,15 @@ flowchart LR
 | 2026-08-14 | `pnpm run typecheck` | Pass | 列表 generated paragraph 修复后 `tsc -p tsconfig.json --noEmit`。 |
 | 2026-08-14 | `pnpm run build:stencil` | Pass | 列表 generated paragraph 修复后 Stencil production build finished。 |
 
-## Open Risks
+## 迁移后的风险与当前边界
 
 | Risk | Mitigation | Status |
 |---|---|---|
 | 浏览器 `innerHTML` 在环境间存在细微序列化差异。 | 由 schema serializer 产生确定性 HTML，再经 parse5 构建 SourceDocument。 | Open |
 | 修改单元内部的 sourceKey 变化可能影响选区和 review。 | 单元根 key 保持稳定；P1/P2 测试内联元素、选区、Undo/Redo。 | Open |
 | 新旧编译路径并存可能造成双重编译。 | SourceUnit compiler 成功后立即返回；旧路径只作 unsupported 回退。 | Open |
-| Source Range Fallback 会重投影完整 SourceDocument。 | 只允许单 exact span 的稀有 source-only/review 场景；300 段合成基准已覆盖，普通输入保持 SourceUnit overlay 快路径。 | Open |
-| 合成基准不能替代真实产品负载。 | 后续用真实法律 HTML 在目标浏览器测量解析、IME、粘贴、Accept/Reject、模式切换、导出与 heap snapshot，并据此确定 history depth。 | Open |
+| 源码范围回退的投影成本。 | 2026-11-03 已支持带解析上下文的 block 局部校验和增量映射；缺少可靠局部边界时仍完整校验。 | 常规局部路径已解决；完整兜底为设计保留 |
+| 合成基准不能替代真实产品负载。 | 真实法律 HTML 的解析、IME、粘贴、Accept/Reject、模式切换、导出和堆占用仍需浏览器测量。Rich 历史已由 ProseMirror 按默认 depth=100 管理；待验证的是自定义 Source 历史载荷，而非补做历史淘汰机制。 | 待性能验证 |
 
 ## Update Policy
 

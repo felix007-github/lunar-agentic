@@ -8,6 +8,11 @@
 匹配仍按 UTF-16 code unit 和 JavaScript `indexOf` 等价语义执行，不使用 Python
 字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/orchestrator/README.md)。
 
+> 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
+> `frontend/apps/lunar-studio/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> 验证命令与历史记录口径见[文档索引](README.md)。
+
 ## 1. 目标
 
 在不扩大模型源码权限的前提下，支持无选区指令中的“把 X 替换为 Y”。直接字面量替换默认作用于全文所有精确匹配，不要求用户额外说“全文”“所有”或“全部”。一次请求生成一个可预览、可整体接受/拒绝、可一次 Undo/Redo 的原子批量修改。

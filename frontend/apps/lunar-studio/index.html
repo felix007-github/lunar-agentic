@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>lunar-agent</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.png" />
+    <link rel="stylesheet" href="/setup.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script type="module" src="/setup.js"></script>
+  </head>
+  <body>
+    <div id="lunar-agent-app">
+      <!-- React replaces this static screen; Suspense keeps the same loading UI. -->
+      <div id="lunar-agent-startup" class="app-startup" role="status" aria-live="polite" aria-busy="true">
+        <div class="app-startup__spinner" aria-hidden="true">
+          <div class="app-startup__orbit"><span></span></div>
+          <div class="app-startup__orbit app-startup__orbit--two"><span></span></div>
+          <div class="app-startup__core"></div>
+        </div>
+        <p class="app-startup__message">Loading resources, please wait...</p>
+        <a class="app-startup__retry" href="" hidden>Reload</a>
+        <noscript>
+          <style>
+            .app-startup__spinner, .app-startup__message { display: none; }
+          </style>
+          <p>JavaScript is required to open lunar-agent. Please enable it and reload.</p>
+        </noscript>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

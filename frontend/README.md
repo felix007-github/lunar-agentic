@@ -1,78 +1,76 @@
-# Frontend Workspace
+# lunar-agent Frontend
 
-The frontend is a pnpm/Turborepo workspace containing the Redline review
-application and its reusable web-component packages.
+lunar-agent 的 React/Vite 应用位于 `apps/lunar-studio/`。通用组件与 Lunar 编辑器从 npm 安装，
+源码和发布工作统一在 [web-components](https://github.com/felix007-github/web-components) 维护。
+本仓库不再保留组件副本、Stencil 构建、编辑器 watch 脚本、Turbo 或 Changesets。
 
-## Packages
+## 目录与依赖
 
 ```text
 frontend/
-|-- app/                       React review application
-`-- packages/
-    `-- html-editor/           CodeMirror/ProseMirror HTML editor components
+|-- apps/
+|   `-- lunar-studio/             lunar-agent 页面、Assistant 与业务编辑扩展
+|-- package.json                 应用命令入口
+|-- pnpm-workspace.yaml          apps 工作区、测试依赖目录与安装策略
+|-- pnpm-lock.yaml               npm 包版本与完整性锁定
+`-- LUNAR_EDITOR_DATA_FLOW.md     编辑器数据流说明
 ```
 
-The application consumes `@lpcp/html-editor` through a workspace dependency and
-`@mache-hangar/components` from npm. The generated React wrappers for
-`@lpcp/html-editor` load compiled Stencil custom elements from
-`packages/html-editor/dist`, so editor development requires the Stencil watch
-task to remain active.
+| npm 包 | 当前固定版本 | 用途 |
+|---|---|---|
+| `@mache-hangar/components` | `0.1.4` | UI Web Components 与 React 适配 |
+| `@mache-hangar/lunar-editor-core` | `0.0.1` | Source、Schema、编译、历史及扩展契约 |
+| `@mache-hangar/lunar-editor-react` | `0.0.1` | React 编辑器及可选公式/表格扩展 |
 
-## Requirements
+图标实现随 components 发布产物提供，应用不重复安装 icons 源码。
+App 的 `@stencil/core` 开发依赖满足已发布 React 适配层的 peer 要求，不运行本地 Stencil 构建。
+React 组件自行按需注册，应用不再调用全量 loader；Vite 排除该 UI 包的依赖预编译，
+保留 Logo 相对模块的图片路径。开发与生产页面均已验证 Logo 和图标加载正常。
 
-- Node.js 20 or newer.
-- pnpm 11.1.3 (the workspace-pinned package manager).
-- Redline backend running at `http://127.0.0.1:8000` for API-backed pages.
+组件库已发布新的样式入口，应用统一从 `@mache-hangar/components/styles.css` 引入，
+不依赖包内部的输出目录名称。图标已随该版本的组件构建产物提供，无需在 App 重复声明依赖。
+ProseMirror 依赖由 core 管理，业务插件从 `@mache-hangar/lunar-editor-core/pm` 导入；
+MathLive 由可选公式扩展管理。lunar-agent 的修订、引文、PDF 页码和 AI 规则仍在
+`apps/lunar-studio/src/editor`，不移入通用包。
 
-## Development
+## 启动
 
-Install dependencies once:
+需要 Node.js `^20.19.0 || >=22.12.0` 和 pnpm `11.1.3`。
+在 `frontend` 执行：
 
 ```bash
-pnpm install
-```
-
-Start all workspace development tasks:
-
-```bash
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-For focused editor/application work, run these in separate terminals:
+应用地址为 `http://localhost:5000`。npm 包已包含 JS、声明、样式和字体，
+首次启动无需构建通用组件或编辑器。API 页面还需要 Core（8000）和 Orchestrator（8001）。
 
-```bash
-pnpm dev:html-editor
-pnpm dev:app
-```
-
-The application is served at `http://localhost:5000`.
-
-`pnpm dev:app` by itself starts only Vite. It does not watch html-editor source
-changes, and the application may continue using stale files under
-`packages/html-editor/dist`.
-
-## Common Commands
+## 构建与检查
 
 ```bash
 pnpm build
 pnpm typecheck
-pnpm test
 pnpm lint
-pnpm clean
+pnpm test
+pnpm preview
 ```
 
-Package-scoped commands are also available:
+`pnpm dev:app` 和 `pnpm build:app` 保留为应用命令别名。
+编辑器集成测试直接加载 npm 的 CJS 产物，不映射到本地组件源码。
+已知测试基线及验证边界见[项目导航](../docs/README.md)。
 
-```bash
-pnpm dev:html-editor
-pnpm dev:app
-pnpm build:html-editor
-pnpm build:app
-```
+修改通用包时，在 web-components 仓库开发、测试和发布，再在
+[apps/lunar-studio/package.json](apps/lunar-studio/package.json) 更新明确版本并提交对应锁文件。
+本项目的 pre-commit 继续检查 App ESLint 和 TypeScript。
 
-## Documentation
+## 文档
 
-- [Review application](app/README.md)
-- [HTML editor package](packages/html-editor/README.md)
-- [Orchestrator: Python chat, editing and retrieval service](../services/orchestrator/README.md)
-- [Core: review cases, files and chat persistence](../services/core-service/README.md)
+- [项目说明导航](../docs/README.md)
+- [HTML、事务、历史与导出的完整数据流](LUNAR_EDITOR_DATA_FLOW.md)
+- [应用运行说明](apps/lunar-studio/README.md)
+- [lunar-agent 编辑扩展](apps/lunar-studio/src/editor/README.md)
+- [通用编辑内核](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-core)
+- [通用 React 编辑器](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-react)
+- [Orchestrator](../services/orchestrator/README.md)
+- [Core Service](../services/core-service/README.md)

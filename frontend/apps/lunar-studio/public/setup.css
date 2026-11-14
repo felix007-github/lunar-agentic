@@ -1,0 +1,174 @@
+.app-startup {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #fff;
+  color: #1d2939;
+  text-align: center;
+}
+
+#lunar-agent-app .app-startup,
+#lunar-agent-app .app-startup * {
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif !important;
+}
+
+.app-startup__spinner {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  box-sizing: border-box;
+  perspective: 600px;
+  transform-style: preserve-3d;
+}
+
+.app-startup__spinner::before {
+  position: absolute;
+  inset: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(96 124 242 / 18%), transparent 70%);
+  content: "";
+}
+
+.app-startup__orbit {
+  --orbit-color: 66 94 242;
+  --orbit-speed: 2s;
+
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  transform: rotateZ(-32deg) rotateX(58deg);
+  transform-style: preserve-3d;
+}
+
+.app-startup__orbit--two {
+  --orbit-color: 124 77 220;
+  --orbit-speed: 2.8s;
+
+  transform: rotateZ(38deg) rotateX(58deg);
+}
+
+.app-startup__orbit::before {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgb(var(--orbit-color) / 32%);
+  border-radius: inherit;
+  content: "";
+}
+
+.app-startup__orbit > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  animation: app-startup-spin var(--orbit-speed) linear infinite;
+}
+
+.app-startup__orbit > span::before {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from 0deg,
+    transparent 45deg,
+    rgb(var(--orbit-color) / 32%) 160deg,
+    rgb(var(--orbit-color) / 100%) 340deg,
+    transparent 360deg
+  );
+  content: "";
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2px)
+  );
+}
+
+.app-startup__orbit > span::after {
+  position: absolute;
+  top: -4px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--orbit-color));
+  box-shadow:
+    0 0 0 3px rgb(var(--orbit-color) / 12%),
+    0 0 12px rgb(var(--orbit-color) / 45%);
+  content: "";
+}
+
+.app-startup__core {
+  position: absolute;
+  inset: 60px;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 25%, rgb(255 255 255 / 70%), transparent 60%),
+    linear-gradient(140deg, #719aff, #6254dc);
+  box-shadow:
+    0 0 0 6px rgb(96 124 242 / 8%),
+    0 4px 18px rgb(86 98 216 / 30%);
+  animation: app-startup-pulse 1.8s ease-in-out infinite;
+}
+
+.app-startup__message {
+  margin: 0;
+  color: #475569;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+}
+
+.app-startup__retry {
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: #425ef2;
+  color: #fff;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.app-startup__retry:focus-visible {
+  outline: 2px solid #425ef2;
+  outline-offset: 3px;
+}
+
+.app-startup--error .app-startup__spinner {
+  display: none;
+}
+
+@keyframes app-startup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes app-startup-pulse {
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-startup__orbit > span,
+  .app-startup__core {
+    animation: none;
+  }
+}

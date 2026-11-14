@@ -6,6 +6,10 @@
 > TypeScript 服务测试是阶段历史；当前后端验证使用 uv/pytest，见
 > [Orchestrator README](../services/orchestrator/README.md)。
 
+2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
+AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
+阶段语境；[文档索引](README.md)列出当前命令、已知失败和待迁移的浏览器 harness。
+
 ## Goal
 
 在保持 SourceDocument 单一权威、AI 坐标不可信和可逆历史的前提下，让聊天指令能够安全替换跨越多个段落的连续可见文本。
@@ -28,10 +32,10 @@
 
 ## Recovery Entry Points
 
-1. 阅读本文档和 `frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/README.md`。
-2. 打开 `outputs/lunar-ai-cross-paragraph/task-board.xlsx`，从第一个 `In Progress` 任务继续。
+1. 阅读本文档和 `frontend/apps/lunar-studio/src/editor/plugins/ai/README.md`。
+2. 原阶段已完成；`docs/archive/lunar-ai-cross-paragraph/task-board.xlsx` 只作历史参考，不重新启动旧任务板。
 3. 运行 `git status --short --ignored`，保留用户现有 P0/P1/P2 修改。
-4. 重点检查 `context-builder.ts`、`protocol.ts`、`proposal-validator.ts`、`proposal-compiler.ts` 和 Orchestrator 的 `schemas/contracts.py`、`schemas/contracts/`、`services/gateway/operations.py`。
+4. 前端重点检查 `frontend/apps/lunar-studio/src/editor/plugins/ai/` 下的 context/protocol/validator/compiler；服务端检查 `services/orchestrator/src/orchestrator/schemas/` 和 `services/orchestrator/src/orchestrator/services/gateway/operations.py`。
 5. focused tests 通过后再运行编辑器、Orchestrator 和 app transport 回归；旧页面 E2E 需更新到当前页面后再运行。
 
 ## Architecture Slice Map
@@ -88,7 +92,7 @@ flowchart LR
 | 法律正文的定义条目大量使用 `ul > li`，PM 在 `li` 内生成容器 `p` | 页面 `008ea96ea08a4711b087b0d0cf46aa41` 的真实选区 | 将同级 `li` 纳入安全文本块；仍拒绝跨列表层级与表格 |
 | Vite 的 HMR 长连接会让 `networkidle0` 永不稳定 | 浏览器 E2E 首轮导航超时 | 以 DOM 加载 + ProseMirror 投影内容作为业务就绪条件 |
 
-## Latest Test Evidence
+## Latest Test Evidence（历史）
 
 | Command | Status | Evidence |
 |---|---|---|

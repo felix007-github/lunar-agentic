@@ -923,7 +923,7 @@ wheels = [
 ]
 
 [[package]]
-name = "wukong-redline-orchestrator"
+name = "lunar-agent-orchestrator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

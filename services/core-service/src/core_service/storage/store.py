@@ -3,7 +3,7 @@
 Layout under ``data_dir``::
 
     files/<sha256>      raw file bytes
-    redline.db          sqlite: tables `files`, `review_cases`, `chat_messages`
+    lunar-agent.db          sqlite: tables `files`, `review_cases`, `chat_messages`
 
 A fresh sqlite connection is opened per operation so the store is safe to use
 from FastAPI's threadpool without sharing connections across threads.
@@ -130,7 +130,7 @@ class Store:
     def __init__(self, data_dir: str | Path) -> None:
         self.data_dir = Path(data_dir)
         self.files_dir = self.data_dir / "files"
-        self.db_path = self.data_dir / "redline.db"
+        self.db_path = self.data_dir / "lunar-agent.db"
         self.files_dir.mkdir(parents=True, exist_ok=True)
         self._init_db()
 

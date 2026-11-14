@@ -10,6 +10,10 @@
 > 本文测试数字保留为 P4 历史证据；当前配置与验证见
 > [Orchestrator README](../services/orchestrator/README.md)。
 
+2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
+AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
+阶段语境；[文档索引](README.md)列出当前命令、已知失败和待迁移的浏览器 harness。
+
 ## 目标
 
 实现“有选区锁定选区、无选区从全文智能定位”的安全 AI 编辑闭环，同时维持 SourceDocument 单一权威和编辑器最终校验。
@@ -21,9 +25,9 @@
 ## 恢复工作入口
 
 1. 阅读 `docs/LUNAR_AI_SMART_CONTEXT_RFC.md`。
-2. 打开 `outputs/lunar-ai-smart-context/task-board.xlsx`，从第一个 `In Progress` 任务继续。
+2. P4 已完成；`docs/archive/lunar-ai-smart-context/task-board.xlsx` 只保留历史证据，后续问题按[当前实现入口](README.md)定位。
 3. 运行 `git status --short`，保留工作区中已经完成的 P0-P3 修改。
-4. 重点入口：编辑器 `core/ai/context-builder.ts`、共享 `protocol.ts`、前端 `components/Assistant/chat/Assistant.tsx`，以及 Orchestrator 的 `services/gateway/prompts.py`、`provider.py` 与 `operations.py`。
+4. 编辑器入口为 `frontend/apps/lunar-studio/src/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts`；聊天入口为 `frontend/apps/lunar-studio/src/components/Assistant/chat/Assistant.tsx`。服务入口为 `services/orchestrator/src/orchestrator/services/gateway/` 的 `prompts.py`、`provider.py` 与 `operations.py`。
 5. 先跑 focused tests，再跑编辑器、Orchestrator 和前端应用回归。旧页面浏览器 harness 需迁移，不能直接照搬下方历史 E2E 结果。
 
 ## 阶段计划
@@ -54,7 +58,7 @@
 | 歧义返回 message | 未唯一定位时不应生成可应用 proposal |
 | 超预算只加入完整 candidate | 截断文本无法与可信 target 严格对应 |
 
-## 测试证据
+## 测试证据（历史）
 
 | 命令 | 状态 | 证据 |
 |---|---|---|
@@ -65,7 +69,7 @@
 | `pnpm exec tsc -b --pretty false && pnpm test:unit`（app-tool） | 通过 | 页面 TypeScript 通过；transport/history 9/9 |
 | `pnpm test:e2e:ai`（app-tool） | 通过 | Chromium 覆盖无选区全文候选 → 预览 → 接受 → SourceDocument HTML |
 | `git diff --check` | 通过 | 无空白错误；仅有仓库既有的 Windows 行尾提示 |
-| `outputs/lunar-ai-smart-context/task-board.xlsx` | 通过 | Summary/Tasks/Evidence/Risks 四个 sheet 已完成渲染检查，公式无错误 |
+| `docs/archive/lunar-ai-smart-context/task-board.xlsx` | 通过 | Summary/Tasks/Evidence/Risks 四个 sheet 已完成渲染检查，公式无错误 |
 
 ## 风险
 

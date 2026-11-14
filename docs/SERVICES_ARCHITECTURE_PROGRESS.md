@@ -5,6 +5,14 @@
 > 原 Node 目录现已删除。迁移实现、当前配置及资源限制见新服务 README。
 > 下文的 14 个服务拆分任务和旧测试数字是阶段历史，不表示仍存在 Node 运行时。
 
+## 前端集成现状（2026-11-14）
+
+编辑引擎通过 npm 包 `@mache-hangar/lunar-editor-core`、`@mache-hangar/lunar-editor-react`
+及本地 `frontend/apps/lunar-studio/src/editor` 分为三层。通用源码在 web-components 仓库维护。
+AI 协议、上下文、预览和 Review 编译在 App，
+不会由服务端或基础包另行维护 SourceDocument。当前数据流和验证入口见
+[数据流说明](../frontend/LUNAR_EDITOR_DATA_FLOW.md)、[文档索引](README.md)。
+
 ## 当前运行基线（2026-10-31）
 
 - Core：`services/core-service`，Python / FastAPI / uv，端口 8000；保存文件、审核案例与聊天记录。
@@ -56,7 +64,7 @@
 
 ## 恢复工作入口
 
-1. 阅读本文档及 `outputs/services-architecture/task-board.xlsx`。
+1. 阅读本文档及 `docs/archive/services-architecture/task-board.xlsx`。
 2. 在仓库根目录运行 `git status --short`，保留无关的前端修改。
 3. `AI-007` 的原验收已完成。如需复验，启动已配置的 Orchestrator 并在
    `/human-loop/:id` 执行真实编辑；Gateway 凭据只允许存在于运行时，严禁将
@@ -67,7 +75,7 @@
 5. `OPS-001` 仅作为未来待办。部署与生产集成不在当前验收范围内，不应降低
    当前进度。
 6. Core 命令在 `services/core-service` 中验证，AI 命令在
-   `services/orchestrator` 中验证，前端命令在 `frontend/app` 中验证。
+   `services/orchestrator` 中验证，前端命令在 `frontend/apps/lunar-studio` 中验证。
 7. AI 服务相对于 SourceDocument 必须保持无状态。它可以接收对话历史，但每个
    编辑提案都必须由 Lunar 校验。
 
@@ -167,7 +175,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 
 | 发现 | 证据 | 决策 |
 | --- | --- | --- |
-| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `wukong-redline-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
+| Python 不接受 npm 风格的 scoped 包名 | 初次 `uv sync` 构建失败 | 发行包使用 `lunar-agent-core-service`，导入包使用 `core_service`，CLI 使用 `core` |
 | Core 数据完整迁移 | 迁移时前后盘点 | 迁移时有 35 个文件、18,146,105 字节保存在 `services/core-service/data`；这是历史证据，不是当前可变数据盘点 |
 | 前端已支持可配置的 AI HTTP 端点 | `VITE_AI_EDITOR_ENDPOINT` transport | 在 AI 服务中实现 `/api/ai-editor/chat` |
 | 公司 Gateway 提供兼容 OpenAI 接口的模型边界 | 转换项目的 LiteLLM/AI Gateway 模式 | 原 Node 实现使用官方 SDK；当前 Orchestrator 使用原生 httpx 适配，保持 Provider 边界 |
@@ -186,7 +194,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 
 | 命令 | 状态 | 证据 |
 | --- | --- | --- |
-| `uv sync` | 通过 | 从迁移后的源码构建并安装 `wukong-redline-core-service` |
+| `uv sync` | 通过 | 从迁移后的源码构建并安装 `lunar-agent-core-service` |
 | Core 入口点元数据检查 | 通过 | `core -> core_service.__main__:main` |
 | `uv run pytest` | 通过 | 26 个测试通过；出现一条上游 Starlette/httpx 弃用警告 |
 | `uv run ruff check .` | 通过 | 所有检查通过 |

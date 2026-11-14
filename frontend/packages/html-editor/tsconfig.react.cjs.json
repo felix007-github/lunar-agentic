@@ -1,8 +1,0 @@
-{
-  "extends": "./tsconfig.react.json",
-  "compilerOptions": {
-    "module": "CommonJS",
-    "declaration": false,
-    "outDir": "./output/react-cjs"
-  }
-}

@@ -1,25 +1,15 @@
 {
-  "name": "lpcp-web-tool",
+  "name": "lunar-agentic-frontend",
   "version": "0.1.0",
+  "private": true,
   "packageManager": "pnpm@11.1.3",
   "scripts": {
-    "dev": "turbo run dev",
-    "dev:app": "turbo run dev --filter=app",
-    "dev:html-editor": "turbo run dev --filter=@lpcp/html-editor",
-    "build": "turbo run build",
-    "build:app": "turbo run build --filter=app",
-    "build:html-editor": "turbo run build --filter=@lpcp/html-editor",
-    "test": "turbo run test",
-    "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
-    "clean": "turbo run clean",
-    "changeset": "changeset",
-    "release": "changeset version && turbo run build && changeset publish",
+    "dev:lunar-studio": "pnpm --dir apps/lunar-studio dev",
+    "build:lunar-studio": "pnpm --dir apps/lunar-studio build",
+    "test": "pnpm --dir apps/lunar-studio test",
+    "lint": "pnpm --dir apps/lunar-studio lint",
+    "typecheck": "pnpm --dir apps/lunar-studio typecheck",
+    "preview": "pnpm --dir apps/lunar-studio preview",
     "preinstall": "npx only-allow pnpm"
-  },
-  "devDependencies": {
-    "@changesets/cli": "^2.29.6",
-    "turbo": "^2.9.14",
-    "typescript": "catalog:"
   }
 }

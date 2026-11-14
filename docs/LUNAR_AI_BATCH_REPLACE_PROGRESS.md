@@ -6,6 +6,10 @@
 > `pnpm` 服务测试及旧页面 E2E 是原阶段证据；当前运行和验证入口见
 > [Orchestrator README](../services/orchestrator/README.md)。
 
+2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
+AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
+阶段语境；[文档索引](README.md)列出当前命令、已知失败和待迁移的浏览器 harness。
+
 ## Goal
 
 实现无选区、完整全文候选上的安全字面量批量替换，并复用现有多 operation Proposal、Preview、SourceMutationStep 和 Undo/Redo 链路。
@@ -17,10 +21,10 @@
 ## Recovery Entry Points
 
 1. 阅读 `docs/LUNAR_AI_BATCH_REPLACE_RFC.md`。
-2. 检查 `services/orchestrator/src/orchestrator/schemas/contracts/model_output.json`、`services/gateway/prompts.py` 和 `services/gateway/operations.py`。
-3. 前端入口为 `frontend/app/src/components/Assistant/ai/transport.ts`。旧 `ai-editor-e2e.mjs` 仍访问已删除页面，需迁移后再作为浏览器验证。
+2. 检查 `services/orchestrator/src/orchestrator/schemas/contracts/model_output.json`、`services/orchestrator/src/orchestrator/services/gateway/prompts.py` 和 `services/orchestrator/src/orchestrator/services/gateway/operations.py`。
+3. 前端入口为 `frontend/apps/lunar-studio/src/components/Assistant/ai/transport.ts`。旧 `ai-editor-e2e.mjs` 仍访问已删除页面，需迁移后再作为浏览器验证。
 4. 运行 `git status --short`，保留工作区中不属于 P5 的已有修改。
-5. 完成 focused tests 后再运行 html-editor、Orchestrator 和前端应用回归；后端使用 `uv run --locked pytest -q`。
+5. 完成定向测试后再运行 core、共享 React、App 编辑集成和 Orchestrator 的受影响回归；后端使用 `uv run --locked pytest -q`。
 
 ## Phase Plan
 
@@ -65,7 +69,7 @@ flowchart LR
 | 批量修改无法整体撤销 | 复用一个 Proposal + 一个 SourceMutationBatch | Mitigated |
 | `app-tool` 全仓 lint 基线未清零 | P5 两个改动文件定向 ESLint 通过；全仓仍有 10 个本阶段外既有错误，单独治理 | Existing debt |
 
-## Latest Test Evidence
+## Latest Test Evidence（历史）
 
 | Gate | Result | Evidence |
 | --- | --- | --- |
@@ -81,7 +85,7 @@ flowchart LR
 
 ## Delivered Artifact
 
-- `outputs/lunar-ai-batch-replace/task-board.xlsx`：Summary、Tasks、Evidence、Risks 四张工作表，公式汇总完成率与测试门禁。
+- `docs/archive/lunar-ai-batch-replace/task-board.xlsx`：Summary、Tasks、Evidence、Risks 四张工作表，公式汇总完成率与测试门禁。
 
 ## Update Policy
 

@@ -1,10 +1,16 @@
-# Redline Core Service
+# lunar-agent Core Service
 
-The backend is the FastAPI service for Redline review cases. It stores uploaded
+The backend is the FastAPI service for lunar-agent review cases. It stores uploaded
 PDF/HTML files, pairs them into review cases, serves their content, and persists
 reviewed HTML updates and document chat history.
 
 It does not currently execute the external PDF-to-HTML conversion critic.
+
+Current architecture and runnable verification entry points are linked from the
+[project documentation index](../../docs/README.md). Browser lunar-editor-core is a
+TypeScript package, distinct from this Core Service: it owns the live edit
+projection, while this service persists the HTML only when the page saves it.
+Accepting an AI proposal is not itself a file save.
 
 ## Stack
 
@@ -130,11 +136,12 @@ Default storage layout:
 
 ```text
 services/core-service/data/
-|-- files/<sha256>       Stored file bytes
-`-- redline.db           SQLite files, review_cases and chat_messages
+`-- files/<sha256>       Stored file bytes
 ```
 
-`data/` is gitignored. Override the location with `DATA_DIR`.
+The service also maintains a SQLite database directly in `data/`, containing
+the `files`, `review_cases`, and `chat_messages` tables. `data/` is gitignored.
+Override the location with `DATA_DIR`.
 
 ## Reclaim Historical Orphan Files
 

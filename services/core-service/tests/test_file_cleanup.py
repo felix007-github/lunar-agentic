@@ -212,7 +212,7 @@ def test_cleanup_cli_is_dry_run_until_apply(tmp_path: Path, capsys: pytest.Captu
 
 
 def test_existing_database_migrates_without_losing_files(tmp_path: Path) -> None:
-    with closing(sqlite3.connect(tmp_path / "redline.db")) as conn, conn:
+    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn, conn:
         conn.execute(
             "CREATE TABLE files (id TEXT PRIMARY KEY, filename TEXT NOT NULL, "
             "content_type TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL)"

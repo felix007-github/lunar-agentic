@@ -12,6 +12,10 @@
 > 见 [Orchestrator README](../services/orchestrator/README.md)。迁移时真实 Gateway 与检索
 > API smoke 已通过，完整真实检索到编辑的浏览器验收仍不能由这些 API 结果代替。
 
+2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
+AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
+阶段语境；[文档索引](README.md)列出当前命令、已知失败和待迁移的浏览器 harness。
+
 ## 目标
 
 用完整文档检索目录、BM25 与多语言 Qdrant 向量检索替代大文档的前缀候选定位，同时保持 Lunar 的 Source 权威和 Proposal 安全边界。
@@ -35,11 +39,11 @@
 ## 恢复工作入口
 
 1. 阅读 `docs/LUNAR_AI_HYBRID_RETRIEVAL_RFC.md`。
-2. 打开 `outputs/lunar-ai-hybrid-retrieval/task-board.xlsx`。
+2. 原阶段任务板 `docs/archive/lunar-ai-hybrid-retrieval/task-board.xlsx` 仅作历史参考；当前实现与验证入口见[文档索引](README.md)。
 3. 运行 `git status --short`，保留用户或其他任务的修改。
-4. Editor 入口：`core/ai/context-builder.ts`、`protocol.ts`、`wt-lunar-editor.tsx`。
-5. Service 入口：`services/orchestrator/src/orchestrator/app.py`、`core/config.py`、`services/retrieval.py` 和 `infrastructure/`。
-6. Frontend 入口：`frontend/app/src/components/Assistant/chat/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
+4. Editor 入口：`frontend/apps/lunar-studio/src/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts` 和 `frontend/apps/lunar-studio/src/editor/runtime/controllers/lunar-editor-controller.ts`。
+5. Service 入口：`services/orchestrator/src/orchestrator/app.py`、`core/config.py`、`services/orchestrator/src/orchestrator/services/retrieval.py` 和服务内 `infrastructure/`。
+6. Frontend 入口：`frontend/apps/lunar-studio/src/components/Assistant/chat/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
 7. 先运行 focused tests；用户要求不要在每次小改后运行完整 build。
 8. 真实联调需独立准备 Embedding 与 Qdrant，在 Orchestrator `.env` 配置端点；使用
    远程 loopback 服务时先建立 SSH 隧道。然后在 `services/orchestrator` 运行

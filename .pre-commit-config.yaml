@@ -11,52 +11,56 @@ repos:
       - id: check-merge-conflict
       - id: check-yaml
       - id: end-of-file-fixer
-        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
+        exclude: ^docs/archive/
       - id: mixed-line-ending
         args: [--fix=no]
-        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
+        exclude: ^docs/archive/
       - id: trailing-whitespace
-        exclude: ^(?:outputs/|frontend/packages/html-editor/output/)
+        exclude: ^docs/archive/
 
   - repo: local
     hooks:
       - id: core-service-ruff
         name: core service · ruff check
-        entry: uv run --project services/core-service ruff check --config services/core-service/pyproject.toml
+        entry: uv run --directory services/core-service ruff check .
         language: system
         files: ^services/core-service/.*\.py$
         types: [python]
+        pass_filenames: false
 
       - id: core-service-ruff-format
         name: core service · ruff format
-        entry: uv run --project services/core-service ruff format --check --config services/core-service/pyproject.toml
+        entry: uv run --directory services/core-service ruff format --check .
         language: system
         files: ^services/core-service/.*\.py$
         types: [python]
+        pass_filenames: false
 
       - id: frontend-app-eslint
         name: frontend app · eslint
         entry: node scripts/pre-commit-eslint.mjs
         language: system
-        files: ^frontend/app/.*\.[cm]?[jt]sx?$
+        files: ^frontend/apps/lunar-studio/.*\.[cm]?[jt]sx?$
 
-      - id: frontend-html-editor-typecheck
-        name: frontend html-editor · typecheck
-        entry: pnpm --dir frontend --filter @lpcp/html-editor typecheck
+      - id: frontend-app-typecheck
+        name: frontend app · typecheck
+        entry: pnpm --dir frontend/apps/lunar-studio typecheck
         language: system
-        files: ^frontend/packages/html-editor/.*\.[cm]?[jt]sx?$
+        files: ^frontend/apps/lunar-studio/.*\.[cm]?[jt]sx?$
         pass_filenames: false
 
       - id: orchestrator-ruff
         name: orchestrator · ruff check
-        entry: uv run --project services/orchestrator ruff check --config services/orchestrator/pyproject.toml
+        entry: uv run --directory services/orchestrator ruff check .
         language: system
         files: ^services/orchestrator/.*\.py$
         types: [python]
+        pass_filenames: false
 
       - id: orchestrator-ruff-format
         name: orchestrator · ruff format
-        entry: uv run --project services/orchestrator ruff format --check --config services/orchestrator/pyproject.toml
+        entry: uv run --directory services/orchestrator ruff format --check .
         language: system
         files: ^services/orchestrator/.*\.py$
         types: [python]
+        pass_filenames: false

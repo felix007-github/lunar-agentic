@@ -45,6 +45,11 @@
 
 修改 wire protocol 时，必须在同一次变更中更新 manifest、fixtures、前后端 validator 和契约测试。
 
+前端 protocol/validator/compiler 现位于 `frontend/apps/lunar-studio/src/editor/plugins/ai/`，
+不再由通用 lunar-editor-core 包承载。基础 Source、版本与历史由 core 保证，App 编译器
+通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
+在 `frontend` 可运行 `pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
+
 后端结构校验入口是 `services/orchestrator/src/orchestrator/schemas/contracts/`，
 关系校验入口是 `schemas/contracts.py`。在 `services/orchestrator` 中运行
 `uv run --locked pytest tests/contracts -q` 验证后端契约；前端继续运行其协议与

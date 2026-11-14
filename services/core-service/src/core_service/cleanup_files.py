@@ -26,8 +26,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OverflowError:
         parser.error("--older-than-hours is too large")
     data_dir = args.data_dir.expanduser().resolve()
-    if not (data_dir / "redline.db").is_file():
-        parser.error(f"No existing Redline database found in {data_dir}")
+    if not (data_dir / "lunar-agent.db").is_file():
+        parser.error(f"No existing lunar-agent database found in {data_dir}")
     report = Store(data_dir).cleanup_unreferenced_files(
         older_than=retention,
         dry_run=not args.apply,

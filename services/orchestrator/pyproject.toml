@@ -1,7 +1,7 @@
 [project]
-name = "wukong-redline-orchestrator"
+name = "lunar-agent-orchestrator"
 version = "0.1.0"
-description = "Incremental Python migration of Redline AI retrieval and orchestration"
+description = "Incremental Python migration of lunar-agent AI retrieval and orchestration"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

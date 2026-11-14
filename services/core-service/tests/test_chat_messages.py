@@ -79,7 +79,7 @@ def test_document_isolation_pagination_and_delete_cascade(client, tmp_path: Path
     assert client.delete(f"/api/review-cases/{first}").status_code == 204
     assert client.get(endpoint(first)).status_code == 404
     assert len(client.get(endpoint(second)).json()["items"]) == 5
-    with closing(sqlite3.connect(tmp_path / "redline.db")) as conn:
+    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn:
         assert (
             conn.execute(
                 "SELECT COUNT(*) FROM chat_messages WHERE review_case_id = ?", (first,)
@@ -90,7 +90,7 @@ def test_document_isolation_pagination_and_delete_cascade(client, tmp_path: Path
 
 def test_chat_table_added_to_existing_database(client, tmp_path: Path):
     case_id = new_case(client)
-    with closing(sqlite3.connect(tmp_path / "redline.db")) as conn, conn:
+    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn, conn:
         conn.execute("DROP TABLE chat_messages")
     with TestClient(create_app(data_dir=str(tmp_path))) as migrated:
         assert migrated.get(f"/api/review-cases/{case_id}").status_code == 200

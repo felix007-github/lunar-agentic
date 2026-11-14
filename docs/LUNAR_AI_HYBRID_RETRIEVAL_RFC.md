@@ -14,6 +14,11 @@ Qdrant points，完整成功后才切换发布记录。下文的运行时细节�
 [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)
 中的 `P6-007` 跟踪。当前用户能力以 canonical 能力清单为准。
 
+> 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
+> `frontend/apps/lunar-studio/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> 验证命令与历史记录口径见[文档索引](README.md)。
+
 ## 1. 目标
 
 在不改变 SourceDocument 单一权威和现有 Proposal 安全校验的前提下，

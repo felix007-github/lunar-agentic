@@ -1,6 +1,6 @@
 # Orchestrator
 
-Redline 的 Python 编排服务，使用 **uv** 独立管理依赖、锁文件和虚拟环境。
+lunar-agent 的 Python 编排服务，使用 **uv** 独立管理依赖、锁文件和虚拟环境。
 原 Node AI Service 的全部 HTTP 功能已迁入，默认监听 **8001**，前端地址保持不变。
 运行时不依赖 Node，不会代理请求到旧服务。原 Node 服务目录已删除。
 
@@ -52,6 +52,17 @@ loopback 时，需先建立 SSH 隧道。默认集合 `lunar_orchestrator_chunks
 
 `/health` 是进程存活和配置状态，不会调用模型或探测下游依赖。
 未配置模型返回 `503 provider-unavailable`；未配置检索返回 `503 retrieval-unavailable`。
+
+## 与编辑器的关系
+
+前端 `lunar-editor-core` 提供基础 Source/版本/历史，通用 React 包提供适配器和公式/表格，
+lunar-agent App 才安装 AI 协议、Review 与 PDF 页码插件。Orchestrator 返回的 proposal
+在 App Preview/Accept 时仍需重新校验，SSE 展示文本不会直接驱动编辑。
+
+Embedding/Qdrant 不可用时，检索流程会失败；手动编辑、Code/Rich 切换和导出可以
+独立运行。普通模型聊天/编辑还需要可用 Gateway，历史功能需要 Core。
+服务没有内置 BGE-M3，也不会因启动成功就自动启动模型或向量库。
+对应代码与权威边界见[数据流](../../frontend/LUNAR_EDITOR_DATA_FLOW.md)。
 
 ## 完整接口
 

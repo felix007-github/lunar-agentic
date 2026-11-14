@@ -1,11 +1,16 @@
 # Lunar AI 编辑能力清单
 
-状态：Canonical · 当前实现基线 · 2026-10-31
+状态：Canonical · 当前实现基线 · 2026-11-03
 
 后端统一为 Python / FastAPI / uv 的 Orchestrator，默认端口 8001；原 Node 服务目录
 已删除。运行配置见 [Orchestrator README](../services/orchestrator/README.md)。
 
 本文档是 Lunar AI 编辑器“当前能做什么、不能做什么”的唯一总入口。新增、收窄或删除能力时，必须先更新这里；各 RFC、Progress、组件 README 和 Service README 不再分别维护另一份完整能力清单。
+
+前端业务协议、提案和摘要模板位于 `frontend/apps/lunar-studio/src/editor/plugins/ai`，不属于
+通用 core 或 React 包。core 提供基础 Source/版本/历史及扩展契约，React 包提供
+通用挂载和可选公式/表格；App 显式组合。源码链路见[完整数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+包与文档职责见[导航](README.md)。
 
 ## 1. 一句话架构
 
@@ -108,16 +113,16 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 
 | 层 | 责任 | 主要入口 |
 |---|---|---|
-| Editor context | 从当前 SourceDocument/SourceMap 构建选区、候选与检索目录 | [`context-builder.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/context-builder.ts) |
-| Shared frontend protocol | wire types、JSON Schema 与不可信 proposal validator | [`protocol.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/protocol.ts)、[`proposal-validator.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/proposal-validator.ts) |
+| Editor context | 从当前 SourceDocument/SourceMap 构建选区、候选与检索目录 | [`context-builder.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/context-builder.ts) |
+| App frontend protocol | wire types、JSON Schema 与不可信 proposal validator | [`protocol.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/protocol.ts)、[`proposal-validator.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/proposal-validator.ts) |
 | Orchestrator protocol | 请求、proposal、transport 的 JSON Schema 与 Python 关系边界 | [`contracts/`](../services/orchestrator/src/orchestrator/schemas/contracts/)、[`contracts.py`](../services/orchestrator/src/orchestrator/schemas/contracts.py) |
 | Model semantics | 允许模型表达的固定语义输出与 prompt | [`model_output.json`](../services/orchestrator/src/orchestrator/schemas/contracts/model_output.json)、[`prompts.py`](../services/orchestrator/src/orchestrator/services/gateway/prompts.py)、[`prompts.json`](../services/orchestrator/src/orchestrator/services/gateway/prompts.json) |
 | Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`provider.py`](../services/orchestrator/src/orchestrator/services/gateway/provider.py)、[`operations.py`](../services/orchestrator/src/orchestrator/services/gateway/operations.py) |
-| App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/app/src/components/Assistant/ai/transport.ts)、[`Assistant.tsx`](../frontend/app/src/components/Assistant/chat/Assistant.tsx) |
+| App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/apps/lunar-studio/src/components/Assistant/ai/transport.ts)、[`Assistant.tsx`](../frontend/apps/lunar-studio/src/components/Assistant/chat/Assistant.tsx) |
 | Chat lifecycle | 历史、轮次、结果持久化与 SSE 取消 | [`chat/service.py`](../services/orchestrator/src/orchestrator/services/chat/service.py)、[`chat/workflow.py`](../services/orchestrator/src/orchestrator/services/chat/workflow.py)、[`streams.py`](../services/orchestrator/src/orchestrator/api/streams.py) |
 | Hybrid retrieval | 向量缓存、BM25+、RRF 与版本化发布 | [`retrieval.py`](../services/orchestrator/src/orchestrator/services/retrieval.py)、[`embeddings.py`](../services/orchestrator/src/orchestrator/infrastructure/embeddings.py) |
-| Editor compilation | 最终复验、PM/Source transaction、Preview/Accept/Undo | [`proposal-compiler.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/proposal-compiler.ts)、[`preview.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/preview.ts) |
-| Shared inline formatting | AI 与页面顶部工具栏共用安全标签变换；手动命令解析选区、维护激活态并编译为单一历史事件 | [`inline-formatting.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/formatting/inline-formatting.ts)、[`selection-formatting.ts`](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/selection/selection-formatting.ts) |
+| Editor compilation | 最终复验、PM/Source transaction、Preview/Accept/Undo | [`proposal-compiler.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/proposal-compiler.ts)、[`preview.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/preview.ts) |
+| Shared inline formatting | AI 与页面顶部工具栏共用安全标签变换；手动命令解析选区、维护激活态并编译为单一历史事件 | [`inline-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/formatting/inline-formatting.ts)、[`selection-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/selection/selection-formatting.ts) |
 | Cross-runtime contract | manifest 与 request/proposal fixtures 兼容性基准；Python 另有迁移对照样例 | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
 
 ## 8. 文档职责
@@ -125,7 +130,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | 文档 | 唯一职责 | 是否代表当前完整能力 |
 |---|---|---|
 | 本文档 | 当前能力、限制、安全边界、入口和变更清单 | 是 |
-| [编辑器 AI 协议 README](../frontend/packages/html-editor/src/components/wt-lunar-editor/core/ai/README.md) | 前端 wire 结构、validator、compiler 与 preview 实现细节 | 否；能力状态链接本文档 |
+| [编辑器 AI 协议 README](../frontend/apps/lunar-studio/src/editor/plugins/ai/README.md) | 前端 wire 结构、validator、compiler 与 preview 实现细节 | 否；能力状态链接本文档 |
 | [跨运行时契约 README](../contracts/lunar-ai-edit-v1/README.md) | manifest、fixtures 与兼容性维护规则 | 否 |
 | [Orchestrator README](../services/orchestrator/README.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
 | `docs/LUNAR_AI_*_RFC.md` | 某一能力切片的设计决策和非目标 | 否；属于设计记录 |

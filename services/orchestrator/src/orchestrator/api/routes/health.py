@@ -9,7 +9,7 @@ router = APIRouter(tags=["meta"])
 async def health(request: Request):
     return {
         "status": "ok",
-        "service": "wukong-redline-orchestrator",
+        "service": "lunar-agent-orchestrator",
         "version": __version__,
         "retrieval": getattr(request.app.state.retrieval, "id", "unconfigured"),
         "provider": request.app.state.provider.id,

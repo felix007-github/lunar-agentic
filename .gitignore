@@ -1,45 +1,37 @@
-# python
-__pycache__/
-*.pyc
-*.pyo
-.env
-.venv/
-.vscode/
-venv/
+# OS / editor
 .DS_Store
-
-# IDE and editor files
+*.swp
 .idea/
 .vscode/
-*.sublime-project
-*.sublime-workspace
 
-# OS files
-$RECYCLE.BIN/
-.DS_Store
-Thumbs.db
-UserInterfaceState.xcuserstate
+# Env / secrets
+.env
+.env.*
+!.env.production
+!.env.example
 
-# typescript
-# Dependencies
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node / frontend
 node_modules/
+.cache/
+.pnpm-store
 
-# Build outputs (Stencil/Vite)
-**/dist/
-**/output/react/
-**/output/react-cjs/
-**/output/vue/
-**/output/vue-cjs/
-**/www/
-**/loader/
-**/coverage/
+# Build outputs (Vite)
+coverage/
 .nyc_output/
 
 # Build and tool caches
-**/.stencil/
 .sass-cache/
-**/.turbo/
-**/.vite/
+.vite/
 cache/
 *.tsbuildinfo
 
@@ -54,13 +46,19 @@ pnpm-debug.log*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-samples/
 
-# Environment files
-.env
-.env.*
-!.env.example
+# IDE and editor files
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+$RECYCLE.BIN/
+Thumbs.db
+UserInterfaceState.xcuserstate
 
 # Misc
 .versions/
-.pnpm-store/
+
+# Local tooling and generated reports
+.codex-temp/
+outputs/
