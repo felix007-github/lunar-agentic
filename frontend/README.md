@@ -35,28 +35,33 @@ MathLive 由可选公式扩展管理。lunar-agent 的修订、引文、PDF 页�
 
 ## 启动
 
-需要 Node.js `^20.19.0 || >=22.12.0` 和 pnpm `11.1.3`。
+需要 Node.js `^20.19.0 || >=22.12.0`、pnpm `11.1.3`、Python 3.12+ 和 uv。
+首次开发推荐在仓库根目录运行 `node scripts/setup.mjs`，统一安装前后端依赖及 Git 钩子。
 在 `frontend` 执行：
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm dev:lunar-studio
 ```
 
 应用地址为 `http://localhost:5000`。npm 包已包含 JS、声明、样式和字体，
 首次启动无需构建通用组件或编辑器。API 页面还需要 Core（8000）和 Orchestrator（8001）。
 
+根目录统一安装入口会直接安装锁定的 pre-commit 及 Git 钩子运行环境，
+无需额外全局安装，也不依赖 pnpm 生命周期脚本。`pnpm install` 本身只安装前端依赖。
+安装失败会明确报错；CI、生产安装和不含 Git 信息的源码包跳过本地钩子。
+
 ## 构建与检查
 
 ```bash
-pnpm build
+pnpm build:lunar-studio
 pnpm typecheck
 pnpm lint
 pnpm test
 pnpm preview
 ```
 
-`pnpm dev:app` 和 `pnpm build:app` 保留为应用命令别名。
+开发和构建使用 `dev:lunar-studio` 与 `build:lunar-studio` 应用命令。
 编辑器集成测试直接加载 npm 的 CJS 产物，不映射到本地组件源码。
 已知测试基线及验证边界见[项目导航](../docs/README.md)。
 

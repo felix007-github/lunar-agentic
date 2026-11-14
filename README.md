@@ -317,20 +317,24 @@ Review 专用编译器也已接入局部投影：同样规模的文档中，常�
 
 ## 开发与启动
 
-克隆仓库后安装 pre-commit hook：
+准备好 Python 3.12+、uv、Node.js 和 pnpm 后，在仓库根目录统一安装：
 
 ```bash
-uvx pre-commit install
+node scripts/setup.mjs
 ```
 
-提交时会检查常见文件问题，对暂存的 Core 服务 Python 文件运行 Ruff，对暂存的
-前端 App JavaScript 或 TypeScript 文件运行 ESLint，并按变更范围检查
-App、`lunar-editor-core`、`lunar-editor-react`、`components` 与 `icons` 的类型。Orchestrator 的 Ruff 和测试目前需要
-单独运行；现有 hook 还残留已删除 Node 服务的类型检查配置，尚未迁移。手动运行
-现有 hook：
+该命令安装两个后端和前端的锁定依赖，并自动安装 Git pre-commit 钩子及其运行环境。
+pre-commit 由根目录 `pyproject.toml` / `uv.lock` 管理，安装在本项目 `.venv`，
+无需全局安装或单独执行钩子安装命令。统一入口直接执行钩子安装，
+不依赖包管理器是否执行生命周期脚本；`frontend` 下的 `pnpm install` 仅安装前端依赖。
+
+提交时按变更范围检查通用文件问题、两个后端的 Ruff 和格式，以及前端 App 的
+ESLint 与 TypeScript。单元测试仍需通过各模块的测试命令执行。
+CI、生产依赖安装和不含 Git 信息的源码包跳过本地钩子安装。
+需要手动检查整个仓库时，在根目录执行：
 
 ```bash
-uvx pre-commit run --all-files
+uv run --locked pre-commit run --all-files
 ```
 
 启动 Core 服务：
@@ -349,7 +353,7 @@ API 地址为 `http://127.0.0.1:8000`，Swagger 文档地址为
 ```bash
 cd frontend
 pnpm install
-pnpm dev
+pnpm dev:lunar-studio
 ```
 
 审核应用地址为 `http://localhost:5000`。
