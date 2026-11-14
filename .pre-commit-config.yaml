@@ -64,3 +64,17 @@ repos:
         files: ^services/orchestrator/.*\.py$
         types: [python]
         pass_filenames: false
+
+      - id: dex-api-tests
+        name: dex api · tests
+        entry: uv run --directory services/dex-api pytest -q
+        language: system
+        files: ^services/dex-api/.*\.py$
+        pass_filenames: false
+
+      - id: dex-lab-typecheck
+        name: dex lab · typecheck
+        entry: pnpm --dir frontend/apps/dex-lab typecheck
+        language: system
+        files: ^frontend/apps/dex-lab/.*\.[cm]?[jt]sx?$
+        pass_filenames: false

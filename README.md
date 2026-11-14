@@ -1,5 +1,15 @@
 # lunar-agent
 
+## 仓库应用
+
+| 应用 | 前端 | 后端 | 本地端口 |
+| --- | --- | --- | --- |
+| Lunar Studio | `frontend/apps/lunar-studio` | Core、Orchestrator | 5000、8000、8001 |
+| [DEX Lab](frontend/apps/dex-lab/README.md) | `frontend/apps/dex-lab` | `services/dex-api` | 5173、8002 |
+
+两套应用独立运行，依赖由根目录 `uv run --locked scripts/setup.py` 统一安装。
+前端使用 pnpm workspace 管理，后端各自保留独立 uv 环境和锁文件。
+
 lunar-agent 是一个用于审核和修复 PDF 转 HTML 结果的人工工作台。
 
 上游转换或批注服务生成包含 `<add>`、`<del>` 等修订标记的 HTML。审核人员可在
@@ -50,10 +60,12 @@ Core 服务负责 PDF/HTML 审核案例和聊天记录的持久化，Orchestrato
 lunar-agentic/
 |-- services/
 |   |-- core-service/                FastAPI 审核与文件存储 API
-|   `-- orchestrator/                Python / FastAPI 对话、编辑与检索编排
+|   |-- orchestrator/                Python / FastAPI 对话、编辑与检索编排
+|   `-- dex-api/                     FastAPI DEX 配置与健康检查
 `-- frontend/                        pnpm 前端入口与 npm 依赖锁定
     |-- apps/
-    |   `-- lunar-studio/            React 审核应用及 lunar-agent 编辑扩展
+    |   |-- lunar-studio/            React 审核应用及 lunar-agent 编辑扩展
+    |   `-- dex-lab/                 React 钱包工作台
     `-- LUNAR_EDITOR_DATA_FLOW.md     智能编辑器数据流说明
 ```
 
@@ -323,7 +335,7 @@ Review 专用编译器也已接入局部投影：同样规模的文档中，常�
 uv run --locked scripts/setup.py
 ```
 
-uv 先安装根目录的锁定开发工具，再由脚本安装两个后端和前端的锁定依赖，
+uv 先安装根目录的锁定开发工具，再由脚本安装三个后端和前端工作区的锁定依赖，
 并自动安装 Git pre-commit 钩子及其运行环境。
 pre-commit 由根目录 `pyproject.toml` / `uv.lock` 管理，安装在本项目 `.venv`，
 无需全局安装或单独执行钩子安装命令。统一入口直接执行钩子安装，

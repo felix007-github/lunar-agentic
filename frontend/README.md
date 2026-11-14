@@ -1,6 +1,8 @@
 # lunar-agent Frontend
 
-lunar-agent 的 React/Vite 应用位于 `apps/lunar-studio/`。通用组件与 Lunar 编辑器从 npm 安装，
+审核应用位于 `apps/lunar-studio/`，钱包工作台位于 `apps/dex-lab/`。
+两个应用使用 pnpm workspace 独立管理 React 版本，按应用运行开发和构建命令。
+通用组件与 Lunar 编辑器从 npm 安装，
 源码和发布工作统一在 [web-components](https://github.com/felix007-github/web-components) 维护。
 本仓库不再保留组件副本、Stencil 构建、编辑器 watch 脚本、Turbo 或 Changesets。
 
@@ -9,7 +11,8 @@ lunar-agent 的 React/Vite 应用位于 `apps/lunar-studio/`。通用组件与 L
 ```text
 frontend/
 |-- apps/
-|   `-- lunar-studio/             lunar-agent 页面、Assistant 与业务编辑扩展
+|   |-- lunar-studio/             lunar-agent 页面、Assistant 与业务编辑扩展
+|   `-- dex-lab/                  DEX 钱包工作台
 |-- package.json                 应用命令入口
 |-- pnpm-workspace.yaml          apps 工作区、测试依赖目录与安装策略
 |-- pnpm-lock.yaml               npm 包版本与完整性锁定
@@ -44,7 +47,10 @@ pnpm install --frozen-lockfile
 pnpm dev:lunar-studio
 ```
 
-应用地址为 `http://localhost:5000`。npm 包已包含 JS、声明、样式和字体，
+DEX 使用 `pnpm dev:dex-lab`（5173）和 `pnpm build:dex-lab`，后端为 `services/dex-api`（8002）。
+具体配置和验收步骤见 [DEX Lab](apps/dex-lab/README.md)。
+
+审核应用地址为 `http://localhost:5000`。npm 包已包含 JS、声明、样式和字体，
 首次启动无需构建通用组件或编辑器。API 页面还需要 Core（8000）和 Orchestrator（8001）。
 
 根目录统一安装入口会直接安装锁定的 pre-commit 及 Git 钩子运行环境，

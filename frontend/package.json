@@ -8,8 +8,10 @@
     "build:lunar-studio": "pnpm --dir apps/lunar-studio build",
     "test": "pnpm --dir apps/lunar-studio test",
     "lint": "pnpm --dir apps/lunar-studio lint",
-    "typecheck": "pnpm --dir apps/lunar-studio typecheck",
+    "typecheck": "pnpm -r --if-present typecheck",
     "preview": "pnpm --dir apps/lunar-studio preview",
-    "preinstall": "npx only-allow pnpm"
+    "preinstall": "npx only-allow pnpm",
+    "dev:dex-lab": "pnpm --dir apps/dex-lab dev",
+    "build:dex-lab": "pnpm --dir apps/dex-lab build"
   }
 }

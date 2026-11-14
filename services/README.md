@@ -7,10 +7,11 @@
 | --- | --- | --- | ---: |
 | `core-service` | Python / FastAPI / uv | 文件、审核案例、持久化 HTML 与聊天记录 | 8000 |
 | `orchestrator` | Python / FastAPI / uv | 对话、编辑提案、摘要、consolidation 校验与混合检索 | 8001 |
+| [`dex-api`](dex-api/README.md) | Python / FastAPI / uv | DEX 钱包工作台的健康检查和 Base 配置 | 8002 |
 
 [`orchestrator`](./orchestrator/README.md) 使用独立的 uv 项目、缓存数据库和 Qdrant
 集合。原 Node 服务的全部 HTTP 能力已迁入，前端保留原 8001 地址即可连接新服务。
-原 Node 服务目录已删除，后端两个服务均使用独立 uv 项目，运行时不依赖 Node。
+原 Node 服务目录已删除，当前三个后端服务均使用独立 uv 项目，运行时不依赖 Node。
 聊天历史继续保存在 Core；新检索集合首次使用需重建索引。
 
 Core 服务是持久化边界。Orchestrator 接收带版本的有界编辑器上下文，并返回不可信的

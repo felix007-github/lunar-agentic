@@ -47,7 +47,7 @@ def main() -> int:
 
     # uv run has already synced the root development tools into this interpreter.
     install_hooks()
-    for service in ("core-service", "orchestrator"):
+    for service in ("core-service", "orchestrator", "dex-api"):
         run("uv", "sync", "--locked", "--project", f"services/{service}")
 
     if os.name == "nt":

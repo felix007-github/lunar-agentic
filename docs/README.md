@@ -28,6 +28,7 @@ Ruff 检查与格式检查通过。前后端依赖已在当前目录独立安装
 |---|---|---|
 | Core Service | 文件、审核案例、最终 HTML、聊天记录的持久化 | [服务说明](../services/core-service/README.md) |
 | Orchestrator | Python/uv 对话、可信目标绑定、摘要、校验及混合检索 | [运行与配置](../services/orchestrator/README.md) |
+| DEX Lab / DEX API | 独立钱包工作台及 Base 配置接口 | [前端](../frontend/apps/dex-lab/README.md)、[后端](../services/dex-api/README.md) |
 | lunar-editor-core | 基础 HTML 编辑引擎、SourceDocument/SourceMap、编译、历史与扩展契约 | [内核说明](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/README.md) |
 | lunar-editor-react | 通用 React 适配器及可选公式/表格扩展 | [组件说明](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-react/README.md) |
 | App editor | lunar-agent 修订、引文、PDF 页码、AI 和产品组件装配 | [产品装配](../frontend/apps/lunar-studio/src/editor/README.md) |
