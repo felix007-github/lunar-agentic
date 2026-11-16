@@ -3,7 +3,10 @@
 Layout under ``data_dir``::
 
     files/<sha256>      raw file bytes
-    lunar-agent.db          sqlite: tables `files`, `review_cases`, `chat_messages`
+    lunar-agent.db      sqlite: tables `files`, `review_cases`, `chat_messages`
+
+A database created before the ``lunar-agent.db`` rename is migrated from the
+legacy ``redline.db`` file on first open.
 
 A fresh sqlite connection is opened per operation so the store is safe to use
 from FastAPI's threadpool without sharing connections across threads.
@@ -33,6 +36,8 @@ ALLOWED_TYPES: dict[str, str] = {
 PDF_CONTENT_TYPE = "application/pdf"
 HTML_CONTENT_TYPE = "text/html"
 UPLOAD_RETENTION = timedelta(hours=24)
+DB_FILENAME = "lunar-agent.db"
+LEGACY_DB_FILENAME = "redline.db"
 _FILE_ID_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _logger = logging.getLogger(__name__)
 _SCRIPT_TAG_PATTERN = re.compile(rb"<script\b[^>]*>[\s\S]*?</script\s*>", re.IGNORECASE)
@@ -99,6 +104,30 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _database_is_empty(db_path: Path) -> bool:
+    """Whether every known table in ``db_path`` has zero rows.
+
+    Unknown or unreadable databases are treated as non-empty so a migration can
+    never discard data it does not understand.
+    """
+    try:
+        with closing(sqlite3.connect(db_path)) as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            for table in ("files", "review_cases", "chat_messages"):
+                if table not in tables:
+                    continue
+                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None:
+                    return False
+        return True
+    except sqlite3.Error:
+        return False
+
+
 def _parse_timestamp(value: str) -> datetime:
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
@@ -130,9 +159,42 @@ class Store:
     def __init__(self, data_dir: str | Path) -> None:
         self.data_dir = Path(data_dir)
         self.files_dir = self.data_dir / "files"
-        self.db_path = self.data_dir / "lunar-agent.db"
+        self.db_path = self.data_dir / DB_FILENAME
         self.files_dir.mkdir(parents=True, exist_ok=True)
+        self._migrate_legacy_db()
         self._init_db()
+
+    def _migrate_legacy_db(self) -> None:
+        """Adopt ``redline.db`` when the renamed database has no data yet.
+
+        The rename must never overwrite a database that already holds rows, so
+        a non-empty ``lunar-agent.db`` always wins. An empty one is moved aside
+        (kept as ``lunar-agent.db.pre-migration``) before the legacy file is
+        promoted.
+        """
+        legacy_path = self.data_dir / LEGACY_DB_FILENAME
+        if not legacy_path.is_file():
+            return
+
+        if not self.db_path.is_file():
+            legacy_path.replace(self.db_path)
+            _logger.warning("Migrated legacy database %s to %s", LEGACY_DB_FILENAME, DB_FILENAME)
+            return
+
+        if not _database_is_empty(self.db_path) or _database_is_empty(legacy_path):
+            return
+
+        backup_path = self.db_path.with_name(f"{DB_FILENAME}.pre-migration")
+        if backup_path.exists():
+            return
+        self.db_path.replace(backup_path)
+        legacy_path.replace(self.db_path)
+        _logger.warning(
+            "Adopted legacy database %s (empty %s kept as %s)",
+            LEGACY_DB_FILENAME,
+            DB_FILENAME,
+            backup_path.name,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -437,7 +499,7 @@ class Store:
         page = max(page, 1)
         size = min(max(size, 1), 100)
         offset = (page - 1) * size
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             total = conn.execute("SELECT COUNT(*) FROM review_cases").fetchone()[0]
             rows = conn.execute(
                 """
