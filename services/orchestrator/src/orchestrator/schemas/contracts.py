@@ -1,7 +1,7 @@
-"""Exported structural contracts plus native relational/security validation.
+"""Bundled structural contracts plus native relational/security validation.
 
-Resources are generated at build time from the legacy Zod schemas. No JavaScript
-runtime is involved in request validation or model execution.
+Public AI wire schemas are copied from the repository contracts directory at build
+time. Service-internal schemas live alongside them. No JavaScript runtime is needed.
 """
 
 import json

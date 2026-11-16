@@ -163,15 +163,30 @@ uv run --locked python scripts/smoke.py --retrieval
 来自旧 Node 实现的真实执行结果，覆盖所有动作类型，并对照首轮完整提示词。
 真实 Gateway 问候不写入聊天历史；检索 smoke 在独立集合中使用专用的三条测试文本。
 
-## 协议维护与历史工具
+## 协议维护与打包
 
-当前协议维护入口为 `src/orchestrator/schemas/contracts/*.json`、`schemas/contracts.py`
-及 `services/gateway/prompts.json` / `prompts.py`。JSON Schema 源自迁移时的 Zod 导出，
-现在随 Python 包发布；Schema 不能表达的关系约束由 Python 原生实现。
-修改时同步根目录共享契约、前端 validator 和受影响的测试；若模型行为有意改变，
-应审查并更新相应对照样例，不能直接把旧样例当成新的期望。
+公共 AI wire 协议的唯一维护入口是
+[`contracts/lunar-ai-edit-v1`](../../contracts/lunar-ai-edit-v1/README.md)，
+其中 `schemas/` 维护六份公共 JSON Schema，`fixtures/` 维护前后端共用样例。
+编辑器 core/react 组件在 web-components 仓库维护，AI 业务协议由本项目维护。
 
-`scripts/export-node-contracts.mjs`、`export-provider-parity.mjs`、
-`verify-node-contract.mjs` 和 `import-legacy-env.py` 是历史迁移工具，仍引用已删除的
-Node 源码或配置，不能在当前检出中直接运行。它们不参与启动或 Python 测试；已有
-JSON Schema、提示词和 35 个对照样例已保存在本目录，可独立验证。
+修改公共 Schema 后，从本目录运行：
+
+```powershell
+uv run --locked python scripts/sync_public_contracts.py
+uv run --locked python scripts/sync_public_contracts.py --check
+uv run --locked pytest tests/contracts -q
+```
+
+`src/orchestrator/schemas/contracts/` 中的 `edit_request`、`edit_response`、
+`provider_result`、`proposal`、`exchange`、`node_reference` 是自动同步的发布副本，
+不要直接编辑。测试会检测副本漂移；wheel/sdist 构建会自动同步，sdist 包含公共契约，
+可以独立重建。Python 运行时只使用包内 Schema，不访问仓库相对路径。
+
+模型内部输出、检索、validation 与聊天存储等服务专用 Schema 仍在上述包目录维护。
+Schema 不能表达的关系约束仍由 `schemas/contracts.py` 原生校验，模型提示词继续由
+`services/gateway/prompts.json` / `prompts.py` 维护。
+
+已移除引用旧 Node 服务的 Schema/Provider 导出、Node 对照验证和环境导入脚本。
+现有 Provider 对照样例保留为行为回归基线；若模型行为有意改变，需审查对应期望，
+不能通过重新生成样例掩盖回归。此流程不再依赖已删除的 Node 源码。

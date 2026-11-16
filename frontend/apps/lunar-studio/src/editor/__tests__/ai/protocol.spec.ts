@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { readFileSync } from 'fs';
+import { readFileSync, readdirSync } from 'fs';
 import { dirname, join, parse, resolve } from 'path';
 import {
   AI_DEFAULT_CONTEXT_CONTENT_CHARACTERS,
@@ -18,7 +18,7 @@ import {
   safeParseAiEditProposal,
 } from '../../plugins/ai/index';
 
-function findContractFile(...segments: string[]) {
+function findContractDirectory() {
   let directory = resolve(process.cwd());
   const root = parse(directory).root;
   while (directory !== root) {
@@ -26,10 +26,11 @@ function findContractFile(...segments: string[]) {
       directory,
       'contracts',
       'lunar-ai-edit-v1',
-      ...segments
+      'contract.json'
     );
     try {
-      return JSON.parse(readFileSync(candidate, 'utf8'));
+      readFileSync(candidate, 'utf8');
+      return dirname(candidate);
     } catch (error) {
       if (error?.code !== 'ENOENT') {
         throw error;
@@ -38,6 +39,10 @@ function findContractFile(...segments: string[]) {
     directory = dirname(directory);
   }
   throw new Error('Unable to locate contracts/lunar-ai-edit-v1.');
+}
+
+function findContractFile(...segments: string[]) {
+  return JSON.parse(readFileSync(join(findContractDirectory(), ...segments), 'utf8'));
 }
 
 function createProposal() {
@@ -65,6 +70,15 @@ function createProposal() {
 }
 
 describe('Lunar AI edit protocol', () => {
+  const proposalFixtures = readdirSync(join(findContractDirectory(), 'fixtures'))
+    .filter(name => name.endsWith('-proposal.json'))
+    .sort();
+
+  it.each(proposalFixtures)('accepts shared proposal fixture %s', name => {
+    const proposal = findContractFile('fixtures', name);
+    expect(parseAiEditProposal(proposal)).toEqual(proposal);
+  });
+
   it('matches the repository protocol contract and shared proposal fixture', () => {
     const contract = findContractFile('contract.json');
     const proposal = findContractFile('fixtures', 'replace-text-proposal.json');

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "instruction": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "response": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "message",
+        "accepted",
+        "rejected"
+      ]
+    },
+    "edit": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "after": {
+          "type": "string",
+          "maxLength": 1000000
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "instruction",
+    "response",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

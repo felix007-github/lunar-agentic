@@ -28,8 +28,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build]
 exclude = ["**/__pycache__", "**/*.pyc", "**/.pytest_cache", "**/.ruff_cache"]
 
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "tests", "scripts", "README.md", "pyproject.toml", "uv.lock", ".python-version", ".env.example"]
+only-include = ["src", "tests", "scripts", "hatch_build.py", "README.md", "pyproject.toml", "uv.lock", ".python-version", ".env.example"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orchestrator"]

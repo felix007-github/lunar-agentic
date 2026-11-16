@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "nodeType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "path": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "textHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "beforeHash": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        {
+          "type": "string",
+          "const": ""
+        }
+      ]
+    },
+    "afterHash": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        {
+          "type": "string",
+          "const": ""
+        }
+      ]
+    },
+    "documentHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "occurrenceCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    }
+  },
+  "required": [
+    "version",
+    "nodeType",
+    "path",
+    "label",
+    "textHash",
+    "beforeHash",
+    "afterHash",
+    "documentHash",
+    "occurrenceCount"
+  ],
+  "additionalProperties": false
+}

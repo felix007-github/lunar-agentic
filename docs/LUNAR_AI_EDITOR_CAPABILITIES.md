@@ -115,7 +115,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 |---|---|---|
 | Editor context | 从当前 SourceDocument/SourceMap 构建选区、候选与检索目录 | [`context-builder.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/context-builder.ts) |
 | App frontend protocol | wire types、JSON Schema 与不可信 proposal validator | [`protocol.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/protocol.ts)、[`proposal-validator.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/proposal-validator.ts) |
-| Orchestrator protocol | 请求、proposal、transport 的 JSON Schema 与 Python 关系边界 | [`contracts/`](../services/orchestrator/src/orchestrator/schemas/contracts/)、[`contracts.py`](../services/orchestrator/src/orchestrator/schemas/contracts.py) |
+| Orchestrator protocol | 公共 JSON Schema 的打包副本与 Python 关系边界 | [`contracts/`](../services/orchestrator/src/orchestrator/schemas/contracts/)、[`contracts.py`](../services/orchestrator/src/orchestrator/schemas/contracts.py) |
 | Model semantics | 允许模型表达的固定语义输出与 prompt | [`model_output.json`](../services/orchestrator/src/orchestrator/schemas/contracts/model_output.json)、[`prompts.py`](../services/orchestrator/src/orchestrator/services/gateway/prompts.py)、[`prompts.json`](../services/orchestrator/src/orchestrator/services/gateway/prompts.json) |
 | Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`provider.py`](../services/orchestrator/src/orchestrator/services/gateway/provider.py)、[`operations.py`](../services/orchestrator/src/orchestrator/services/gateway/operations.py) |
 | App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/apps/lunar-studio/src/components/Assistant/ai/transport.ts)、[`Assistant.tsx`](../frontend/apps/lunar-studio/src/components/Assistant/chat/Assistant.tsx) |
@@ -123,7 +123,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | Hybrid retrieval | 向量缓存、BM25+、RRF 与版本化发布 | [`retrieval.py`](../services/orchestrator/src/orchestrator/services/retrieval.py)、[`embeddings.py`](../services/orchestrator/src/orchestrator/infrastructure/embeddings.py) |
 | Editor compilation | 最终复验、PM/Source transaction、Preview/Accept/Undo | [`proposal-compiler.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/proposal-compiler.ts)、[`preview.ts`](../frontend/apps/lunar-studio/src/editor/plugins/ai/preview.ts) |
 | Shared inline formatting | AI 与页面顶部工具栏共用安全标签变换；手动命令解析选区、维护激活态并编译为单一历史事件 | [`inline-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/formatting/inline-formatting.ts)、[`selection-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/selection/selection-formatting.ts) |
-| Cross-runtime contract | manifest 与 request/proposal fixtures 兼容性基准；Python 另有迁移对照样例 | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
+| Cross-runtime contract | 公共 JSON Schema 唯一维护源、manifest 与前后端共用 request/proposal fixtures | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
 
 ## 8. 文档职责
 
@@ -143,7 +143,7 @@ RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖�
 每次新增或改变 AI 编辑能力，必须在同一变更中完成：
 
 1. 更新本文档中的用户能力、operation、selection 权限和不支持边界。
-2. 更新 `contracts/lunar-ai-edit-v1/contract.json` 与共享 fixtures；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
+2. 更新 `contracts/lunar-ai-edit-v1/contract.json`、`schemas/` 与共享 fixtures，并运行 `services/orchestrator/scripts/sync_public_contracts.py` 同步 Python 发布副本；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
 3. 同步前端 TypeScript protocol/JSON Schema/validator 与 Orchestrator JSON Schema、Python 关系校验。
 4. 同步模型 output schema、prompt、可信 provider resolution 和前端 `allowedOperations`。
 5. 补齐 Editor compiler/preview/Undo、Service provider/protocol、App transport 的测试。

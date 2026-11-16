@@ -6,6 +6,7 @@
 > 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 - `contract.json` 记录协议版本、offset 单位、支持的 operation、上下文范围和预算；
+- `schemas/` 是公共 AI wire JSON Schema 的唯一维护源，包含 `edit_request`、`edit_response`、`provider_result`、`proposal`、`exchange` 和 `node_reference`；
 - `fixtures/replace-text-*` 覆盖单个 SourceTextNode 替换；
 - `fixtures/format-selection-*` 覆盖为可信文字范围添加或移除一组受限安全 inline 标签；运行时允许多个互不重叠的 `format_selection` 组成纯格式原子批次；
 - `fixtures/wrap-selection-*` 仅覆盖旧 v1 客户端的 deprecated 单标签添加别名；新客户端不得再广告该 operation；
@@ -43,14 +44,33 @@
 
 全文字面格式化不新增 wire operation。Orchestrator 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
 
-修改 wire protocol 时，必须在同一次变更中更新 manifest、fixtures、前后端 validator 和契约测试。
+修改 wire protocol 时，必须在同一次变更中更新 manifest、公共 Schema、fixtures、前后端 validator 和契约测试。通用编辑器引擎由 web-components 仓库维护；本目录属于 Lunar App 与 Orchestrator 的业务协议，不随 core/react 编辑器组件迁移。
 
 前端 protocol/validator/compiler 现位于 `frontend/apps/lunar-studio/src/editor/plugins/ai/`，
 不再由通用 lunar-editor-core 包承载。基础 Source、版本与历史由 core 保证，App 编译器
 通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
 在 `frontend` 可运行 `pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
 
-后端结构校验入口是 `services/orchestrator/src/orchestrator/schemas/contracts/`，
-关系校验入口是 `schemas/contracts.py`。在 `services/orchestrator` 中运行
-`uv run --locked pytest tests/contracts -q` 验证后端契约；前端继续运行其协议与
-proposal validator 测试。历史 Node 导出脚本已不能在当前检出中重新生成资源。
+## 同步、测试与发布
+
+公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从 `services/orchestrator` 运行：
+
+```powershell
+uv run --locked python scripts/sync_public_contracts.py
+uv run --locked python scripts/sync_public_contracts.py --check
+uv run --locked pytest tests/contracts -q
+uv build --offline
+```
+
+构建 wheel 和 sdist 时会自动同步六份公共 Schema；sdist 还携带这整个契约目录，
+因此脱离仓库也能重新构建。Python 运行时只读取包内资源，无需 Node 或仓库根目录。
+契约测试检测副本漂移，并用这里的所有 request/proposal 样例验证 Python 结构校验、
+关系校验及 transport 响应。前端协议测试也读取这里的全部 proposal 样例。
+
+Python 关系校验入口仍是 `services/orchestrator/src/orchestrator/schemas/contracts.py`；
+模型内部输出、检索、validation 和聊天存储等服务专用 Schema 继续在
+`services/orchestrator/src/orchestrator/schemas/contracts/` 中维护。
+这些服务专用 Schema 不属于编辑器公共协议。
+
+旧 Node 服务导出工具已移除。Provider 对照样例仍保留在 Orchestrator 测试目录，
+作为行为回归基线，不作为公共协议来源；有意改变模型行为时需审查对应期望。

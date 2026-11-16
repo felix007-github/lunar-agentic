@@ -1,0 +1,1008 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "summary-chunk"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "totalChunks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "overview": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "x-trim": true
+        },
+        "keyPoints": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "x-trim": true
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "chunkIndex",
+        "totalChunks",
+        "overview",
+        "keyPoints"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "scope-resolution"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "document"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "scope",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "message"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "literal-resolution"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "matchText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000000
+        },
+        "replacementText": {
+          "type": "string",
+          "maxLength": 1000000
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "matchText",
+        "replacementText",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "literal-format-resolution"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "matchText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000000
+        },
+        "targetScope": {
+          "type": "string",
+          "enum": [
+            "matches",
+            "containing-blocks"
+          ]
+        },
+        "addTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "removeTags": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "b",
+              "i",
+              "u",
+              "s",
+              "mark",
+              "code",
+              "sup",
+              "sub"
+            ]
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "x-trim": true
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "matchText",
+        "targetScope",
+        "addTags",
+        "removeTags",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "proposal"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "const": "lunar-ai-edit/v1"
+        },
+        "offsetUnit": {
+          "type": "string",
+          "const": "utf16-code-unit"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-trim": true
+        },
+        "proposal": {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "type": "string",
+              "const": "lunar-ai-edit/v1"
+            },
+            "offsetUnit": {
+              "type": "string",
+              "const": "utf16-code-unit"
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "x-trim": true
+            },
+            "proposalId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "x-trim": true
+            },
+            "baseVersion": {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "generation",
+                "revision"
+              ],
+              "additionalProperties": false
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10000,
+              "x-trim": true
+            },
+            "operations": {
+              "minItems": 1,
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "replace_text"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "sourceKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "to": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "expectedText": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "sourceKey",
+                          "from",
+                          "to",
+                          "expectedText"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 1000000
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "replace_selection"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "sourceUnitKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "ranges": {
+                            "minItems": 2,
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "sourceKey": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512,
+                                  "x-trim": true
+                                },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "to": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "expectedText": {
+                                  "type": "string",
+                                  "maxLength": 1000000
+                                }
+                              },
+                              "required": [
+                                "sourceKey",
+                                "from",
+                                "to",
+                                "expectedText"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "expectedText": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "sourceUnitKey",
+                          "ranges",
+                          "expectedText"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 1000000
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "wrap_selection"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "sourceKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "to": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "expectedText": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "sourceKey",
+                          "from",
+                          "to",
+                          "expectedText"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "tagName": {
+                        "type": "string",
+                        "enum": [
+                          "b",
+                          "i",
+                          "u",
+                          "s",
+                          "mark",
+                          "code",
+                          "sup",
+                          "sub"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "tagName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "format_selection"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "sourceKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "to": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "expectedText": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "sourceKey",
+                          "from",
+                          "to",
+                          "expectedText"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "addTags": {
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "b",
+                            "i",
+                            "u",
+                            "s",
+                            "mark",
+                            "code",
+                            "sup",
+                            "sub"
+                          ]
+                        }
+                      },
+                      "removeTags": {
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "b",
+                            "i",
+                            "u",
+                            "s",
+                            "mark",
+                            "code",
+                            "sup",
+                            "sub"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "addTags",
+                      "removeTags"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "replace_block_range"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "parentSourceKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "sourceUnitKeys": {
+                            "minItems": 2,
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512,
+                              "x-trim": true
+                            }
+                          },
+                          "start": {
+                            "type": "object",
+                            "properties": {
+                              "sourceKey": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "x-trim": true
+                              },
+                              "from": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "to": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "expectedText": {
+                                "type": "string",
+                                "maxLength": 1000000
+                              }
+                            },
+                            "required": [
+                              "sourceKey",
+                              "from",
+                              "to",
+                              "expectedText"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "end": {
+                            "type": "object",
+                            "properties": {
+                              "sourceKey": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "x-trim": true
+                              },
+                              "from": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "to": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "expectedText": {
+                                "type": "string",
+                                "maxLength": 1000000
+                              }
+                            },
+                            "required": [
+                              "sourceKey",
+                              "from",
+                              "to",
+                              "expectedText"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "expectedText": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "parentSourceKey",
+                          "sourceUnitKeys",
+                          "start",
+                          "end",
+                          "expectedText"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 1000000
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "set_math_latex"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "sourceKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "x-trim": true
+                          },
+                          "expectedTagName": {
+                            "type": "string",
+                            "enum": [
+                              "span",
+                              "p"
+                            ]
+                          },
+                          "expectedDisplay": {
+                            "type": "string",
+                            "enum": [
+                              "inline",
+                              "block"
+                            ]
+                          },
+                          "expectedLatex": {
+                            "type": "string",
+                            "maxLength": 1000000
+                          }
+                        },
+                        "required": [
+                          "sourceKey",
+                          "expectedTagName",
+                          "expectedDisplay",
+                          "expectedLatex"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 1000000
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "insert_math"
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "anchor": {
+                            "type": "object",
+                            "properties": {
+                              "sourceKey": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "x-trim": true
+                              },
+                              "from": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "to": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "expectedText": {
+                                "type": "string",
+                                "maxLength": 1000000
+                              }
+                            },
+                            "required": [
+                              "sourceKey",
+                              "from",
+                              "to",
+                              "expectedText"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "placement": {
+                            "type": "string",
+                            "enum": [
+                              "before",
+                              "after"
+                            ]
+                          },
+                          "display": {
+                            "type": "string",
+                            "const": "inline"
+                          }
+                        },
+                        "required": [
+                          "anchor",
+                          "placement",
+                          "display"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 1000000
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "target",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "x-trim": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "upsert_summary"
+                      },
+                      "templateId": {
+                        "type": "string",
+                        "const": "document-summary-v1"
+                      },
+                      "value": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "x-trim": true
+                          },
+                          "overview": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4000,
+                            "x-trim": true
+                          },
+                          "keyPoints": {
+                            "minItems": 1,
+                            "maxItems": 12,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1000,
+                              "x-trim": true
+                            }
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "overview",
+                          "keyPoints"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "type",
+                      "templateId",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "offsetUnit",
+            "requestId",
+            "proposalId",
+            "baseVersion",
+            "summary",
+            "operations"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "kind",
+        "protocolVersion",
+        "offsetUnit",
+        "requestId",
+        "proposal"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
