@@ -891,6 +891,9 @@ export class HtmlEditorController extends EditorController {
     await (
       codeEditor as CodeEditorWithSessionHistory | undefined
     )?.resetHistory?.();
+    // Formatting this display projection is not a user edit. Otherwise merely
+    // visiting Raw mode commits a new source document and clears Rich undo.
+    await codeEditor.markClean?.();
   }
 
   async formatCodeEditor() {

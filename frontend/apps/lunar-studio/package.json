@@ -13,7 +13,9 @@
     "test:unit": "node --test test/*.test.mjs",
     "test:e2e:ai": "node scripts/ai-editor-e2e.mjs",
     "test:e2e:sse": "node scripts/ai-chat-sse-e2e.mjs",
-    "test:editor": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.editor.config.cjs --runInBand"
+    "test:editor": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.editor.config.cjs --runInBand",
+    "test:e2e:navigation": "node scripts/ai-chat-node-navigation-e2e.mjs",
+    "test:browser": "pnpm run test:e2e:ai && pnpm run test:e2e:sse && pnpm run test:e2e:navigation"
   },
   "dependencies": {
     "@ant-design/icons": "^5.3.0",

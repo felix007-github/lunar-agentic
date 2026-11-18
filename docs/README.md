@@ -6,6 +6,7 @@
 
 | 任务 | 入口 |
 | --- | --- |
+| 当前迁移验收与验证范围 | [迁移验收状态](MIGRATION_STATUS.md) |
 | 了解仓库、统一安装、选择应用 | [根 README](../README.md) |
 | 前端命令、依赖和检查范围 | [前端工作区](../frontend/README.md) |
 | 后端启动、端口与存储边界 | [服务总览](../services/README.md) |

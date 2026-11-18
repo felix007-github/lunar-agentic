@@ -51,7 +51,7 @@ export function useChatHistory(documentId: string, api: ChatHistoryStore | undef
     messages: document.messages, appendMessage, updateMessage, beginTurn, reportOutcome,
     loading: Boolean(api && documentId && (document.sessionId !== sessionId ||
       document.historyStatus === "idle" || document.historyStatus === "loading")),
-    loadError: document.loadError, saveError, olderError: document.olderError,
+    loadError: document.loadError, saveError, saving: Object.keys(document.pendingOutcomes).length > 0, olderError: document.olderError,
     hasMore: document.hasMore, loadingOlder: Boolean(document.olderRequestId),
     loadOlder, retryLoad, retrySave,
   };

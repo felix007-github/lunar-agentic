@@ -36,13 +36,14 @@ pnpm install --frozen-lockfile
 | 所有提供类型检查的应用 | `pnpm typecheck` |
 | Lunar Studio Lint | `pnpm --filter lunar-studio lint` |
 | Lunar Studio 应用单测 / 编辑器回归 | `pnpm --filter lunar-studio test:unit` / `pnpm --filter lunar-studio test:editor` |
+| Lunar Studio 隔离浏览器回归 | `pnpm test:browser:lunar-studio` |
 | DEX Lab 类型检查 | `pnpm --filter dex-lab typecheck` |
 | Lunar Loop 单测 | `pnpm test:lunar-loop` |
 | Lunar Loop 隔离浏览器回归 | `pnpm test:browser:lunar-loop` |
 
 当前根脚本 `pnpm lint`、`pnpm test`、`pnpm preview` 仅指向 Lunar Studio，
 不代表整个工作区；使用上表中的明确范围执行命令。
-Lunar Studio 的旧 E2E 脚本仍需适配已删除的页面/服务，边界见其[应用说明](apps/lunar-studio/README.md)。
+Lunar Studio 浏览器回归已适配当前审阅路由与 Python Orchestrator，范围见其[应用说明](apps/lunar-studio/README.md)。
 
 ## 目录与共享依赖
 

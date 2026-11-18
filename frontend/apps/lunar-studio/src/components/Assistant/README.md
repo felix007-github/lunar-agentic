@@ -37,6 +37,29 @@ Pages remain responsible for layout, resizing, persistence, and deciding whether
 pending proposal blocks save. Custom AI and retrieval transports can be supplied
 through the component props or created from the exports in `./ai`.
 
+## Chat module layout
+
+`chat/Assistant.tsx` assembles the panel and keeps the keyed document boundary.
+Its public `AssistantProps` / `AssistantTool` exports remain compatible with existing imports.
+
+| Module | Responsibility |
+| --- | --- |
+| `chat/useAssistantSession.ts` | Turn/request lifecycle, streaming state, cancellation and editor selection cleanup |
+| `chat/useProposalPreview.ts` | Pending proposal tracking, accept/reject outcomes and navigation actions |
+| `chat/AssistantMessages.tsx` | Saved messages, history pagination, streaming reply and automatic scrolling |
+| `chat/AssistantComposer.tsx` | Input, tools popover, context budget and send/stop controls |
+| `chat/RequestProgress.tsx`, `chat/ProposalPreview.tsx` | Request progress and pending changes |
+| `chat/workflows/resolve-context.ts` | Scope routing, complete document context and retrieval |
+| `chat/workflows/summarize-document.ts` | Bounded summary planning, concurrent map and ordered reduce |
+| `chat/workflows/resolve-literal.ts` | Exact replacement/formatting context and one bounded retry |
+| `chat/workflows/run-assistant-request.ts` | Composes those workflows and validates the preview |
+
+Workflows receive typed editor/transport callbacks and own no React state. The session
+hook owns request identity, aborts on document changes, and prevents late responses from
+updating another session. Presentation components keep the existing DOM classes and test IDs.
+`test/assistant-workflow.test.mjs` covers routing, literal retry identity, out-of-order
+summary chunks and cancellation; browser regression exercises the assembled UI.
+
 ## Document chat history
 
 The review page passes `historyStore={reviewCaseChatHistory}` to persist one
@@ -187,5 +210,6 @@ Browser checks (from `frontend/apps/lunar-studio`):
 
 - `node scripts/ai-chat-node-navigation-e2e.mjs` uses the real editor component
   to verify reparse, scrolling, expansion and highlight cleanup.
-- `scripts/ai-chat-sse-e2e.mjs` is the legacy persistence/Redux/link harness;
-  migrate its backend imports before using it with Orchestrator.
+- `node scripts/ai-chat-sse-e2e.mjs` runs the real Python Orchestrator HTTP/CORS/SSE
+  stack with an in-memory Core store and controlled model provider.
+- `pnpm test:browser` runs editing, SSE and node-navigation checks together.

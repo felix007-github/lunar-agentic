@@ -91,14 +91,17 @@ describe('HtmlEditorController source export handling', () => {
       isChanged: jest.fn().mockResolvedValue(false),
       getCurrentRevealTarget: jest.fn().mockResolvedValue({}),
     };
+    let codeValue = original;
+    let cleanValue = original;
     editor.codeEditorEl = {
-      getValue: jest.fn().mockResolvedValue(original),
-      setValue: jest.fn().mockResolvedValue(undefined),
+      getValue: jest.fn(async () => codeValue),
+      setValue: jest.fn(async value => { codeValue = value; }),
+      markClean: jest.fn(async () => { cleanValue = codeValue; }),
       resetHistory: jest.fn().mockResolvedValue(undefined),
       layout: jest.fn().mockResolvedValue(undefined),
       revealTarget: jest.fn().mockResolvedValue(true),
       getUserSelectionVersion: jest.fn().mockResolvedValue(0),
-      isChanged: jest.fn().mockResolvedValue(false),
+      isChanged: jest.fn(async () => codeValue !== cleanValue),
     };
 
     await expect(editor.setEditorMode('raw')).resolves.toBe(true);

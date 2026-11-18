@@ -48,12 +48,18 @@ pnpm --dir frontend build:lunar-studio
 pnpm --dir frontend --filter lunar-studio lint
 pnpm --dir frontend --filter lunar-studio test:unit
 pnpm --dir frontend --filter lunar-studio test:editor
+pnpm --dir frontend test:browser:lunar-studio
 ```
 
-`test:editor` 验证编辑器/产品集成，不能替代完整浏览器验收。
-旧 `test:e2e:ai` 使用已删除的页面路由，旧 `test:e2e:sse` 引用已删除的 Node 服务，
-两者尚未适配，不能作为当前端到端验证入口。
-历史测试数量和已知摘要范围断言见[验证归档](../../../docs/archive/migration-and-verification-2026-11-14.md)。
+`test:editor` 验证编辑器与产品集成。`test:browser:lunar-studio` 顺序运行三组隔离浏览器回归：
+
+- `test:e2e:ai`：当前 `/human-loop/:id` 页面，接受/拒绝、过期保护、保存、源码导出、撤销重做及全文替换。
+- `test:e2e:sse`：真实 Python Orchestrator HTTP/CORS/SSE 与聊天历史，覆盖取消、断流、同步重试、刷新及文档隔离。
+- `test:e2e:navigation`：已接受修改的节点定位、重载后的引用、展开/滚动/高亮及删除后的失效处理。
+
+首次执行先运行统一安装，以准备 Orchestrator 的 Python 环境和 Puppeteer 浏览器。
+测试使用内存 Core 存储与可控模型替身，不读取运行数据库或真实模型凭证；测试进程在结束时清理。
+当前收尾范围与验证结果见[迁移验收状态](../../../docs/MIGRATION_STATUS.md)，旧测试数量保留在历史归档。
 
 ## 进一步阅读
 

@@ -7,6 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 
 type DocumentState = Readonly<{
   documentId: string;
+  // Only loading another document replaces the editor input. Exported updates
+  // are snapshots for validation/persistence and must not reset its undo stack.
+  initialHtml: string;
   error?: string;
   pdfUrl?: string;
   sourceHtml: string;
@@ -33,6 +36,7 @@ export function useDocument(reviewCaseId?: string) {
     !reviewCaseId
       ? {
           documentId: "",
+          initialHtml: "",
           error: "Missing review case id.",
           sourceHtml: "",
           status: "error",
@@ -43,6 +47,7 @@ export function useDocument(reviewCaseId?: string) {
         ? loadedDocument
         : {
             documentId: reviewCaseId,
+            initialHtml: "",
             sourceHtml: "",
             status: "loading",
             targetHtml: "",
@@ -71,6 +76,7 @@ export function useDocument(reviewCaseId?: string) {
       if (!cancelled) {
         setLoadedDocument({
           documentId: caseId,
+          initialHtml: targetHtml,
           pdfUrl: getFileDownloadUrl(reviewCase.pdf_file_id),
           sourceHtml: "",
           status: "ready",
@@ -86,6 +92,7 @@ export function useDocument(reviewCaseId?: string) {
       }
       setLoadedDocument({
         documentId: caseId,
+        initialHtml: "",
         error:
           error instanceof Error ? error.message : "Failed to load HTML.",
         sourceHtml: "",

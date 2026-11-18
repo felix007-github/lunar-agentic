@@ -16,6 +16,7 @@
     "dev:lunar-loop": "pnpm --dir apps/lunar-loop dev",
     "build:lunar-loop": "pnpm --dir apps/lunar-loop build",
     "test:lunar-loop": "pnpm --dir apps/lunar-loop test",
-    "test:browser:lunar-loop": "pnpm --dir apps/lunar-loop test:browser"
+    "test:browser:lunar-loop": "pnpm --dir apps/lunar-loop test:browser",
+    "test:browser:lunar-studio": "pnpm --dir apps/lunar-studio test:browser"
   }
 }

@@ -34,6 +34,7 @@ export default function Page() {
   } = useDocument(reviewCaseId);
   const {
     documentId,
+    initialHtml,
     error: documentError,
     sourceHtml,
     status: documentStatus,
@@ -150,14 +151,6 @@ export default function Page() {
         throw new Error("The editor did not return HTML to save.");
       }
       await saveTargetHtml(currentHtml);
-      if (editorMode !== "rich") {
-        // Saving refreshes the content prop; restore the user's current view afterwards.
-        await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
-        if (htmlEditorRef.current === editor) {
-          const restored = await editor?.setEditorMode(editorMode);
-          if (!restored) setEditorMode("rich");
-        }
-      }
       WtNotificationService.success("HTML saved.");
     } catch (error) {
       WtNotificationService.error(
@@ -166,7 +159,7 @@ export default function Page() {
     } finally {
       setSaving(false);
     }
-  }, [canSave, editorMode, hasPendingPreview, saveTargetHtml, saving]);
+  }, [canSave, hasPendingPreview, saveTargetHtml, saving]);
 
   return (
     <PageLayout
@@ -190,7 +183,7 @@ export default function Page() {
       editor={
         <DocumentEditor
           key={documentId}
-          content={targetDocumentHtml}
+          content={initialHtml}
           editorMode={editorMode}
           modeSwitching={modeSwitching}
           modeDisabled={modeSwitching || saving || !canSave}

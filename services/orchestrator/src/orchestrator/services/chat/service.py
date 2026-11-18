@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 
 from ...core.errors import ServiceError
-from .history import bounded_exchange, conversation_from_history
+from .history import bounded_exchange, conversation_from_history, proposal_edit
 
 
 class ChatService:
@@ -62,14 +62,16 @@ class ChatService:
                 raise ServiceError(409, "chat-turn-finished", "此轮对话已经生成结果。")
             proposal = result.get("proposal")
             response = result["message"] if result["kind"] == "message" else proposal["summary"]
-            exchange = bounded_exchange(user["content"], response)
+            edit = proposal_edit(proposal)
+            exchange = bounded_exchange(user["content"], response, edit=edit)
             metadata = {
                 "turnId": turn,
                 "replyTo": turn + "-user",
                 "requestId": request["requestId"],
                 "exchange": exchange,
                 "exchangeTruncated": exchange["instruction"] != user["content"]
-                or exchange["response"] != response,
+                or exchange["response"] != response
+                or exchange.get("edit") != edit,
             }
             if proposal:
                 metadata["proposalId"] = proposal["proposalId"]

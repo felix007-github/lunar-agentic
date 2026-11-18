@@ -3,13 +3,32 @@ from ...core.text import clip, units
 from ...schemas.contracts import validate
 
 
-def bounded_exchange(instruction, response, outcome="message"):
+def bounded_exchange(instruction, response, outcome="message", edit=None):
     instruction = clip(instruction, 6000)
+    excerpt = {key: clip(edit[key], 2000) for key in ("before", "after")} if edit else None
+    edit_size = sum(units(value) for value in excerpt.values()) if excerpt else 0
     return {
         "instruction": instruction,
-        "response": clip(response, 12000 - units(instruction)),
+        "response": clip(response, 12000 - units(instruction) - edit_size),
         "outcome": outcome,
+        **({"edit": excerpt} if excerpt else {}),
     }
+
+
+def proposal_edit(proposal):
+    # Only exact text replacements have comparable before/after excerpts.
+    # Do not flatten structural, formatting or math operations into fake text.
+    operations = proposal.get("operations", []) if proposal else []
+    if len(operations) != 1:
+        return None
+    operation = operations[0]
+    if operation.get("type") not in ("replace_text", "replace_selection", "replace_block_range"):
+        return None
+    before = operation.get("target", {}).get("expectedText")
+    after = operation.get("value")
+    if not isinstance(before, str) or not isinstance(after, str):
+        return None
+    return {"before": before, "after": after}
 
 
 def conversation_from_history(page):

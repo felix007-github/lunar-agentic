@@ -1204,6 +1204,7 @@ function createRetrievalChunks(
     const current = windows.at(-1);
     if (
       current &&
+      !/^h[1-6]$/.test(block.tagName) &&
       current.text.length + 1 + block.text.length <= targetCharacters
     ) {
       current.text += `\n${block.text}`;

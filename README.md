@@ -82,5 +82,6 @@ uv run --locked pre-commit run --all-files
 提交钩子按文件范围运行通用检查、Python 检查/测试及前端类型检查/单测，
 不等同于所有应用的完整测试。构建和回归命令见对应应用 README。
 
+迁移收尾与最近一次检查范围见[验收状态](docs/MIGRATION_STATUS.md)。
 [文档导航](docs/README.md)区分当前运行说明、设计资料和历史证据。
 编辑器架构图、旧性能数据和迁移记录已移至[归档](docs/archive/README.md)。

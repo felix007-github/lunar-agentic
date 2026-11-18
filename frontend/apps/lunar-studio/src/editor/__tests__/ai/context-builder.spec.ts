@@ -339,6 +339,7 @@ describe('Lunar AI editor context builder', () => {
       chunk.text.includes('Target body')
     );
     expect(targetChunk).toBeDefined();
+    expect(targetChunk.text).toBe('Second section\nTarget body');
 
     const result = createAiEditorContext(state, {
       selectionScope: 'document',
