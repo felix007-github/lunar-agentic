@@ -56,6 +56,41 @@ loopback 时，需先建立 SSH 隧道。默认集合 `lunar_orchestrator_chunks
 `/health` 是进程存活和配置状态，不会调用模型或探测下游依赖。
 未配置模型返回 `503 provider-unavailable`；未配置检索返回 `503 retrieval-unavailable`。
 
+### 本机离线开发：Ollama + Qdrant
+
+公司 Gateway 和 TEI 都不可达时，可以把模型与向量库整体换成本机服务。Ollama 同时
+提供聊天和 embedding 的 OpenAI 兼容端点，Qdrant 提供 macOS/Windows/Linux 单文件
+二进制，两者都不需要 Docker：
+
+```bash
+# 1. embedding 模型（1024 维，与默认 BAAI/bge-m3 一致）
+ollama pull bge-m3
+# 2. Qdrant：从 https://github.com/qdrant/qdrant/releases 下载对应平台压缩包，
+#    解压到 .local/（已 Git 忽略）
+# 3. .env 指向本机
+#    AI_GATEWAY_ENDPOINT=http://127.0.0.1:11434/v1
+#    AI_GATEWAY_TENANT_KEY=ollama
+#    AI_MODEL=<ollama list 中的模型>
+#    AI_EMBEDDING_ENDPOINT=http://127.0.0.1:11434/v1
+#    AI_EMBEDDING_API_KEY=ollama
+#    AI_EMBEDDING_MODEL=bge-m3
+#    QDRANT_URL=http://127.0.0.1:16333
+```
+
+启动并验证：
+
+```bash
+cd services/orchestrator
+QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__HTTP_PORT=16333 \
+QDRANT__STORAGE__STORAGE_PATH="$PWD/.local/qdrant-storage" .local/qdrant
+.venv/bin/python -m orchestrator
+.venv/bin/python scripts/smoke.py --retrieval
+```
+
+Ollama 的 `/v1/embeddings` 满足 `openai-compatible` 协议，Qdrant 集合会按首次向量
+维度自动创建。切回公司环境时恢复原 `.env`；embedding 身份变化后缓存 namespace 不同，
+需要重建索引。
+
 ## 与编辑器的关系
 
 前端 `lunar-editor-core` 提供基础 Source/版本/历史，通用 React 包提供适配器和公式/表格，

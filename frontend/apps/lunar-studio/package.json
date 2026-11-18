@@ -21,6 +21,8 @@
   "dependencies": {
     "@ant-design/icons": "^5.3.0",
     "@mache-hangar/components": "0.1.4",
+    "@mache-hangar/lunar-editor-core": "^0.0.2",
+    "@mache-hangar/lunar-editor-react": "^0.0.3",
     "@reduxjs/toolkit": "^2.11.1",
     "antd": "^5.27.6",
     "axios": "^1.2.2",
@@ -34,9 +36,7 @@
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "remend": "^1.4.0",
-    "unified": "^11.0.5",
-    "@mache-hangar/lunar-editor-core": "file:../../.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz",
-    "@mache-hangar/lunar-editor-react": "file:../../.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz"
+    "unified": "^11.0.5"
   },
   "devDependencies": {
     "@stencil/core": "4.43.4",

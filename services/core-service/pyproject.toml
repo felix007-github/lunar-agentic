@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "lunar-agent — human review surface for PDF→HTML conversion repairs (accept/reject tracked changes, edit, export)"
 readme = "README.md"
 authors = [
-    { name = "Wu, Yuhang", email = "yuhang.wu@lexisnexis.com" }
+    { name = "li, felix", email = "gefei.li007@outlook.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
