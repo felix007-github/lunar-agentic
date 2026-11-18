@@ -1,3 +1,4 @@
+import { parseNodeOperation } from './node-operations';
 import {
   AI_EDIT_PROTOCOL_VERSION,
   AI_INLINE_FORMATTING_TAG_NAMES,
@@ -481,6 +482,14 @@ function readOperation(
     };
   }
   const type = readString(record.type, `${path}.type`, issues);
+  if (type === 'edit_node') {
+    try {
+      return parseNodeOperation(record);
+    } catch (error) {
+      issues.push({ code: 'invalid-value', path, message: error instanceof Error ? error.message : 'Invalid node operation.' });
+      return { operationId: '', type: 'edit_node', action: 'delete', target: { sourceKey: '', parentSourceKey: '', expectedTagName: '' } };
+    }
+  }
   checkFields(
     record,
     type === 'upsert_summary'
@@ -830,6 +839,7 @@ function validateOperationSet(
     operations.some(
       (operation) =>
         operation.type === 'replace_selection' ||
+        operation.type === 'edit_node' ||
         operation.type === 'replace_block_range' ||
         operation.type === 'insert_math' ||
         operation.type === 'upsert_summary' ||

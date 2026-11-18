@@ -2,6 +2,13 @@ import {
   LUNAR_INLINE_FORMATTING_TAG_NAMES,
   type LunarInlineFormattingTagName,
 } from '@mache-hangar/lunar-editor-core/formatting/types';
+import type { AiEditNodeOperation, AiNodeCandidate } from './node-operations';
+export type {
+  AiEditNodeOperation,
+  AiNodeAnchor,
+  AiNodeCandidate,
+  AiNodeContent,
+} from './node-operations';
 
 /** Wire protocol version shared by the editor client and the AI backend. */
 export const AI_EDIT_PROTOCOL_VERSION = 'lunar-ai-edit/v1' as const;
@@ -295,6 +302,8 @@ export type AiEditorContextBudget = {
 
 export type AiEditorContext = {
   selection: AiSelectionContext;
+  nodeCandidates?: readonly AiNodeCandidate[];
+  nodeCandidatesTruncated?: boolean;
   documentStructure?: AiDocumentStructure;
   documentSummaryParts?: readonly AiDocumentSummaryPart[];
   mathEditCandidates?: readonly AiMathEditCandidate[];
@@ -329,7 +338,8 @@ export type AiEditOperationType =
   | 'replace_block_range'
   | 'set_math_latex'
   | 'insert_math'
-  | 'upsert_summary';
+  | 'upsert_summary'
+  | 'edit_node';
 
 /**
  * All operation targets in one proposal are resolved against baseVersion, not
@@ -409,6 +419,7 @@ export type AiUpsertSummaryOperation = {
 };
 
 export type AiEditOperation =
+  | AiEditNodeOperation
   | AiReplaceTextOperation
   | AiWrapSelectionOperation
   | AiFormatSelectionOperation

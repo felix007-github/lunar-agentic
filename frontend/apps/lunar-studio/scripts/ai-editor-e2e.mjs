@@ -21,6 +21,8 @@ const sourceHtml = [
   "</ul>",
   '<p id="batch-1">prepared by the Commission</p>',
   '<p id="batch-2">This was prepared by the Council and prepared by the Board</p>',
+  '<h2 id="structural-title">Report anchor</h2>',
+  '<table id="structural-table"><tbody><tr><td><p>Structural cell</p></td></tr></tbody></table>',
   "</body>",
   "</html>",
 ].join("");
@@ -254,13 +256,29 @@ const core = await startCoreFixture(async (body, res) => {
   if (body.requestMode === "scope-resolution") {
     respond({
       kind: "scope-resolution",
-      scope: body.context.selection.kind === "none" ? "document" : "selection",
+      scope: body.context.selection.kind === "none" || body.instruction === "Delete the table below this heading." ? "document" : "selection",
       summary: "Controlled editor test scope",
     });
     return;
   }
   assert.equal(body.protocolVersion, "lunar-ai-edit/v1");
   assert.equal(body.offsetUnit, "utf16-code-unit");
+  if (body.instruction === "Delete the table below this heading.") {
+    const nodes = body.context.nodeCandidates;
+    const heading = nodes.find(node => node.selected && node.text === "Report anchor");
+    const table = nodes.find(node => node.tagName === "table" && node.order > heading?.order);
+    assert.ok(heading, "The reference heading must remain available after composer focus.");
+    assert.ok(table, "The table after the reference heading must have a trusted target.");
+    assert.ok(body.allowedOperations.includes("edit_node"));
+    aiRequestCount += 1;
+    respond({ kind: "proposal", proposal: {
+      protocolVersion: body.protocolVersion, offsetUnit: body.offsetUnit,
+      requestId: body.requestId, proposalId: "structural-proposal", baseVersion: body.baseVersion,
+      summary: "Delete the table after Report anchor.",
+      operations: [{ operationId: "structural-operation", type: "edit_node", action: "delete", target: table.target }],
+    } });
+    return;
+  }
   const selection = body.context.selection;
   const isBlockRange = selection.kind === "multi_block_text";
   const isCandidateEdit = selection.kind === "none";
@@ -269,11 +287,11 @@ const core = await startCoreFixture(async (body, res) => {
     body.instruction === "Replace prepared by with issued by.";
   assert.deepEqual(
     body.allowedOperations,
-    isBlockRange
+    [...(isBlockRange
       ? ["replace_block_range"]
       : isCandidateEdit
       ? ["replace_text", "format_selection", "upsert_summary"]
-      : ["replace_text", "format_selection", "insert_math"]
+      : ["replace_text", "format_selection", "insert_math"]), ...(body.context.nodeCandidates?.length ? ["edit_node"] : [])]
   );
   assert.equal(body.documentId, documentId);
   assert.equal(body.contextScope, "full-document");
@@ -650,8 +668,22 @@ try {
   assert.doesNotMatch(html, /issued by/);
   assert.equal(aiRequestCount, 6);
 
+  await selectEditorText(page, "Report anchor");
+  await submitInstruction(page, "Delete the table below this heading.");
+  assert.equal(await page.$$eval('.ProseMirror table', nodes => nodes.length), 1);
+  await page.click('[data-testid="ai-editor-accept"]');
+  await page.waitForFunction(() => !document.querySelector('.ProseMirror table'));
+  html = await readSourceHtml(page);
+  assert.doesNotMatch(html, /<table/);
+  assert.match(html, /Report anchor/);
+  await clickHistory(page, "Undo");
+  await waitForEditorText(page, "Structural cell");
+  await clickHistory(page, "Redo");
+  await page.waitForFunction(() => !document.querySelector('.ProseMirror table'));
+  assert.equal(aiRequestCount, 7);
+
   process.stdout.write(
-    "AI editor browser E2E passed: bounded context/history, preview, accept, source export/save, undo/redo, reject, stale protection, sibling-list block replacement, no-selection targeting, and atomic full-document batch replacement.\n"
+    "AI editor browser E2E passed: bounded context/history, preview, accept, source export/save, undo/redo, reject, stale protection, sibling-list block replacement, no-selection targeting, atomic full-document batch replacement, and generic table deletion relative to a selected heading.\n"
   );
 } finally {
   await browser?.close();

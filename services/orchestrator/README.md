@@ -167,7 +167,7 @@ uv run --locked python scripts/smoke.py --retrieval
 
 公共 AI wire 协议的唯一维护入口是
 [`contracts/lunar-ai-edit-v1`](../../contracts/lunar-ai-edit-v1/README.md)，
-其中 `schemas/` 维护六份公共 JSON Schema，`fixtures/` 维护前后端共用样例。
+其中 `schemas/` 维护七份公共 JSON Schema，`fixtures/` 维护前后端共用样例。
 编辑器 core/react 组件在 web-components 仓库维护，AI 业务协议由本项目维护。
 
 修改公共 Schema 后，从本目录运行：
@@ -179,7 +179,7 @@ uv run --locked pytest tests/contracts -q
 ```
 
 `src/orchestrator/schemas/contracts/` 中的 `edit_request`、`edit_response`、
-`provider_result`、`proposal`、`exchange`、`node_reference` 是自动同步的发布副本，
+`provider_result`、`proposal`、`exchange`、`node_reference`、`node_operation` 是自动同步的发布副本，
 不要直接编辑。测试会检测副本漂移；wheel/sdist 构建会自动同步，sdist 包含公共契约，
 可以独立重建。Python 运行时只使用包内 Schema，不访问仓库相对路径。
 

@@ -79,10 +79,13 @@ export function createAiEditNodeReferences(
 ): AiEditNodeReference[] {
   const nodes = collectNodes(transaction.doc);
   const documentHash = fingerprint(nodes.map((node) => node.hash).join(':'));
-  const ranges = changes.map((change) => ({
-    from: transaction.mapping.map(change.pmFrom, -1),
-    to: transaction.mapping.map(change.pmTo, 1),
-  }));
+  const ranges = changes.flatMap((change) => [
+    { from: transaction.mapping.map(change.pmFrom, -1), to: transaction.mapping.map(change.pmTo, 1) },
+    ...(change.destinationPosition === undefined ? [] : [{
+      from: transaction.mapping.map(change.destinationPosition, -1),
+      to: transaction.mapping.map(change.destinationPosition, 1),
+    }]),
+  ]);
   return nodes
     .flatMap((item, index): AiEditNodeReference[] => {
       // A completely removed block has no node to navigate to. An empty text

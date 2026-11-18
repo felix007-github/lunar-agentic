@@ -1,3 +1,5 @@
+import { compileNodeOperation } from './node-compiler';
+import { clearSourceKeys } from './source-identities';
 import {
   closeHistory,
   Fragment,
@@ -78,6 +80,7 @@ export type CompiledAiEditProposal = {
 };
 
 export type AiCompiledTextChange = {
+  destinationPosition?: number;
   operationId: string;
   sourceKey: string;
   sourceFrom: number;
@@ -117,18 +120,6 @@ type ResolvedMathEdit = {
 };
 
 const previewContextCharacters = 40;
-
-function clearSourceKeys(node: ProseMirrorNode): ProseMirrorNode {
-  if (node.isText) {
-    return node;
-  }
-  const children: ProseMirrorNode[] = [];
-  node.forEach((child) => children.push(clearSourceKeys(child)));
-  const attrs = Object.prototype.hasOwnProperty.call(node.attrs, 'sourceKey')
-    ? { ...node.attrs, sourceKey: null }
-    : node.attrs;
-  return node.type.create(attrs, Fragment.fromArray(children), node.marks);
-}
 
 function createSummaryNode(operation: AiUpsertSummaryOperation) {
   return clearSourceKeys(
@@ -1619,6 +1610,12 @@ export function compileAiEditProposal(
 
   const sourceOperationId =
     options.sourceOperationId || `ai-edit:${proposal.proposalId}`;
+  const nodeOperation = proposal.operations.find(
+    operation => operation.type === 'edit_node'
+  );
+  if (nodeOperation?.type === 'edit_node') {
+    return compileNodeOperation(state, proposal, nodeOperation, sourceOperationId);
+  }
   const upsertSummary = proposal.operations.find(
     (operation): operation is AiUpsertSummaryOperation =>
       operation.type === 'upsert_summary'

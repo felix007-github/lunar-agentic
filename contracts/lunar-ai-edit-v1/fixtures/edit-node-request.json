@@ -1,0 +1,75 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "node-request-1",
+  "conversationId": "contract-conversation-1",
+  "documentId": "contract-document-1",
+  "baseVersion": {
+    "generation": 3,
+    "revision": 12
+  },
+  "instruction": "Delete the table immediately after the selected Report heading.",
+  "allowedOperations": [
+    "edit_node"
+  ],
+  "contextScope": "surrounding",
+  "conversation": {
+    "exchanges": [
+      {
+        "instruction": "Use concise legal wording.",
+        "response": "Shortened the selected wording.",
+        "outcome": "accepted"
+      }
+    ],
+    "truncated": false
+  },
+  "context": {
+    "selection": {
+      "kind": "node",
+      "sourceKey": "heading-1",
+      "expectedKind": "element",
+      "expectedTagName": "h2"
+    },
+    "focusNode": {
+      "sourceKey": "paragraph-1",
+      "kind": "element",
+      "tagName": "p",
+      "text": "Alpha Beta Omega",
+      "html": "<p>Alpha Beta Omega</p>"
+    },
+    "budget": {
+      "maxContentCharacters": 32000,
+      "usedContentCharacters": 39,
+      "truncated": false,
+      "omittedNearbyNodeCount": 0,
+      "truncatedSourceKeys": []
+    },
+    "nodeCandidates": [
+      {
+        "candidateId": "node-1",
+        "order": 1,
+        "tagName": "h2",
+        "text": "Report",
+        "selected": true,
+        "target": {
+          "sourceKey": "heading-1",
+          "parentSourceKey": "body-1",
+          "expectedTagName": "h2"
+        }
+      },
+      {
+        "candidateId": "node-2",
+        "order": 2,
+        "tagName": "table",
+        "text": "S. No. Page No. Paragraph",
+        "selected": false,
+        "target": {
+          "sourceKey": "table-1",
+          "parentSourceKey": "body-1",
+          "expectedTagName": "table"
+        }
+      }
+    ],
+    "nodeCandidatesTruncated": false
+  }
+}

@@ -15,10 +15,17 @@
 持久化编排位于 Python Orchestrator。SSE delta 只显示文字，只有最终校验通过的
 结果可以进入预览；用户 Accept 后才写入编辑器。
 
+## 通用结构编辑
+
+结构请求通过 `node-operations.ts` 的节点目录和类型化内容树、`node-compiler.ts` 的
+通用执行器处理。模型选择 request-local 节点 ID，后端绑定 source 目标；插入、替换、
+删除和移动共用组件库结构编译、版本校验、只读预览及 Undo/Redo。
+具体动作、预算和当前边界以统一能力清单为准；不为具体标题、表格名称或用户措辞加分支。
+
 ## 核心约束
 
 1. 协议版本固定为 `lunar-ai-edit/v1`。
-2. v1 支持 `replace_text`、`format_selection`、`replace_selection`、`replace_block_range`、`set_math_latex`、`insert_math` 和 `upsert_summary`：前六项分别对应单 SourceTextNode 文本替换、可信文本范围安全 inline 格式增删、单 SourceUnit 跨 inline 替换、同父级连续段落/标题选区、单个可信公式节点的 LaTeX 属性更新，以及相对单文本选区插入一个行内公式。`upsert_summary` 不接受模型 HTML，而是让编辑器将结构化摘要字段确定性渲染为 `document-summary-v1` 并插入文首或更新已有摘要。多个互不重叠的 `format_selection` 可以组成纯格式原子批次。旧 `wrap_selection` 仅作为 deprecated proposal 兼容入口保留，新请求不再广告它。
+2. v1 支持 `replace_text`、`format_selection`、`replace_selection`、`replace_block_range`、`set_math_latex`、`insert_math` 、`upsert_summary` 和 `edit_node`：前六项分别对应单 SourceTextNode 文本替换、可信文本范围安全 inline 格式增删、单 SourceUnit 跨 inline 替换、同父级连续段落/标题选区、单个可信公式节点的 LaTeX 属性更新，以及相对单文本选区插入一个行内公式。`upsert_summary` 不接受模型 HTML，而是让编辑器将结构化摘要字段确定性渲染为 `document-summary-v1` 并插入文首或更新已有摘要。多个互不重叠的 `format_selection` 可以组成纯格式原子批次。旧 `wrap_selection` 仅作为 deprecated proposal 兼容入口保留，新请求不再广告它。
 3. `sourceKey` 是当前 document generation 中的不透明定位符，AI 不能自行编造。
 4. 所有偏移都是 `utf16-code-unit`，与 JavaScript `String.length` 和 SourceTextNode 的 offset 语义一致。
 5. proposal 必须回显请求的 `requestId` 和 `baseVersion`。

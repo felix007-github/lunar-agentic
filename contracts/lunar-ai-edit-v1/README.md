@@ -6,7 +6,7 @@
 > 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 - `contract.json` 记录协议版本、offset 单位、支持的 operation、上下文范围和预算；
-- `schemas/` 是公共 AI wire JSON Schema 的唯一维护源，包含 `edit_request`、`edit_response`、`provider_result`、`proposal`、`exchange` 和 `node_reference`；
+- `schemas/` 是公共 AI wire JSON Schema 的唯一维护源，包含 `edit_request`、`edit_response`、`provider_result`、`proposal`、`exchange`、`node_reference` 和 `node_operation`；
 - `fixtures/replace-text-*` 覆盖单个 SourceTextNode 替换；
 - `fixtures/format-selection-*` 覆盖为可信文字范围添加或移除一组受限安全 inline 标签；运行时允许多个互不重叠的 `format_selection` 组成纯格式原子批次；
 - `fixtures/wrap-selection-*` 仅覆盖旧 v1 客户端的 deprecated 单标签添加别名；新客户端不得再广告该 operation；
@@ -51,6 +51,21 @@
 通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
 在 `frontend` 可运行 `pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
 
+## 通用节点操作
+
+`schemas/node_operation.json` 定义 `edit_node`：删除、前后插入、替换和前后移动。
+`fixtures/edit-node-*` 是前后端共用样例。一个 proposal 中只能包含这一个结构操作，
+不能与文字/公式/格式操作混批；所有目标均相对于 baseVersion。
+
+可选的 `context.nodeCandidates` 提供最多 128 个 request-local 节点候选，包含顺序、
+父候选、选择参照、类型及有界文字预览。模型只返回 candidateId/destinationId；后端
+绑定可信 source 目标，编辑器复验 sourceKey、parentSourceKey、expectedTagName 与版本。
+`nodeCandidatesTruncated` 与文字候选、只读 semantic structure 的截断标志相互独立。
+
+插入/替换的 `content` 是受限的 tagName/text/children 数据树，不能包含 HTML 或属性。
+父子语法、总节点/文字预算和矩形表格规则由两端原生校验，结构 Schema 及其嵌入副本
+须保持一致。模型内部 `edit_node` 使用候选 ID；wire operation 使用绑定后的 source 锚点。
+
 ## 同步、测试与发布
 
 公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从 `services/orchestrator` 运行：
@@ -62,7 +77,7 @@ uv run --locked pytest tests/contracts -q
 uv build --offline
 ```
 
-构建 wheel 和 sdist 时会自动同步六份公共 Schema；sdist 还携带这整个契约目录，
+构建 wheel 和 sdist 时会自动同步七份公共 Schema；sdist 还携带这整个契约目录，
 因此脱离仓库也能重新构建。Python 运行时只读取包内资源，无需 Node 或仓库根目录。
 契约测试检测副本漂移，并用这里的所有 request/proposal 样例验证 Python 结构校验、
 关系校验及 transport 响应。前端协议测试也读取这里的全部 proposal 样例。

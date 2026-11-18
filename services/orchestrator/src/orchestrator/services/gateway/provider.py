@@ -55,6 +55,7 @@ class GatewayProvider:
             and selection not in ("none", "math")
             and not (selection == "node" and context.get("editCandidates"))
             and not context.get("mathEditCandidates")
+            and not context.get("nodeCandidates")
         ):
             return message("当前选区不是可编辑文字，请重新选择文字或取消选区后使用智能全文定位。")
         if (
@@ -62,6 +63,7 @@ class GatewayProvider:
             and not any(
                 (
                     context.get("editCandidates"),
+                    context.get("nodeCandidates"),
                     context.get("mathEditCandidates"),
                     context.get("documentStructure", {}).get("blocks"),
                 )

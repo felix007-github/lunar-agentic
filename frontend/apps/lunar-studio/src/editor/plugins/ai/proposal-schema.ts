@@ -1,3 +1,4 @@
+import { AI_NODE_OPERATION_SCHEMA } from './node-operation-schema';
 import {
   AI_EDIT_PROTOCOL_VERSION,
   AI_INLINE_FORMATTING_TAG_NAMES,
@@ -285,6 +286,7 @@ export const AI_EDIT_PROPOSAL_JSON_SCHEMA = {
           setMathLatexOperationSchema,
           insertMathOperationSchema,
           upsertSummaryOperationSchema,
+          ...AI_NODE_OPERATION_SCHEMA.oneOf,
         ],
       },
     },

@@ -9,18 +9,37 @@
     "replace_block_range",
     "set_math_latex",
     "insert_math",
-    "upsert_summary"
+    "upsert_summary",
+    "edit_node"
   ],
   "maxEditOperations": 100,
   "maxDocumentEditCandidates": 5000,
   "documentStructureVersion": "semantic-blocks/v1",
   "maxDocumentStructureBlocks": 5000,
-  "requestModes": ["edit", "scope-resolution", "summary-chunk", "summary-reduce"],
+  "requestModes": [
+    "edit",
+    "scope-resolution",
+    "summary-chunk",
+    "summary-reduce"
+  ],
   "maxDocumentSummaryChunks": 64,
   "summaryChunkContentCharacters": 60000,
-  "contextScopes": ["focused-block", "surrounding", "document-outline", "full-document"],
+  "contextScopes": [
+    "focused-block",
+    "surrounding",
+    "document-outline",
+    "full-document"
+  ],
   "defaultContextContentCharacters": 32000,
   "maxContextContentCharacters": 100000,
   "maxConversationExchanges": 6,
-  "maxConversationContentCharacters": 12000
+  "maxConversationContentCharacters": 12000,
+  "nodeActions": [
+    "delete",
+    "insert_before",
+    "insert_after",
+    "replace",
+    "move_before",
+    "move_after"
+  ]
 }

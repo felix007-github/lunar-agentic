@@ -10,6 +10,7 @@ PUBLIC_SCHEMAS = (
     "proposal",
     "exchange",
     "node_reference",
+    "node_operation",
 )
 
 

@@ -6,6 +6,7 @@ import {
 export const SMART_CONTEXT_SCOPE = "full-document" as const;
 
 export const BASE_CONTEXT_OPTIONS = {
+  includeNodeCandidates: true,
   nearbySiblingCount: 0,
   includeOutline: true,
   maxOutlineItems: 100,
@@ -15,6 +16,7 @@ export const BASE_CONTEXT_OPTIONS = {
 } as const;
 
 export const COMPLETE_DOCUMENT_CONTEXT_OPTIONS = {
+  includeNodeCandidates: true,
   nearbySiblingCount: 0,
   includeOutline: true,
   maxOutlineItems: 100,

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { readFileSync, readdirSync } from 'fs';
 import { dirname, join, parse, resolve } from 'path';
+import { AI_NODE_OPERATION_SCHEMA } from '../../plugins/ai/node-operation-schema';
 import {
   AI_DEFAULT_CONTEXT_CONTENT_CHARACTERS,
   AI_DOCUMENT_STRUCTURE_VERSION,
@@ -70,6 +71,9 @@ function createProposal() {
 }
 
 describe('Lunar AI edit protocol', () => {
+  it('uses the canonical generic node operation schema', () => {
+    expect(AI_NODE_OPERATION_SCHEMA).toEqual(findContractFile('schemas', 'node_operation.json'));
+  });
   const proposalFixtures = readdirSync(join(findContractDirectory(), 'fixtures'))
     .filter(name => name.endsWith('-proposal.json'))
     .sort();
@@ -133,6 +137,7 @@ describe('Lunar AI edit protocol', () => {
       'set_math_latex',
       'insert_math',
       'upsert_summary',
+      'edit_node',
     ]);
     expect(contract.contextScopes).toEqual([
       'focused-block',
@@ -428,7 +433,7 @@ describe('Lunar AI edit protocol', () => {
     const operationSchemas =
       AI_EDIT_PROPOSAL_JSON_SCHEMA.properties.operations.items.oneOf;
     expect(
-      operationSchemas.map((operation) => operation.properties.type.const)
+      [...new Set(operationSchemas.map((operation) => operation.properties.type.const))]
     ).toEqual([
       'replace_text',
       'wrap_selection',
@@ -438,6 +443,7 @@ describe('Lunar AI edit protocol', () => {
       'set_math_latex',
       'insert_math',
       'upsert_summary',
+      'edit_node',
     ]);
     const legacyWrapSchema = operationSchemas[1];
     expect(legacyWrapSchema.properties.tagName.enum).toContain('b');

@@ -1,3 +1,4 @@
+import { createNodeCatalog } from './node-operations';
 import {
   NodeSelection,
   TextSelection,
@@ -89,6 +90,7 @@ export type AiEditorContextResult =
   | AiEditorContextUnavailable;
 
 export type CreateAiEditorContextOptions = {
+  includeNodeCandidates?: boolean;
   /** Read the live selection, or deliberately build a document-scope context. */
   selectionScope?: 'current' | 'document';
   nearbySiblingCount?: number;
@@ -1683,6 +1685,12 @@ export function createAiEditorContext(
   const context: AiEditorContext = {
     selection: selectionResult.selection,
   };
+  if (options.includeNodeCandidates) {
+    const catalog = createNodeCatalog(contextState, Math.min(20000, budget.maxContentCharacters));
+    context.nodeCandidates = catalog.nodes;
+    context.nodeCandidatesTruncated = catalog.truncated;
+    budget.usedContentCharacters += catalog.usedCharacters;
+  }
   if (selectionResult.selection.kind !== 'math') {
     const mathCandidateResult = createMathEditCandidates(
       contextState,

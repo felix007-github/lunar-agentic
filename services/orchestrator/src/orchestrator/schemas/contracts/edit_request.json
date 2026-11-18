@@ -97,7 +97,8 @@
           "replace_block_range",
           "set_math_latex",
           "insert_math",
-          "upsert_summary"
+          "upsert_summary",
+          "edit_node"
         ]
       }
     },
@@ -1148,6 +1149,79 @@
             "truncatedSourceKeys"
           ],
           "additionalProperties": false
+        },
+        "nodeCandidates": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "candidateId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "tagName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "selected": {
+                "type": "boolean"
+              },
+              "parentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "target": {
+                "type": "object",
+                "properties": {
+                  "sourceKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "parentSourceKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "expectedTagName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "sourceKey",
+                  "parentSourceKey",
+                  "expectedTagName"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "candidateId",
+              "order",
+              "tagName",
+              "text",
+              "selected",
+              "target"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nodeCandidatesTruncated": {
+          "type": "boolean"
         }
       },
       "required": [

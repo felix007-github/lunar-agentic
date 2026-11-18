@@ -1,3 +1,4 @@
+import { nodeContentHtml } from './node-operations';
 import {
   closeHistory,
   Plugin,
@@ -200,6 +201,25 @@ function buildPreviewDecorations(state: EditorState, preview: AiEditPreview) {
     const operation = preview.proposal.operations.find(
       (candidate) => candidate.operationId === change.operationId
     );
+    if (operation?.type === 'edit_node') {
+      if (change.pmFrom < change.pmTo) decorations.push(Decoration.node(change.pmFrom, change.pmTo, {
+        class: 'lunar-ai-preview__deletion', 'data-ai-operation-id': change.operationId,
+        title: `${operation.action}: ${operation.target.expectedTagName}`,
+      }));
+      if (operation.content || change.destinationPosition !== undefined) {
+        decorations.push(Decoration.widget(change.destinationPosition ?? change.pmFrom, () => {
+          const element = document.createElement('div');
+          element.className = 'lunar-ai-preview__insertion';
+          element.setAttribute('data-ai-operation-id', change.operationId);
+          element.setAttribute('data-html-editor-artifact', 'true');
+          element.contentEditable = 'false';
+          if (operation.content) element.innerHTML = nodeContentHtml(operation.content);
+          else element.textContent = `Move ${operation.target.expectedTagName} here`;
+          return element;
+        }, { side: -1, key: `node-edit-${change.operationId}` }));
+      }
+      return;
+    }
     if (
       operation?.type === 'format_selection' ||
       operation?.type === 'wrap_selection'

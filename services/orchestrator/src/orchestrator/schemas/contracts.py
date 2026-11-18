@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator, ValidationError, validators
 
 from ..core.errors import ServiceError
 from ..core.text import units
+from .node_operations import validate_content
 
 
 def _length(keyword, compare):
@@ -102,7 +103,7 @@ def _relations(value):
         )
     if "candidateId" in value and "target" in value:
         target = value["target"]
-        if "text" in value:
+        if "text" in value and "expectedText" in target:
             require(target["expectedText"] == value["text"], "Candidate text drift")
         if "latex" in value:
             require(
@@ -125,6 +126,7 @@ def _relations(value):
             "replace_block_range",
             "insert_math",
             "upsert_summary",
+            "edit_node",
         }
         require(
             not any(op["type"] in exclusive for op in operations) or len(operations) == 1,
@@ -136,6 +138,30 @@ def _relations(value):
             )
             _no_overlaps(operations)
     operation = value.get("type")
+    if operation == "edit_node" or value.get("kind") == "edit_node":
+        if "content" in value:
+            validate_content(value["content"])
+    if "nodeCandidates" in value:
+        candidates = value["nodeCandidates"]
+        require(len({c["candidateId"] for c in candidates}) == len(candidates), "Duplicate node ID")
+        require(
+            len({c["target"]["sourceKey"] for c in candidates}) == len(candidates),
+            "Duplicate node target",
+        )
+        require(sum(c["selected"] for c in candidates) <= 1, "Multiple selected nodes")
+        seen = set()
+        previous = 0
+        for candidate in candidates:
+            require(candidate["order"] > previous, "Unordered node catalog")
+            require(
+                not candidate.get("parentId") or candidate["parentId"] in seen,
+                "Invalid node parent",
+            )
+            require(
+                candidate["tagName"] == candidate["target"]["expectedTagName"], "Node tag drift"
+            )
+            previous = candidate["order"]
+            seen.add(candidate["candidateId"])
     if operation in ("format_selection", "wrap_selection"):
         require(value["target"]["to"] > value["target"]["from"], "Empty format target")
     if operation == "replace_block_range":
@@ -275,7 +301,14 @@ def validate(name: str, value, *, status=400, code="invalid-request"):
         shape = schema(name)
         result = _normalize(deepcopy(value), shape, shape)
         WireValidator(shape).validate(result)
-        if name in {"edit_request", "provider_result", "proposal", "edit_response", "model_output"}:
+        if name in {
+            "edit_request",
+            "provider_result",
+            "proposal",
+            "edit_response",
+            "model_output",
+            "node_operation",
+        }:
             _relations(result)
         if name == "validation_request":
             require(

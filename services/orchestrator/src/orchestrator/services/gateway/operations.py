@@ -153,6 +153,20 @@ def resolve_operations(request, result):
     candidates = context.get("editCandidates", [])
     if kind == "message":
         return result
+    if kind == "edit_node":
+        nodes = {node["candidateId"]: node for node in context.get("nodeCandidates", [])}
+        if "edit_node" not in allowed or result["candidateId"] not in nodes:
+            return message("当前请求没有提供对应的结构节点，未生成修改。")
+        target = nodes[result["candidateId"]]
+        values = {"action": result["action"]}
+        if "content" in result:
+            values["content"] = result["content"]
+        if "destinationId" in result:
+            destination = nodes.get(result["destinationId"])
+            if not destination or destination is target:
+                return message("移动目标不明确或与原节点相同，未生成修改。")
+            values["destination"] = destination["target"]
+        return proposal(request, result, [operation("edit_node", target["target"], **values)])
     if kind == "format_selection":
         if (
             selected != "text"

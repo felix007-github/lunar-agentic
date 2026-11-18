@@ -352,7 +352,13 @@ const AI_STRUCTURAL_INLINE_SOURCE_UNIT_TAGS = new Set([
   "th",
 ]);
 
-function createAllowedOperations(
+function createAllowedOperations(context: AiEditorContext): readonly AiEditOperationType[] {
+  const operations = createTextOperations(context);
+  return context.selection.kind !== 'math' && context.nodeCandidates?.length
+    ? [...operations, 'edit_node'] : operations;
+}
+
+function createTextOperations(
   context: AiEditorContext,
 ): readonly AiEditOperationType[] {
   if (context.selection.kind === "math") {

@@ -1,0 +1,23 @@
+{
+  "protocolVersion": "lunar-ai-edit/v1",
+  "offsetUnit": "utf16-code-unit",
+  "requestId": "node-request-1",
+  "proposalId": "contract-proposal-1",
+  "baseVersion": {
+    "generation": 3,
+    "revision": 12
+  },
+  "summary": "Delete the table following the Report heading.",
+  "operations": [
+    {
+      "operationId": "node-operation-1",
+      "type": "edit_node",
+      "action": "delete",
+      "target": {
+        "sourceKey": "table-1",
+        "parentSourceKey": "body-1",
+        "expectedTagName": "table"
+      }
+    }
+  ]
+}
