@@ -2,10 +2,6 @@ import {
   createAiEditRequest,
   selectAiRetrievalContextHits,
 } from "../../ai/index";
-import {
-  AI_MAX_CONTEXT_CONTENT_CHARACTERS,
-  AI_MAX_DOCUMENT_EDIT_CANDIDATES,
-} from "../../../../editor/plugins/ai/protocol";
 import { createMessage } from "../assistant-utils";
 import {
   BASE_CONTEXT_OPTIONS,
@@ -13,6 +9,8 @@ import {
   SUMMARY_DOCUMENT_CONTEXT_OPTIONS,
   RETRIEVED_DOCUMENT_CONTEXT_OPTIONS,
   RETRIEVAL_CHUNK_LIMIT,
+  RETRIEVAL_TRIGGER_CANDIDATES,
+  RETRIEVAL_TRIGGER_CHARACTERS,
   SMART_CONTEXT_SCOPE,
   SUMMARY_COMMAND,
 } from "./options";
@@ -157,8 +155,8 @@ export async function resolveAssistantContext(
       }
       const catalog = catalogResult.value;
       if (
-        catalog.totalCandidateCount <= AI_MAX_DOCUMENT_EDIT_CANDIDATES &&
-        catalog.totalCandidateCharacters <= AI_MAX_CONTEXT_CONTENT_CHARACTERS
+        catalog.totalCandidateCount <= RETRIEVAL_TRIGGER_CANDIDATES &&
+        catalog.totalCandidateCharacters <= RETRIEVAL_TRIGGER_CHARACTERS
       ) {
         showProgress({
           id: "collect-candidates",
