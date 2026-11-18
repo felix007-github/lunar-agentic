@@ -439,6 +439,7 @@ const core = await startCoreFixture(async (body, res) => {
 });
 let ai;
 const vite = await createServer({
+  cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/ai-editor", import.meta.url)),
   configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
   logLevel: "error",
   define: {

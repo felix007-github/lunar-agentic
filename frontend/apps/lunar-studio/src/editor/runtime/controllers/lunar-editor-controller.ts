@@ -1,4 +1,5 @@
 import type { EditorView } from '@mache-hangar/lunar-editor-core/pm';
+import { getTableState, runTableCommand, type TableCommand, type TableState } from '@mache-hangar/lunar-editor-react/extensions/table';
 import {
   acceptAiEditPreview as acceptCoreAiEditPreview,
   createAiEditorContext,
@@ -125,6 +126,7 @@ export class LunarEditorController extends EditorController {
   aiEditPreviewChange = new ControllerEvent<AiEditPreviewSnapshot>(true);
 
   historyStateChange = new ControllerEvent<LunarHistoryState>(true);
+  tableStateChange = new ControllerEvent<TableState>(true);
 
   selectionFormattingChange =
     new ControllerEvent<LunarSelectionFormattingState>(true);
@@ -188,6 +190,7 @@ export class LunarEditorController extends EditorController {
         }
       },
       onAiEditPreviewChange: (detail) => this.aiEditPreviewChange.emit(detail),
+      onTableStateChange: (detail) => this.tableStateChange.emit(detail),
       onHistoryStateChange: () => this.publishHistoryState(),
       onSelectionFormattingChange: (detail) =>
         this.selectionFormattingChange.emit(detail),
@@ -289,6 +292,14 @@ export class LunarEditorController extends EditorController {
     return this.readonly
       ? EMPTY_LUNAR_HISTORY_STATE
       : getLunarHistoryState(this.view?.state);
+  }
+
+  async getTableState(): Promise<TableState> {
+    return getTableState(this.view);
+  }
+
+  async runTableCommand(command: TableCommand): Promise<boolean> {
+    return !this.readonly && runTableCommand(this.view, command);
   }
 
   async undo(): Promise<boolean> {

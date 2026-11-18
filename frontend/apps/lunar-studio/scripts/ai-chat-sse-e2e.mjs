@@ -118,6 +118,7 @@ const { messages, writes } = core;
 let entry;
 let aiUrl;
 const vite = await createServer({
+  cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/chat-sse", import.meta.url)),
   root: fileURLToPath(new URL("..", import.meta.url)),
   configFile: false,
   logLevel: "error",

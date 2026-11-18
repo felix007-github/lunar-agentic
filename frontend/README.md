@@ -59,10 +59,12 @@ frontend/
 `-- LUNAR_EDITOR_DATA_FLOW.md
 ```
 
-通用 UI 和编辑器从 `@mache-hangar` npm 包安装，源码与发布在
+通用 UI 和编辑器以 `@mache-hangar` 包安装，源码与发布在
 [web-components](https://github.com/felix007-github/web-components) 维护。
 本仓库保留业务装配，不维护通用组件副本或共享包发布流程。
-版本以各应用 `package.json` 和工作区锁文件为准。
+版本以各应用 `package.json` 和工作区锁文件为准。Lunar Studio 的表格增强版当前使用
+[临时本地包](../docs/lunar-studio/LOCAL_PACKAGES.md)联调，产物放在 Git 忽略的 `frontend/.tmp/packages/`；
+验证并发布 npm 后切回正式版本，再提交依赖配置和锁文件。
 
 Lunar Studio 的编辑器集成细节见[编辑器 README](apps/lunar-studio/src/editor/README.md)和
 [数据流](LUNAR_EDITOR_DATA_FLOW.md)；Lunar Loop 的会话/流程模型保留在该应用内部。

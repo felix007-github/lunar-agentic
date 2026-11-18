@@ -18,6 +18,7 @@ window.navigate = async () => { window.revealed = await window.testEditor.reveal
 document.querySelector('button').onclick = window.navigate;
 `;
 const vite = await createServer({
+  cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/node-navigation", import.meta.url)),
   root: fileURLToPath(new URL("..", import.meta.url)),
   configFile: false,
   logLevel: "error",

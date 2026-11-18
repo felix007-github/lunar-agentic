@@ -7,6 +7,8 @@ import type {
   LunarHistoryState,
 } from "../../../../editor/index";
 import "./styles.scss";
+import type { TableCommand, TableState } from '@mache-hangar/lunar-editor-react/extensions/table';
+import { InsertTableButton } from "@mache-hangar/lunar-editor-react/extensions/table-ui";
 
 type EditorToolbarTool = Readonly<{
   icon: string;
@@ -63,6 +65,8 @@ type EditorToolbarProps = Readonly<{
   modeDisabled: boolean;
   formatting: LunarSelectionFormattingState;
   history: LunarHistoryState;
+  table: TableState;
+  onTableCommand: (command: TableCommand) => void;
   onHistory: (action: "undo" | "redo") => void;
   onFormat: (tagName: LunarSelectionFormattingTagName) => void;
   onModeChange: (mode: HtmlEditorMode) => Promise<boolean>;
@@ -74,6 +78,8 @@ export function EditorToolbar({
   modeDisabled,
   formatting,
   history,
+  table,
+  onTableCommand,
   onHistory,
   onFormat,
   onModeChange,
@@ -185,6 +191,7 @@ export function EditorToolbar({
             })}
           </div>
         ))}
+        <InsertTableButton state={table} disabled={modeDisabled} onCommand={onTableCommand} />
       </div>
       </> : null}
     </nav>

@@ -32,6 +32,9 @@ import {
   type EditorSelectionContext,
 } from "./selection-context";
 import { EditorToolbar } from "./toolbar/EditorToolbar";
+import { TableToolbar } from "@mache-hangar/lunar-editor-react/extensions/table-ui";
+import "@mache-hangar/lunar-editor-react/extensions/table-ui.css";
+import { EMPTY_TABLE_STATE, type TableCommand } from '@mache-hangar/lunar-editor-react/extensions/table';
 import "./styles.scss";
 
 const editorHeatContainerSelector =
@@ -88,6 +91,7 @@ export function DocumentEditor({
     EMPTY_LUNAR_SELECTION_FORMATTING_STATE,
   );
   const [history, setHistory] = useState(EMPTY_LUNAR_HISTORY_STATE);
+  const [table, setTable] = useState(EMPTY_TABLE_STATE);
   const [heatItemData, setHeatItemData] = useState<HeatItemData[]>([]);
   const [heatBarRenderKey, setHeatBarRenderKey] = useState(0);
 
@@ -196,6 +200,11 @@ export function DocumentEditor({
   };
 
   const showHeatBar = editorMode === "rich" && heatItemData.length > 0;
+  const handleTableCommand = async (command: TableCommand) => {
+    if (!(await editorRef.current?.runTableCommand(command))) {
+      WtNotificationService.warning('This table change could not be applied. Check the selected cells.');
+    }
+  };
 
   return (
     <section
@@ -211,6 +220,8 @@ export function DocumentEditor({
         modeDisabled={modeDisabled}
         formatting={formatting}
         history={history}
+        table={table}
+        onTableCommand={command => void handleTableCommand(command)}
         onHistory={action => void editorRef.current?.[action]()}
         onFormat={tagName => void handleFormat(tagName)}
         onModeChange={onModeChange}
@@ -238,6 +249,7 @@ export function DocumentEditor({
             }}
             onSelectionFormattingChange={setFormatting}
             onHistoryStateChange={setHistory}
+            onTableStateChange={setTable}
             onSourceExportError={(detail) =>
               WtNotificationService.error(detail.message)
             }
@@ -256,6 +268,8 @@ export function DocumentEditor({
         wrapRef={sectionRef}
         targetSelector=".html-editor__pane--active"
       />
+      <TableToolbar rootRef={sectionRef} state={table} disabled={modeDisabled || editorMode !== 'rich'}
+        onCommand={command => void handleTableCommand(command)} />
     </section>
   );
 }

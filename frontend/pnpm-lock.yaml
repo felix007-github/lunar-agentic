@@ -19,6 +19,9 @@ catalogs:
       specifier: ^24.3.0
       version: 24.43.1
 
+overrides:
+  '@mache-hangar/lunar-editor-core': file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz
+
 importers:
 
   .: {}
@@ -32,11 +35,11 @@ importers:
         specifier: 0.1.4
         version: 0.1.4(@stencil/core@4.43.4)(@types/react@19.2.14)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(vue@3.5.41(typescript@5.9.3))
       '@mache-hangar/lunar-editor-core':
-        specifier: 0.0.1
-        version: 0.0.1
+        specifier: file:../../.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz
+        version: file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz
       '@mache-hangar/lunar-editor-react':
-        specifier: 0.0.1
-        version: 0.0.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: file:../../.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz
+        version: file:.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz(@mache-hangar/components@0.1.4(@stencil/core@4.43.4)(@types/react@19.2.14)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(vue@3.5.41(typescript@5.9.3)))(antd@5.29.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@reduxjs/toolkit':
         specifier: ^2.11.1
         version: 2.12.0(react-redux@9.3.0(@types/react@19.2.14)(react@18.3.1)(redux@5.0.1))(react@18.3.1)
@@ -834,14 +837,23 @@ packages:
       vue:
         optional: true
 
-  '@mache-hangar/lunar-editor-core@0.0.1':
-    resolution: {integrity: sha512-gfZXejsD4RxAc28hS0859YCDTJxeJE6dVSEru4Rh25wW+887hi806Ot/Y5Nb/WgIMXwiG8+O4JNzrKylASQRtQ==}
+  '@mache-hangar/lunar-editor-core@file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz':
+    resolution: {integrity: sha512-N++QQ76VkOp+Dgucef89ylvnK+1KXgFGxPViCJfNXlbFNTc6aJhC4NHhdW5dqej9jK1n/XrxX7sz3Mw1Ou/Lhw==, tarball: file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz}
+    version: 0.0.2-table.1
 
-  '@mache-hangar/lunar-editor-react@0.0.1':
-    resolution: {integrity: sha512-TERT5Qrzs4SBstgkkopGnxKr6S7jAsl41MAT9poy0Zjdhy6spNtzMIjQy0SoBdCCJ7t0c3iiAspyV8qd05JQhw==}
+  '@mache-hangar/lunar-editor-react@file:.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz':
+    resolution: {integrity: sha512-lT/36k9P+MZkxUeMBgoVxn6C+QJoRk/f7aBGfvTuUiPaOmuCN/JdkK94DtiTygXfbs7yi7FI1vxGK0IvQcZnSg==, tarball: file:.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz}
+    version: 0.0.3-table-ui.0
     peerDependencies:
+      '@mache-hangar/components': ^0.1.4
+      antd: ^5.27.6
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      '@mache-hangar/components':
+        optional: true
+      antd:
+        optional: true
 
   '@marijn/find-cluster-break@1.0.3':
     resolution: {integrity: sha512-FY+MKLBoTsLNJF/eLWaOsXGdz6uh3Iu1axjPf6TUq92IYumcTcXWHoS747JARLkcdlJ/Waiaxc5wQfFO8jC6NA==}
@@ -5116,7 +5128,7 @@ snapshots:
       - react-dom
       - vue-router
 
-  '@mache-hangar/lunar-editor-core@0.0.1':
+  '@mache-hangar/lunar-editor-core@file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz':
     dependencies:
       '@codemirror/autocomplete': 6.20.3
       '@codemirror/commands': 6.11.0
@@ -5139,12 +5151,15 @@ snapshots:
       prosemirror-transform: 1.12.0
       prosemirror-view: 1.42.2
 
-  '@mache-hangar/lunar-editor-react@0.0.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@mache-hangar/lunar-editor-react@file:.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz(@mache-hangar/components@0.1.4(@stencil/core@4.43.4)(@types/react@19.2.14)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(vue@3.5.41(typescript@5.9.3)))(antd@5.29.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@mache-hangar/lunar-editor-core': 0.0.1
+      '@mache-hangar/lunar-editor-core': file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz
       mathlive: 0.110.0
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
+    optionalDependencies:
+      '@mache-hangar/components': 0.1.4(@stencil/core@4.43.4)(@types/react@19.2.14)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(vue@3.5.41(typescript@5.9.3))
+      antd: 5.29.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
   '@marijn/find-cluster-break@1.0.3': {}
 

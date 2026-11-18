@@ -1,5 +1,6 @@
 import { HtmlEditorController } from '../runtime/controllers/html-editor-controller';
 import { EMPTY_LUNAR_HISTORY_STATE } from '@mache-hangar/lunar-editor-core/history';
+import { EMPTY_TABLE_STATE } from '@mache-hangar/lunar-editor-react/extensions/table';
 import {
   forwardRef,
   useCallback,
@@ -133,6 +134,9 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
                     : EMPTY_LUNAR_HISTORY_STATE
                 )
               }
+              onTableStateChange={(detail) => controller.tableStateChange.emit(
+                controller.editorMode === 'rich' ? detail : EMPTY_TABLE_STATE
+              )}
               onPageSectionClick={(detail) =>
                 controller.pageSectionClick.emit(detail)
               }

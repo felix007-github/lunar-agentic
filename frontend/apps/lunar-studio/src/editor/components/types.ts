@@ -9,6 +9,7 @@ type Handlers<C, K extends keyof C> = {
   ) => void;
 };
 export const htmlEvents = [
+  'tableStateChange',
   'pageSectionClick',
   'reviewChangeResolved',
   'selectionMenuAction',
@@ -22,6 +23,8 @@ export const htmlEvents = [
 ] as const;
 export type HtmlEditorApi = Pick<
   HtmlEditorController,
+  | 'getTableState'
+  | 'runTableCommand'
   | 'getHistoryState'
   | 'undo'
   | 'redo'
@@ -66,6 +69,7 @@ export type HtmlEditorProps = Partial<
     content: string;
   };
 export const lunarEvents = [
+  'tableStateChange',
   'pageSectionClick',
   'reviewChangeResolved',
   'selectionMenuAction',
@@ -78,6 +82,8 @@ export const lunarEvents = [
 ] as const;
 export type LunarEditorApi = Pick<
   LunarEditorController,
+  | 'getTableState'
+  | 'runTableCommand'
   | 'getHtml'
   | 'getSourceCommit'
   | 'setHtml'

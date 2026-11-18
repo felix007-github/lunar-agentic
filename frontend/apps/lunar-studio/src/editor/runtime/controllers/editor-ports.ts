@@ -11,6 +11,8 @@ export type RichEditorPort = Pick<
   | 'getSourceState'
   | 'getSelectionFormattingState'
   | 'getHistoryState'
+  | 'getTableState'
+  | 'runTableCommand'
   | 'undo'
   | 'redo'
   | 'toggleInlineFormatting'

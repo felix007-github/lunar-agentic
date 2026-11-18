@@ -15,7 +15,8 @@
     "test:e2e:sse": "node scripts/ai-chat-sse-e2e.mjs",
     "test:editor": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.editor.config.cjs --runInBand",
     "test:e2e:navigation": "node scripts/ai-chat-node-navigation-e2e.mjs",
-    "test:browser": "pnpm run test:e2e:ai && pnpm run test:e2e:sse && pnpm run test:e2e:navigation"
+    "test:e2e:tables": "node scripts/table-editor-e2e.mjs",
+    "test:browser": "pnpm run test:e2e:tables && pnpm run test:e2e:ai && pnpm run test:e2e:sse && pnpm run test:e2e:navigation"
   },
   "dependencies": {
     "@ant-design/icons": "^5.3.0",
@@ -34,8 +35,8 @@
     "remark-parse": "^11.0.0",
     "remend": "^1.4.0",
     "unified": "^11.0.5",
-    "@mache-hangar/lunar-editor-core": "0.0.1",
-    "@mache-hangar/lunar-editor-react": "0.0.1"
+    "@mache-hangar/lunar-editor-core": "file:../../.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz",
+    "@mache-hangar/lunar-editor-react": "file:../../.tmp/packages/mache-hangar-lunar-editor-react-0.0.3-table-ui.0.tgz"
   },
   "devDependencies": {
     "@stencil/core": "4.43.4",

@@ -1,5 +1,5 @@
 import { createMathExtension } from '@mache-hangar/lunar-editor-react/extensions/math';
-import { createTableExtension } from '@mache-hangar/lunar-editor-react/extensions/table';
+import { createTableExtension, type TableState } from '@mache-hangar/lunar-editor-react/extensions/table';
 import type { EditorExtension } from '@mache-hangar/lunar-editor-core/extensions';
 import { isHtmlBlockElement } from '@mache-hangar/lunar-editor-core/schema';
 import { featureNodes } from '../runtime/schema/feature-nodes';
@@ -27,7 +27,8 @@ const attr = (
   name: string
 ) => element.attributes.find((attribute) => attribute.name === name)?.value;
 export function createLunarAgentExtensions(
-  onPreview?: (detail: AiEditPreviewSnapshot) => void
+  onPreview?: (detail: AiEditPreviewSnapshot) => void,
+  onTableStateChange?: (detail: TableState) => void
 ): EditorExtension[] {
   return [
     {
@@ -106,7 +107,7 @@ export function createLunarAgentExtensions(
           .includes('html-page-section'),
     },
     createMathExtension(),
-    createTableExtension(),
+    createTableExtension({ onStateChange: onTableStateChange }),
     {
       name: 'lunar-agent-document-presentation',
       plugins: () => [

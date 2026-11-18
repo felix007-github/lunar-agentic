@@ -8,6 +8,7 @@ import type {
   CreateAiEditorContextOptions,
 } from '../../plugins/ai/index';
 import { formatter } from '@mache-hangar/lunar-editor-core/code/formatter';
+import { EMPTY_TABLE_STATE, type TableCommand, type TableState } from '@mache-hangar/lunar-editor-react/extensions/table';
 import {
   EMPTY_LUNAR_HISTORY_STATE,
   type LunarHistoryState,
@@ -94,6 +95,7 @@ export class HtmlEditorController extends EditorController {
   aiEditPreviewChange = new ControllerEvent<AiEditPreviewSnapshot>(true);
 
   historyStateChange = new ControllerEvent<LunarHistoryState>(true);
+  tableStateChange = new ControllerEvent<TableState>(true);
 
   selectionFormattingChange =
     new ControllerEvent<LunarSelectionFormattingState>(true);
@@ -225,6 +227,8 @@ export class HtmlEditorController extends EditorController {
     const mode = this.editorMode;
     const history = await this.getHistoryState();
     if (this.editorMode === mode) this.historyStateChange.emit(history);
+    const table = await this.getTableState();
+    if (this.editorMode === mode) this.tableStateChange.emit(table);
   }
 
   async getHistoryState(): Promise<LunarHistoryState> {
@@ -234,6 +238,18 @@ export class HtmlEditorController extends EditorController {
         this.richEditorEl as RichEditorWithHistory | undefined
       )?.getHistoryState?.() ?? EMPTY_LUNAR_HISTORY_STATE
     );
+  }
+
+  async getTableState(): Promise<TableState> {
+    return this.editorMode === 'rich'
+      ? this.richEditorEl?.getTableState?.() ?? EMPTY_TABLE_STATE
+      : EMPTY_TABLE_STATE;
+  }
+
+  async runTableCommand(command: TableCommand): Promise<boolean> {
+    return this.editorMode === 'rich'
+      ? this.richEditorEl?.runTableCommand?.(command) ?? false
+      : false;
   }
 
   async undo(): Promise<boolean> {
