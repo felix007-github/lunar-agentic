@@ -1,15 +1,15 @@
 import App from "../App";
-import LegacyLoopRoute from "../LegacyLoopRoute";
+import LegacyLoopRoute from "./LegacyLoopRoute";
 import { lazy } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
-const FilesCenter = lazy(() => import("@studio/pages/files-center/index"));
-const HumanLoop = lazy(() => import("@studio/pages/human-loop/index"));
-const StudioLayout = lazy(() => import("@studio/StudioLayout"));
-const LoopLayout = lazy(() => import("@/modules/loop/LoopLayout"));
-const SearchPage = lazy(() => import("@/modules/loop/pages/SearchPage").then(module => ({ default: module.SearchPage })));
-const FlowsPage = lazy(() => import("@/modules/loop/pages/FlowsPage").then(module => ({ default: module.FlowsPage })));
-const EvaluationsPage = lazy(() => import("@/modules/loop/pages/EvaluationsPage").then(module => ({ default: module.EvaluationsPage })));
+const DocumentLibraryPage = lazy(() => import("@/pages/DocumentLibraryPage"));
+const DocumentWorkspacePage = lazy(() => import("@/pages/DocumentWorkspacePage"));
+const DocumentLayout = lazy(() => import("@/layouts/DocumentLayout"));
+const OperationsLayout = lazy(() => import("@/layouts/OperationsLayout"));
+const SearchPage = lazy(() => import("@/pages/SearchPage").then(module => ({ default: module.SearchPage })));
+const FlowsRoute = lazy(() => import("./FlowsRoute"));
+const EvaluationsPage = lazy(() => import("@/pages/EvaluationsPage").then(module => ({ default: module.EvaluationsPage })));
 
 const router = createBrowserRouter([
   {
@@ -21,17 +21,17 @@ const router = createBrowserRouter([
         element: <Navigate to="/files-center" replace />,
       },
       {
-        element: <StudioLayout />,
+        element: <DocumentLayout />,
         children: [
-          { path: "/files-center", element: <FilesCenter />, handle: { title: "Files Center" } },
-          { path: "/human-loop/:id", element: <HumanLoop />, handle: { title: "Human Loop" } },
+          { path: "/files-center", element: <DocumentLibraryPage />, handle: { title: "Files Center" } },
+          { path: "/human-loop/:id", element: <DocumentWorkspacePage />, handle: { title: "Human Loop", hidePlatformNavigation: true } },
         ],
       },
       {
-        element: <LoopLayout />,
+        element: <OperationsLayout />,
         children: [
           { path: "/search", element: <SearchPage />, handle: { title: "法律搜索" } },
-          { path: "/flows", element: <FlowsPage />, handle: { title: "对话流程" } },
+          { path: "/flows", element: <FlowsRoute />, handle: { title: "对话流程" } },
           { path: "/evaluations", element: <EvaluationsPage />, handle: { title: "固定任务评测" } },
         ],
       },

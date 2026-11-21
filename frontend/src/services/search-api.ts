@@ -1,0 +1,11 @@
+import { LEGAL_API, request } from './operations-api';
+import type { ChatState, Conversation } from '../types/search';
+
+export const searchApi = {
+  state: (signal?: AbortSignal) => request<ChatState>(LEGAL_API, '/state', undefined, signal),
+  conversation: (id: string, signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/conversations/' + encodeURIComponent(id), undefined, signal),
+  forRequest: (id: string, signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/chat/requests/' + encodeURIComponent(id), undefined, signal),
+  createConversation: (signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/conversations', {}, signal),
+  chatEndpoint: LEGAL_API + '/chat',
+  resumeEndpoint: (id: string) => LEGAL_API + '/chat/requests/' + encodeURIComponent(id) + '/resume',
+};

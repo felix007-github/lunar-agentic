@@ -38,7 +38,7 @@
 4. 在本仓库 `frontend` 运行 `pnpm --filter lunar-studio test:editor`；core 包内测试在
    web-components 仓库运行。类型/构建入口见[文档导航](README.md)。
 5. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
-   `frontend/src/modules/studio/editor/runtime/source/`，业务集成回归在 `frontend/src/modules/studio/editor/__tests__/`。
+   `frontend/src/editor/runtime/source/`，业务集成回归在 `frontend/src/editor/__tests__/`。
 
 ## Architecture Slice Map
 

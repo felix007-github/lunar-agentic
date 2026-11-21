@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readEventStream,streamChat} from '../../src/modules/loop/lib/sse.mjs';
+import {readEventStream,streamChat} from '../../src/services/search-stream.mjs';
 
 test('UTF-8 byte splits, CRLF, comments and multiline event data',async()=>{
  const bytes=new TextEncoder().encode(': keepalive\r\nevent: delta\r\ndata: {\r\ndata: "text":"中文🧠"}\r\n\r\nevent: done\ndata: {}\n\n');

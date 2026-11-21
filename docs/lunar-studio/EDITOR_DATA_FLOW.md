@@ -13,7 +13,7 @@
 |---|---|---|
 | 基础内核 | [`lunar-editor-core/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-core/src) | SourceDocument、SourceMap、基础 Schema、事务编译、版本、历史与扩展契约；不依赖 React/Stencil 或 lunar-agent |
 | 通用 React 层 | [`lunar-editor-react/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-react/src) | RichEditor、CodeEditor、hooks，以及按需启用的公式/表格扩展 |
-| 产品装配 | [`apps/lunar-studio/src/editor`](../../frontend/src/modules/studio/editor) | HtmlEditor/LunarEditor 产品组件、controller、修订、引文、PDF 页码、AI 协议和摘要模板 |
+| 产品装配 | [`frontend/src/editor`](../../frontend/src/editor) | HtmlEditor/LunarEditor 产品组件、controller、修订、引文、PDF 页码、AI 协议和摘要模板 |
 | 对话与检索 | [`services/orchestrator`](../../services/lunar-api/src/lunar_api/studio/README.md) | Python 服务绑定可信目标，编排模型、检索和聊天生命周期；不拥有编辑器源码 |
 | 持久化 | [`services/core-service`](../../services/lunar-api/src/lunar_api/documents/README.md) | 保存案例、文件、最终 HTML 和聊天记录；不保存当前 PM 编辑状态 |
 
@@ -2455,11 +2455,11 @@ sequenceDiagram
 
 ## 40. 初始化链路
 
-1. [React 产品组件](../../frontend/src/modules/studio/editor/components/lunar-editor.tsx) 和
-   [controller](../../frontend/src/modules/studio/editor/runtime/controllers/lunar-editor-controller.ts)：props、挂载/清理、`setSourceInput()`。
-2. [产品工厂](../../frontend/src/modules/studio/editor/create-lunar-agent-editor.ts)、
-   [扩展装配](../../frontend/src/modules/studio/editor/plugins/index.ts) 和
-   [Schema profile](../../frontend/src/modules/studio/editor/runtime/schema/profile.ts)：显式注入产品能力。
+1. [React 产品组件](../../frontend/src/editor/components/lunar-editor.tsx) 和
+   [controller](../../frontend/src/editor/runtime/controllers/lunar-editor-controller.ts)：props、挂载/清理、`setSourceInput()`。
+2. [产品工厂](../../frontend/src/editor/create-lunar-agent-editor.ts)、
+   [扩展装配](../../frontend/src/editor/plugins/index.ts) 和
+   [Schema profile](../../frontend/src/editor/runtime/schema/profile.ts)：显式注入产品能力。
 3. [core 引擎](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/lunar-editor.ts)：创建/重置 EditorView，先编译再 apply。
 4. [parser](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/parser.ts)、
    [DOM projection](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/dom-projection.ts)：Source 解析、identity 和 text bindings。
@@ -2474,17 +2474,17 @@ sequenceDiagram
 4. [structural compiler](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/structural-compiler.ts) 和
    [阶段模块](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-core/src/source/structural)：范围、身份、导入、投影及选区；
    [scoped projection](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/scoped-projection.ts) 提供通用局部 Source 视图。
-5. App [Review compiler](../../frontend/src/modules/studio/editor/runtime/source/review-compiler.ts) 和
-   [Review projection](../../frontend/src/modules/studio/editor/runtime/source/review-projection.ts)：业务 remove/unwrap 和局部多范围校验。
+5. App [Review compiler](../../frontend/src/editor/runtime/source/review-compiler.ts) 和
+   [Review projection](../../frontend/src/editor/runtime/source/review-projection.ts)：业务 remove/unwrap 和局部多范围校验。
 6. [SourceMutationStep](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/source-mutation-step.ts)、
    [SourceMap plugin](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/source-map-plugin.ts)、
    [mutation](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/mutation.ts)：正反批次、同步状态与原子应用。
 7. [source-map](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/source-map.ts)、
    [model](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/model.ts)、
    [parent-index](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/parent-index.ts)：惰性映射、稀疏 node overlay 和当前父索引。
-8. [性能回归](../../frontend/src/modules/studio/editor/__tests__/source/source-performance.spec.ts)、
-   [局部投影回归](../../frontend/src/modules/studio/editor/__tests__/source/source-incremental-projection.spec.ts)、
-   [Review 局部回归](../../frontend/src/modules/studio/editor/__tests__/review/review-incremental-projection.spec.ts)。
+8. [性能回归](../../frontend/src/editor/__tests__/source/source-performance.spec.ts)、
+   [局部投影回归](../../frontend/src/editor/__tests__/source/source-incremental-projection.spec.ts)、
+   [Review 局部回归](../../frontend/src/editor/__tests__/review/review-incremental-projection.spec.ts)。
 
 SourceUnit、结构编辑和 Review 的提交批次统一经过
 `applySourceMutationBatchWithCleanup()`：
@@ -2501,8 +2501,8 @@ Source plugin 和历史按普通 mutation 重放，避免产生未记录在历�
 1. [export](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/export.ts)：同步状态校验和 commit。
 2. [serializer](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/source/serializer.ts)：原始切片、修改后的文本和 inserted node 序列化。
 3. [core session](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/utils/html-session.ts)：Rich body 合并、generation/revision、检查点。
-4. [App session 策略](../../frontend/src/modules/studio/editor/runtime/utils/html-session.ts) 和
-   [Host controller](../../frontend/src/modules/studio/editor/runtime/controllers/html-editor-controller.ts)：产品清理规则、模式切换与保存入口。
+4. [App session 策略](../../frontend/src/editor/runtime/utils/html-session.ts) 和
+   [Host controller](../../frontend/src/editor/runtime/controllers/html-editor-controller.ts)：产品清理规则、模式切换与保存入口。
 
 ---
 
@@ -2577,7 +2577,7 @@ HTML
 | ProseMirror 插件、类型和命令 | `@mache-hangar/lunar-editor-core/pm`；使用方无需重复声明 prosemirror-* |
 | 通用 React 挂载 | `@mache-hangar/lunar-editor-react` |
 | 可选公式/表格 | `@mache-hangar/lunar-editor-react/extensions/math`、`/extensions/table`，分别引入对应 CSS |
-| lunar-agent 产品 ref API、AI、修订 | [App editor 入口](../../frontend/src/modules/studio/editor/index.ts) 及该目录内产品模块 |
+| lunar-agent 产品 ref API、AI、修订 | [App editor 入口](../../frontend/src/editor/index.ts) 及该目录内产品模块 |
 
 扩展命名、依赖校验、Schema 隔离和序列化合同见
 [core README](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/README.md)；通用组件行为见

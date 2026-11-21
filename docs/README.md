@@ -22,10 +22,10 @@
 
 | 内容 | 入口 |
 | --- | --- |
-| Studio 页面与编辑器装配 | [Studio](../frontend/src/modules/studio/README.md)、[App editor](../frontend/src/modules/studio/editor/README.md) |
+| 前端职责、页面与编辑器装配 | [源码目录](../frontend/src/README.md)、[页面](../frontend/src/pages/README.md)、[App editor](../frontend/src/editor/README.md) |
 | Source、事务、历史与导出 | [编辑器数据流](lunar-studio/EDITOR_DATA_FLOW.md) |
-| AI 助手上下文和提案 | [集成说明](lunar-studio/ASSISTANT_INTEGRATION.md)、[Assistant](../frontend/src/modules/studio/components/Assistant/README.md) |
-| 搜索、流程与评测页面 | [Loop](../frontend/src/modules/loop/README.md) |
+| AI 助手上下文和提案 | [集成说明](lunar-studio/ASSISTANT_INTEGRATION.md)、[Assistant](../frontend/src/components/assistant/README.md) |
+| 搜索、流程与评测页面 | [统一前端](../frontend/README.md)、[Loop 专题](lunar-loop/README.md) |
 | 公共编辑协议 | [Lunar AI Edit v1](../contracts/lunar-ai-edit-v1/README.md) |
 | 跨应用执行记录 | [Agent Run v1](../contracts/agent-run-v1/README.md) |
 | 固定任务、模型／提示词／策略对照 | [Agent Evaluation v1](../contracts/agent-evaluation-v1/README.md) |

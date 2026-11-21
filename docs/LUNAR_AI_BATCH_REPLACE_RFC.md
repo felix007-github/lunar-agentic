@@ -1,6 +1,6 @@
 # Lunar AI 全文批量文本替换 RFC（P5）
 
-> 文档角色：P5 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+> 文档角色：P5 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 状态：Implemented · 2026-08-19
 
@@ -9,7 +9,7 @@
 字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
-> `frontend/src/modules/studio/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> `frontend/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
 > 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 验证命令与历史记录口径见[文档索引](README.md)。
 

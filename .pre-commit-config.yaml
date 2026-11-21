@@ -12,13 +12,13 @@ repos:
   - id: check-merge-conflict
   - id: check-yaml
   - id: end-of-file-fixer
-    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+    exclude: ^(?:docs/archive/|frontend/src/utils/markdown/vendor/)
   - id: mixed-line-ending
     args:
     - --fix=no
-    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+    exclude: ^(?:docs/archive/|frontend/src/utils/markdown/vendor/)
   - id: trailing-whitespace
-    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+    exclude: ^(?:docs/archive/|frontend/src/utils/markdown/vendor/)
 - repo: local
   hooks:
   - id: lunar-api-ruff
@@ -44,7 +44,7 @@ repos:
     entry: node scripts/pre-commit-eslint.mjs
     language: system
     files: ^frontend/.*\.[cm]?[jt]sx?$
-    exclude: ^frontend/(?:src/modules/loop/|tests/loop/)
+    exclude: ^frontend/(?:src/pages/(?:SearchPage|FlowsPage|RunsPage|EvaluationsPage)\.tsx$|src/hooks/useImprovementEligibility\.ts$|tests/loop/)
   - id: frontend-app-typecheck
     name: frontend app · typecheck
     entry: pnpm --dir frontend typecheck

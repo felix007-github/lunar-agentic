@@ -1,65 +1,63 @@
-# 前端工作区
+# 前端开发
 
-Studio 与 Loop 合并为一个 React + TypeScript 项目 `frontend/`，共用入口、路由、依赖与构建产物。DEX 保留为独立实验项目。两者通过根 pnpm 工作区与一份 `pnpm-lock.yaml` 管理。
+平台使用一个 React + TypeScript 项目 `frontend/`，共用入口、路由、依赖与构建产物。DEX 是独立实验项目。两者使用根 pnpm 工作区与同一份 `pnpm-lock.yaml`。
 
-## 应用与命令
+## 安装与启动
 
-以下命令均在仓库根目录执行：
-
-| 应用 | 开发 | 构建 | 地址 |
-| --- | --- | --- | --- |
-| [平台前端](../../frontend/README.md)（Studio + Loop） | `pnpm dev` | `pnpm build` | [127.0.0.1:5100](http://127.0.0.1:5100) |
-| [DEX Lab](../../experiments/dex/web/README.md) | `pnpm dev:dex-lab` | `pnpm build:dex-lab` | [127.0.0.1:5173](http://127.0.0.1:5173) |
-
-Lunar Studio 依赖 Core（8000）和 Orchestrator（8001）；DEX Lab 使用 DEX API（8002）；
-Lunar Loop 通过开发代理访问 Legal Search（4321）和 RSI（4319）。服务启动见[后端说明](services.md)。
-
-`pnpm dev:platform` 可同时启动主线后端和前端，组合与端口参数见[统一开发启动](services.md#统一开发启动)。Studio 的 `VITE_CORE_API_URL` 可覆盖 Core API 地址，默认值保持原开发／生产配置；启动器会连同 AI 地址一起注入公开 URL。
-
-## 安装
-
-首次开发从仓库根目录执行 `uv run --locked scripts/setup.py`，统一安装依赖和 Git 钩子。
-环境要求见[根 README](../../README.md)。
-
-仅同步前端依赖时，在仓库根目录执行：
+首次在仓库根目录运行 `uv run --locked scripts/setup.py`。以后可用 `pnpm dev:platform` 启动平台，或分别运行：
 
 ```powershell
-pnpm install --frozen-lockfile
+pnpm dev
+uv run --directory services/lunar-api lunar-api
+uv run --directory services/tools tools
 ```
 
-此命令只安装前端依赖，不代替统一安装入口。不要在子应用生成额外的 npm/pnpm 锁文件。
+平台前端默认 `http://127.0.0.1:5100`，统一 API 为 8000，Tools 为 4322。文档编辑和固定摘要评测可以省略 Tools；法律搜索需要它提供 MCP 能力。启动组合、私有数据根和自定义端口见[服务开发](services.md)。DEX 使用 `pnpm dev:dex-lab`，默认 `127.0.0.1:5173`，不进入平台默认组合。
 
-## 检查范围
+前端以 `VITE_API_URL` 指定公开 API 基址，默认 `/api`。Vite 将 `/api` 原样代理到 Lunar API；生产部署同样需要 API 代理和 SPA 路由回退。`VITE_CORE_API_URL` 和各 AI／搜索 endpoint 可用于显式嵌入覆盖，但不代表需要恢复旧的多个业务后端进程。模型凭证只放服务端，不能写入 `VITE_`。
 
-| 范围 | 命令（在仓库根目录执行） |
-| --- | --- |
-| 统一前端类型检查 | `pnpm typecheck` |
-| Studio 与公共壳层 Lint | `pnpm --dir frontend lint` |
-| 应用单测 / 编辑器回归 | `pnpm --dir frontend test:unit` / `pnpm --dir frontend test:editor` |
-| Studio 隔离浏览器回归 | `pnpm --dir frontend test:browser:studio` |
-| DEX Lab 类型检查 | `pnpm --filter dex-lab typecheck` |
-| Loop 单测 | `pnpm --dir frontend test:loop` |
-| Loop 隔离浏览器回归 | `pnpm --dir frontend test:browser:loop` |
+只同步前端时可在根目录执行 `pnpm install --frozen-lockfile`，不要在子目录生成第二份锁文件。通用编辑器由 [web-components](https://github.com/felix007-github/web-components) 维护；当前 React 适配器使用正式发布的 0.0.4。临时联调规则见[本地组件包](../lunar-studio/LOCAL_PACKAGES.md)。
 
-根脚本 `pnpm dev`、`pnpm build`、`pnpm test`、`pnpm preview`、`pnpm typecheck` 指向统一平台前端；DEX 使用自己的命令。完整入口见[统一前端说明](../../frontend/README.md)。
+## 源码职责
 
-## 目录与共享依赖
+`src/` 按技术职责组织，不按 Studio／Loop 建立 `features/` 或 `modules/`：
 
 ```text
-仓库根目录/
-|-- frontend/
-|-- experiments/dex/web/
-|-- package.json
-|-- pnpm-workspace.yaml
-`-- pnpm-lock.yaml
+src/
+├── main.tsx
+├── app/         入口装配、路由、Provider、导航
+├── pages/       路由页面
+├── layouts/     页面框架与面板布局
+├── components/  UI 组件
+├── hooks/       React 生命周期与交互协调
+├── services/    API、HTTP/SSE、请求编排
+├── store/       Redux 配置、状态与 action
+├── types/       类型定义
+├── models/      记录转换、校验与推导
+├── utils/       通用辅助函数
+├── assets/
+│   ├── styles/  全局与页面样式
+│   └── fonts/   字体资源
+└── editor/      产品编辑器、插件、投影与测试
 ```
 
-通用 UI 和编辑器以 `@mache-hangar` 包安装，源码与发布在
-[web-components](https://github.com/felix007-github/web-components) 维护。
-本仓库保留业务装配，不维护通用组件副本或共享包发布流程。
-版本以各应用 `package.json` 和工作区锁文件为准。Lunar Studio 的表格增强版当前使用
-[临时本地包](../lunar-studio/LOCAL_PACKAGES.md)联调，产物放在 Git 忽略的根目录 `.tmp/packages/`；
-验证并发布 npm 后切回正式版本，再提交依赖配置和锁文件。
+统一别名 `@/` 指向 `src/`。页面负责组合，服务负责协议边界，组件与 hooks 复用各自职责；组件自身样式可就近维护。`editor/` 独立保留本产品的编辑与源码事务约束，通用 core、React 公式和表格能力继续使用发布包。具体放置规则见[源码总览](../../frontend/src/README.md)与[编辑器说明](../../frontend/src/editor/README.md)。
 
-Lunar Studio 的编辑器集成细节见[编辑器 README](../../frontend/src/modules/studio/editor/README.md)和
-[数据流](../lunar-studio/EDITOR_DATA_FLOW.md)；Lunar Loop 的会话/流程模型保留在该应用内部。
+## 验证
+
+以下命令从仓库根目录执行：
+
+| 范围 | 命令 |
+| --- | --- |
+| 类型与生产构建 | `pnpm typecheck`、`pnpm build` |
+| ESLint | `pnpm --dir frontend lint` |
+| 应用单测 | `pnpm --dir frontend test:unit` |
+| 编辑器集成 | `pnpm --dir frontend test:editor` |
+| 平台导航 | `pnpm --dir frontend test:e2e:app-navigation` |
+| 文档浏览器回归 | `pnpm --dir frontend test:browser:studio` |
+| 搜索、流程与评测浏览器回归 | `pnpm --dir frontend test:browser:loop` |
+| DEX 类型检查 | `pnpm --filter dex-lab typecheck` |
+
+ESLint 保留既有基线；迁入的四个 operations 页面和对应的改进资格 hook 仍由类型、单测与浏览器验证，具体范围以 `frontend/eslint.config.js` 为准。测试命令中的 Studio／Loop 名称用于区分验证集合，不表示源码目录按业务拆分。
+
+浏览器测试使用本机受控服务或 API 替身和隔离数据，不访问用户业务数据或真实模型。完整组说明见[统一前端](../../frontend/README.md)，业务背景见 [Studio 集成](../lunar-studio/ASSISTANT_INTEGRATION.md)与 [Loop 专题](../lunar-loop/README.md)。

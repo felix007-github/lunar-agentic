@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { artifactStatusText, executionLink, selectedRun, selectedStep, stepStatus } from '../../src/modules/loop/models/execution-model.js';
+import { artifactStatusText, executionLink, selectedRun, selectedStep, stepStatus } from '../../src/models/runs.js';
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../../../contracts/agent-run-v1/fixtures/${name}.json`, import.meta.url), 'utf8'));
 

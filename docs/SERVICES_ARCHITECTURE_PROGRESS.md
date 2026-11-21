@@ -8,7 +8,7 @@
 ## 前端集成现状（2026-11-14）
 
 编辑引擎通过 npm 包 `@mache-hangar/lunar-editor-core`、`@mache-hangar/lunar-editor-react`
-及本地 `frontend/src/modules/studio/editor` 分为三层。通用源码在 web-components 仓库维护。
+及本地 `frontend/src/editor` 分为三层。通用源码在 web-components 仓库维护。
 AI 协议、上下文、预览和 Review 编译在 App，
 不会由服务端或基础包另行维护 SourceDocument。当前数据流和验证入口见
 [数据流说明](lunar-studio/EDITOR_DATA_FLOW.md)、[文档索引](README.md)。
@@ -29,7 +29,7 @@ AI 协议、上下文、预览和 Review 编译在 App，
 
 > 文档口径：Core/AI 服务拆分的 14 个范围内任务已经完成；后来新增的
 > P6 混合检索实现与外部验收单独记录在
-> [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)。
+> [`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)。
 > 本文中的文件数量和测试数量是执行当时的证据，不是持续变化的运行时盘点。
 
 ## 目标

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeEvaluation, createEvaluationStarter, evaluationBudget, evaluationProblem, evaluationUrl, recordedNumber, recordedRate, visibleEvaluationPairs } from '../../src/modules/loop/models/evaluation-model.js';
+import { activeEvaluation, createEvaluationStarter, evaluationBudget, evaluationProblem, evaluationUrl, recordedNumber, recordedRate, visibleEvaluationPairs } from '../../src/models/evaluations.js';
 
 const baseline = { modelId: 'current', prompt: 'Keep uncertainty.', strategyId: 'direct' };
 const candidate = { ...baseline, strategyId: 'map_reduce' };

@@ -1,6 +1,6 @@
 # Lunar AI 混合检索 RFC（P6）
 
-> 文档角色：P6 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+> 文档角色：P6 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 状态：已实现 · 设计记录 · 2026-08-20
 
@@ -11,11 +11,11 @@ Qdrant points，完整成功后才切换发布记录。下文的运行时细节�
 
 实现后的验证状态：自动化编排测试以及真实 BGE-M3 + Qdrant API smoke
 已经通过；真实外部检索环境下的浏览器页面验收仍由
-[`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](./LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)
+[`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)
 中的 `P6-007` 跟踪。当前用户能力以 canonical 能力清单为准。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
-> `frontend/src/modules/studio/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> `frontend/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
 > 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 验证命令与历史记录口径见[文档索引](README.md)。
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   appType: "custom",
   configFile: false,
   logLevel: "error",
@@ -13,10 +14,10 @@ const vite = await createServer({
 });
 after(() => vite.close());
 const { runAssistantRequest } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/chat/workflows/run-assistant-request.ts"
+  "/src/services/ai-editor/workflows/run-assistant-request.ts"
 );
 const { SUMMARY_COMMAND } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/chat/workflows/options.ts"
+  "/src/services/ai-editor/workflows/options.ts"
 );
 const version = { generation: 1, revision: 3 };
 const snapshot = (context = {}) => ({

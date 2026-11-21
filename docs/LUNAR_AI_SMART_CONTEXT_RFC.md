@@ -1,6 +1,6 @@
 # Lunar AI 智能全文定位 RFC（P4）
 
-> 文档角色：P4 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+> 文档角色：P4 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 状态：已实现 · 2026-08-19
 
@@ -11,10 +11,10 @@
 > 阶段边界：本 RFC 的“非目标”描述 P4 实现时点。后续 P5/P6 已增加受约束的
 > 原子多目标编辑、全文字面操作和大文档混合检索；这些后续能力不回写为 P4
 > 的原始设计目标。当前支持范围以
-> [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+> [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
-> `frontend/src/modules/studio/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> `frontend/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
 > 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 验证命令与历史记录口径见[文档索引](README.md)。
 

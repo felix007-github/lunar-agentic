@@ -5,6 +5,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { createServer } from 'vite';
 
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL('..', import.meta.url)),
@@ -12,9 +13,9 @@ const vite = await createServer({
 });
 after(() => vite.close());
 const { default: chatReducer, chatActions: actions, selectDocumentChat, selectChatSyncError } =
-  await vite.ssrLoadModule('/src/modules/studio/store/slices/chatSlice.ts');
+  await vite.ssrLoadModule('/src/store/slices/chat-slice.ts');
 const { loadChatHistory, beginChatTurn, reportChatOutcome, retryChatOutcomes, loadOlderChatMessages } =
-  await vite.ssrLoadModule('/src/modules/studio/store/chatThunks.ts');
+  await vite.ssrLoadModule('/src/store/thunks/chat-thunks.ts');
 const scope = { documentId: 'document-a', sessionId: 'session-a' };
 const message = (id, sequence, status = 'complete') => ({ id, sequence, status,
   role: 'assistant', text: `Message ${id}`, metadata: { turnId: 'turn-1' } });

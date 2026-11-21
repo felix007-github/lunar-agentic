@@ -1,6 +1,6 @@
 # 双 Agent 法律搜索与 Skill 改进闭环
 
-> 本文保留对应阶段的设计与验证记录；当前 React SPA 的运行方式见[应用说明](../../frontend/src/modules/loop/README.md)。
+> 本文保留对应阶段的设计与验证记录；当前 React SPA 的运行方式见[应用说明](../../frontend/src/services/README.md)。
 
 更新日期：2026-11-10。
 

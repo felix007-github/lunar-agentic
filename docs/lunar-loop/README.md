@@ -1,8 +1,8 @@
 # Lunar Loop 设计与研究资料
 
 法律资料搜索与 RSI 流程查看作为 Loop 模块，与 Studio 共用一个 React + TypeScript 项目。
-前端位于 `frontend`，Loop 业务代码在 `src/modules/loop`，在同一文档内切换 `/search`、`/flows` 与文档工作台。
-应用运行、代理配置和回归入口以[前端说明](../../frontend/src/modules/loop/README.md)为准。
+前端位于 `frontend`，按 pages、components、hooks、services、models 等技术职责组织，在同一文档内切换 `/search`、`/flows` 与文档工作台。
+应用运行、代理配置和回归入口以[前端说明](../../frontend/README.md)为准；目录边界见[源码说明](../../frontend/src/README.md)。
 
 ## 运行结构
 

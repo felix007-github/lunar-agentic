@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -11,7 +12,8 @@ mkdirSync(directory, { recursive: true });
 const vite = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   cacheDir: fileURLToPath(new URL('../node_modules/.vite-e2e/app-navigation', import.meta.url)),
-  server: { host: '127.0.0.1', port: 0 },
+  optimizeDeps: { force: true },
+  server: { host: '127.0.0.1', port: 0, strictPort: false },
   define: Object.fromEntries(Object.entries({
     VITE_API_URL: '/api', VITE_CORE_API_URL: '/api',
     VITE_AI_EDITOR_ENDPOINT: '/api/ai-editor/chat',
@@ -19,7 +21,7 @@ const vite = await createServer({
     VITE_LEGAL_API_URL: '/api/legal', VITE_RSI_API_URL: '/api/rsi',
   }).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
 });
-const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [];
+const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [];
 const routes = [
   ['/files-center', '.files-center-container'], ['/search', '.search-page'],
   ['/flows', '.flows-page'], ['/evaluations', '.evaluations-page'],
@@ -31,7 +33,7 @@ const catalog = {
   limits: { maxCalls: 160, maxRepetitions: 3, maxPromptChars: 1600 },
   defaults: { datasetId: '', baseline: { modelId: '', prompt: '', strategyId: 'direct' }, candidate: { modelId: '', prompt: '', strategyId: 'direct' }, repetitions: 1 },
 };
-const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document', created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
+const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
 let browser, page;
 try {
   await vite.listen();
@@ -76,8 +78,8 @@ try {
   }
   page.on('request', request => { void intercept(request).catch(error => errors.push(`Request interception: ${error.message}`)); });
 
-  async function noOverflow() {
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'The application must fit the viewport horizontally');
+  async function noOverflow(target = page) {
+    assert.equal(await target.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'The application must fit the viewport horizontally');
   }
   async function active(href) {
     assert.equal(await page.$eval('.app-navigation a.active[aria-current="page"]', element => element.getAttribute('href')), href);
@@ -181,22 +183,125 @@ try {
   for (const [href, selector] of [routes[2], routes[3], routes[0]]) await navigate(href, selector, true);
   await page.screenshot({ path: directory + 'navigation-mobile.png', fullPage: true, waitForFonts: false });
 
+  const preferenceKey = 'lunar-agent-navigation-collapsed-v1';
   await page.setViewport({ width: 1600, height: 1000 });
+  await page.click(collapse); await sidebarWidth(72);
+  await page.waitForFunction(key => localStorage.getItem(key) === 'true', {}, preferenceKey);
   await page.goto(origin + '/human-loop/navigation-case', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.ProseMirror #navigation-paragraph');
-  await active('/files-center'); await noOverflow();
-  await page.evaluate(() => { window.__navigationEditor = document.querySelector('.ProseMirror'); });
-  await page.click(collapse); await sidebarWidth(72); await page.click(expand); await sidebarWidth(200);
-  assert.equal(await page.evaluate(() => window.__navigationEditor === document.querySelector('.ProseMirror')), true, 'The editor must remain mounted when the sidebar changes');
+  async function editorHeader(target) {
+    const geometry = await target.$eval('.document-page__content-title', header => {
+      const close = header.querySelector('button[aria-label="Close document"]');
+      const title = header.querySelector('strong');
+      const controls = header.querySelector('.document-page__header-controls');
+      const pdf = controls.querySelector('[aria-label="Open source PDF in a new tab"]');
+      const save = [...controls.querySelectorAll('wt-button')].find(button => button.textContent.trim() === 'Save');
+      const box = element => { const value = element.getBoundingClientRect(); return { left: value.left, right: value.right, top: value.top, bottom: value.bottom, width: value.width, height: value.height }; };
+      const bounds = box(close);
+      return {
+        viewport: innerWidth, header: box(header), close: bounds, title: box(title), controls: box(controls),
+        firstChild: header.firstElementChild === close, closeCount: header.querySelectorAll('[aria-label="Close document"]').length,
+        buttonType: close.type, tooltip: close.title, icon: Boolean(close.querySelector('svg')),
+        textButtons: [...header.querySelectorAll('button, wt-button')].filter(button => button.textContent.trim() === 'Close').length,
+        reachable: document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest('button') === close,
+        titleText: title.textContent, truncated: title.scrollWidth > title.clientWidth, ellipsis: getComputedStyle(title).textOverflow,
+        pdf: Boolean(pdf), save: Boolean(save), pdfBox: pdf && box(pdf), saveBox: save && box(save),
+      };
+    });
+    headerGeometries.push(geometry);
+    assert.equal(geometry.firstChild, true, 'The close icon must be the first header control before the document title');
+    assert.equal(geometry.closeCount, 1); assert.equal(geometry.buttonType, 'button');
+    assert.equal(geometry.tooltip, 'Close document'); assert.equal(geometry.icon, true);
+    assert.equal(geometry.textButtons, 0, 'The old Close text button must not be duplicated on the right');
+    assert.equal(geometry.reachable, true, 'A long title must not cover the close icon');
+    assert.ok(geometry.close.width >= 28 && geometry.close.height >= 28);
+    assert.ok(geometry.close.left >= geometry.header.left && geometry.close.right <= geometry.title.left + 1);
+    assert.ok(geometry.title.right <= geometry.controls.left + 1);
+    assert.equal(geometry.titleText, reviewCase.html_filename); assert.equal(geometry.truncated, true);
+    assert.equal(geometry.ellipsis, 'ellipsis');
+    assert.equal(geometry.pdf, true); assert.equal(geometry.save, true);
+    assert.ok(geometry.pdfBox.left >= geometry.controls.left - 1 && geometry.pdfBox.right <= geometry.saveBox.left + 1);
+    assert.ok(geometry.saveBox.right <= geometry.header.right + 1, 'PDF and Save must fit on the right at desktop and mobile widths');
+  }
+  async function editorWithoutPlatformNavigation(target = page) {
+    assert.equal((await target.$$('.app-sidebar, #platform-navigation, .app-mobile-navigation-toggle')).length, 0, 'The document workspace must not render global desktop or mobile navigation');
+    const bounds = await target.$eval('.app-content', element => {
+      const box = element.getBoundingClientRect();
+      return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: innerWidth, height: innerHeight };
+    });
+    assert.equal(bounds.left, 0); assert.equal(bounds.top, 0);
+    assert.ok(Math.abs(bounds.right - bounds.width) < 2, 'The document workspace must use the full viewport width');
+    assert.ok(Math.abs(bounds.bottom - bounds.height) < 2, 'No mobile navigation space may remain above the document');
+    await editorHeader(target);
+    await noOverflow(target);
+  }
+  await editorWithoutPlatformNavigation();
+  const assistantWidth = () => page.$eval('.document-assistant', element => element.getBoundingClientRect().width);
+  async function rightAssistant() {
+    const geometry = await page.evaluate(() => {
+      const split = document.querySelector('.document-page__split');
+      const editor = split.querySelector('.document-page__workspace').getBoundingClientRect();
+      const separator = split.querySelector('[aria-label="Resize AI assistant"]').getBoundingClientRect();
+      const assistant = split.querySelector('.document-assistant').getBoundingClientRect();
+      return { order: [...split.children].map(element => element.matches('.document-page__workspace') ? 'editor' : element.matches('.document-assistant') ? 'assistant' : 'separator'), editorRight: editor.right, separatorLeft: separator.left, separatorRight: separator.right, assistantLeft: assistant.left, assistantRight: assistant.right, splitRight: split.getBoundingClientRect().right };
+    });
+    assert.deepEqual(geometry.order, ['editor', 'separator', 'assistant']);
+    // The shared separator's 2px hit area overlaps the editor edge.
+    assert.ok(geometry.editorRight <= geometry.separatorRight + 1);
+    assert.ok(geometry.separatorRight <= geometry.assistantLeft + 1);
+    assert.ok(geometry.assistantRight <= geometry.splitRight + 1, 'The assistant must fit on the editor\'s right');
+  }
+  async function dragAssistant(distance) {
+    const expected = await page.evaluate(delta => {
+      const width = document.querySelector('.document-assistant').getBoundingClientRect().width;
+      const available = document.querySelector('.document-page__split').getBoundingClientRect().width;
+      const minimum = Number.parseFloat(getComputedStyle(document.querySelector('.document-page__editor')).minWidth);
+      return Math.max(300, Math.min(700, available - minimum - 9, width - delta));
+    }, distance);
+    const point = await page.$eval('[aria-label="Resize AI assistant"]', element => { const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    await page.mouse.move(point.x, point.y); await page.mouse.down();
+    await page.mouse.move(point.x + distance, point.y, { steps: 12 }); await page.mouse.up();
+    await page.waitForFunction(width => Math.abs(document.querySelector('.document-assistant').getBoundingClientRect().width - width) < 2 && !document.querySelector('.document-page__split--resizing'), {}, expected);
+    assistantWidths.push({ operation: `drag ${distance}`, expected, actual: await assistantWidth() });
+  }
+  await rightAssistant();
+  await page.screenshot({ path: directory + 'navigation-editor-default.png', fullPage: true, waitForFonts: false });
+  const initialAssistantWidth = await assistantWidth();
+  await dragAssistant(-80);
+  const enlargedAssistantWidth = await assistantWidth();
+  assert.ok(enlargedAssistantWidth > initialAssistantWidth + 60, 'Dragging left must enlarge the right-hand assistant');
+  await dragAssistant(50);
+  const reducedAssistantWidth = await assistantWidth();
+  assert.ok(reducedAssistantWidth < enlargedAssistantWidth - 30, 'Dragging right must shrink the right-hand assistant');
+  await page.focus('[aria-label="Resize AI assistant"]'); await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(width => Math.abs(document.querySelector('.document-assistant').getBoundingClientRect().width - width - 16) < 2, {}, reducedAssistantWidth);
+  assistantWidths.push({ operation: 'ArrowLeft', before: reducedAssistantWidth, actual: await assistantWidth() });
+  assert.ok(await assistantWidth() > reducedAssistantWidth, 'ArrowLeft must enlarge the assistant');
+  await page.keyboard.press('ArrowRight');
+  assistantWidths.push({ operation: 'ArrowRight dispatched', actual: await assistantWidth() });
+  await page.waitForFunction(width => Math.abs(document.querySelector('.document-assistant').getBoundingClientRect().width - width) < 2, {}, reducedAssistantWidth);
+  assert.ok(Math.abs(await assistantWidth() - reducedAssistantWidth) < 2, 'ArrowRight must shrink the assistant');
+  const assistantPreference = 'lunar-agent-document-assistant-width-v1';
+  await page.waitForFunction(({ key, width }) => Math.abs(Number(localStorage.getItem(key)) - width) < 2, {}, { key: assistantPreference, width: reducedAssistantWidth });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.ProseMirror #navigation-paragraph');
+  await editorWithoutPlatformNavigation();
+  assert.ok(Math.abs(await assistantWidth() - reducedAssistantWidth) < 2, 'Reload must preserve the existing assistant-width preference');
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), preferenceKey), 'true', 'Entering or reloading the editor must retain the hidden navigation preference');
+  await rightAssistant();
+  await page.screenshot({ path: directory + 'navigation-editor-desktop.png', fullPage: true, waitForFonts: false });
+  await page.evaluate(() => {
+    window.__navigationEditor = document.querySelector('.ProseMirror');
+    window.__platformNavigationMarker = 'same-react-document';
+  });
 
-  // Sidebar changes resize the editor's parent without firing window.resize.
-  await page.setViewport({ width: 1130, height: 844 });
-  await page.click(collapse); await sidebarWidth(72);
-  const resizer = await page.$eval('[aria-label="Resize AI assistant"]', element => { const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
-  await page.mouse.move(resizer.x, resizer.y); await page.mouse.down();
-  await page.mouse.move(resizer.x + 450, resizer.y, { steps: 12 }); await page.mouse.up();
+  // With no global sidebar, only a real viewport resize reduces available width.
+  await dragAssistant(-450);
   assert.ok(await page.$eval('.document-assistant', element => element.getBoundingClientRect().width) > 600, 'The fixture must first enlarge the assistant before exercising the layout clamp');
-  await page.click(expand); await sidebarWidth(200);
+  const wideAssistantWidth = await assistantWidth();
+  await page.setViewport({ width: 1130, height: 844 });
+  await editorWithoutPlatformNavigation(); await rightAssistant();
+  await page.setViewport({ width: 1001, height: 844 });
   await page.waitForFunction(() => {
     const split = document.querySelector('.document-page__split').getBoundingClientRect();
     const assistant = document.querySelector('.document-assistant').getBoundingClientRect();
@@ -204,6 +309,7 @@ try {
     const minimum = Number.parseFloat(getComputedStyle(editor).minWidth);
     return assistant.width <= split.width - minimum - 9 + 1;
   });
+  assert.ok(await assistantWidth() < wideAssistantWidth - 20, 'Narrowing the window must clamp the assistant before the mobile breakpoint');
   const resized = await page.evaluate(() => {
     const split = document.querySelector('.document-page__split');
     const bounds = split.getBoundingClientRect();
@@ -211,32 +317,93 @@ try {
     return { editorRight: editor.right, splitRight: bounds.right, editorWidth: editor.width, overflow: split.scrollWidth > split.clientWidth, sameEditor: window.__navigationEditor === document.querySelector('.ProseMirror') };
   });
   assert.ok(resized.editorRight <= resized.splitRight + 1); assert.ok(resized.editorWidth >= 360);
-  assert.equal(resized.overflow, false); assert.equal(resized.sameEditor, true); await noOverflow();
-  await page.screenshot({ path: directory + 'navigation-editor-1130.png', fullPage: true, waitForFonts: false });
+  assert.equal(resized.overflow, false); assert.equal(resized.sameEditor, true); await rightAssistant(); await editorWithoutPlatformNavigation();
+  await page.screenshot({ path: directory + 'navigation-editor-resized.png', fullPage: true, waitForFonts: false });
   await page.setViewport({ width: 390, height: 640 });
-  await page.click(open); await page.waitForSelector('#platform-navigation', { visible: true });
+  async function mobileEditorFirst() {
+    const order = await page.evaluate(() => {
+      const workspace = document.querySelector('.document-page__workspace').getBoundingClientRect();
+      const assistant = document.querySelector('.document-assistant').getBoundingClientRect();
+      return { editorBottom: workspace.bottom, assistantTop: assistant.top, assistantBottom: assistant.bottom, contentBottom: document.querySelector('.app-content').getBoundingClientRect().bottom };
+    });
+    assert.ok(order.editorBottom <= order.assistantTop + 1, 'Mobile must place the editor above the assistant');
+    assert.ok(order.assistantBottom <= order.contentBottom + 1); await editorWithoutPlatformNavigation();
+  }
+  await mobileEditorFirst();
+  await page.setViewport({ width: 390, height: 540 });
   const shortEditor = await page.evaluate(() => {
     const content = document.querySelector('.app-content').getBoundingClientRect();
     const assistant = document.querySelector('.document-assistant').getBoundingClientRect();
     const workspace = document.querySelector('.document-page__workspace').getBoundingClientRect();
     return { contentBottom: content.bottom, assistantHeight: assistant.height, workspaceHeight: workspace.height, workspaceBottom: workspace.bottom, sameEditor: window.__navigationEditor === document.querySelector('.ProseMirror') };
   });
-  assert.ok(shortEditor.assistantHeight > 0); assert.ok(shortEditor.workspaceHeight >= 100, 'A short mobile viewport must retain a visible editor below the open menu');
-  assert.ok(shortEditor.workspaceBottom <= shortEditor.contentBottom + 1); assert.equal(shortEditor.sameEditor, true); await noOverflow();
-  await page.screenshot({ path: directory + 'navigation-editor-mobile-open.png', fullPage: true, waitForFonts: false });
+  assert.ok(shortEditor.assistantHeight > 0); assert.ok(shortEditor.workspaceHeight >= 100, 'A short mobile viewport must retain a visible editor and assistant');
+  assert.ok(shortEditor.workspaceBottom <= shortEditor.contentBottom + 1); assert.equal(shortEditor.sameEditor, true); await mobileEditorFirst();
+  await page.screenshot({ path: directory + 'navigation-editor-mobile.png', fullPage: true, waitForFonts: false });
 
-  const preferenceKey = 'lunar-agent-navigation-collapsed-v1';
   await page.setViewport({ width: 1600, height: 1000 });
-  await page.click(collapse); await sidebarWidth(72);
-  await page.waitForFunction(key => localStorage.getItem(key) === 'true', {}, preferenceKey);
+  await editorWithoutPlatformNavigation();
+  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.files-center-container', { visible: true });
+  await page.evaluate(() => {
+    window.__platformNavigationMarker = 'same-react-document';
+    window.__navigationContent = document.querySelector('.files-center-container');
+  });
+  await sameDocument(); await sidebarWidth(72); await active('/files-center');
+  const existingTargets = new Set(browser.targets());
+  const openedTarget = browser.waitForTarget(target => target.type() === 'page' && !existingTargets.has(target), { timeout: 30_000 });
+  // Open only about:blank until interception is installed, so a new tab cannot
+  // race the local fixture and accidentally reach a configured business API.
+  await page.evaluate(() => { window.open('about:blank', '_blank', 'noopener,noreferrer'); });
+  const editorTab = await (await openedTarget).page();
+  assert.ok(editorTab, 'window.open must create the actual editor child tab');
+  editorTab.setDefaultTimeout(30_000);
+  editorTab.setDefaultNavigationTimeout(120_000);
+  await editorTab.setViewport({ width: 1600, height: 1000 });
+  editorTab.on('pageerror', error => errors.push(`Editor child tab: ${error.message}`));
+  editorTab.on('requestfailed', request => {
+    requestFailures.push({ tab: 'editor', url: request.url(), error: request.failure()?.errorText });
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(`Editor child tab: ${request.url()}: ${request.failure()?.errorText}`);
+  });
+  await editorTab.setRequestInterception(true);
+  editorTab.on('request', request => { void intercept(request).catch(error => errors.push(`Editor child interception: ${error.message}`)); });
+  await editorTab.goto(origin + '/human-loop/navigation-case', { waitUntil: 'domcontentloaded' });
+  await editorTab.waitForSelector('.ProseMirror #navigation-paragraph');
+  await editorWithoutPlatformNavigation(editorTab);
+  assert.equal(await editorTab.evaluate(() => window.opener), null, 'The child must retain the real noopener window.open behavior');
+  await editorTab.evaluate(() => { window.__navigationEditor = document.querySelector('.ProseMirror'); });
+  let closeEvents = 0;
+  editorTab.on('close', () => { closeEvents++; });
+  await editorTab.click('[aria-label="Close document"]');
+  await editorTab.waitForSelector('.ant-modal-footer button:first-child', { visible: true });
+  assert.equal(await editorTab.$eval('.ant-modal-footer button:first-child', element => element.textContent.trim()), 'Cancel');
+  await editorTab.click('.ant-modal-footer button:first-child');
+  await editorTab.waitForSelector('.ant-modal-content', { hidden: true });
+  assert.equal(editorTab.isClosed(), false, 'Cancelling Close must keep the original editor tab open');
+  assert.equal(closeEvents, 0);
+  assert.equal(await editorTab.evaluate(() => window.__navigationEditor === document.querySelector('.ProseMirror')), true, 'Cancelling Close must retain the mounted editor');
+  await editorTab.click('[aria-label="Close document"]');
+  await editorTab.waitForSelector('.ant-modal-footer button:last-child', { visible: true });
+  assert.equal(await editorTab.$eval('.ant-modal-footer button:last-child', element => element.textContent.trim()), 'Close');
+  const editorClosed = once(editorTab, 'close', { signal: AbortSignal.timeout(30_000) });
+  await editorTab.click('.ant-modal-footer button:last-child');
+  await editorClosed;
+  assert.equal(editorTab.isClosed(), true, 'Confirming Close must really close the script-opened editor tab');
+  assert.equal(closeEvents, 1);
+  assert.equal(page.isClosed(), false, 'Closing the editor must leave its parent file-list tab open');
+  assert.equal(new URL(page.url()).pathname, '/files-center');
+  assert.equal(await page.evaluate(() => window.__navigationContent === document.querySelector('.files-center-container')), true, 'Closing the editor must not reload or replace the parent file list');
+  await sameDocument(); await sidebarWidth(72); await active('/files-center');
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), preferenceKey), 'true', 'Opening, cancelling and closing a child editor must not change the navigation preference');
+  assert.equal(await page.$eval(expand, element => element.getAttribute('aria-expanded')), 'false', 'The parent must retain its collapsed navigation');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.ProseMirror #navigation-paragraph'); await sidebarWidth(72);
+  await page.waitForSelector('.files-center-container'); await sidebarWidth(72);
   assert.equal(await page.$eval(expand, element => element.getAttribute('aria-expanded')), 'false', 'Reload must restore the collapsed desktop preference');
   await active('/files-center');
   await page.click(expand); await sidebarWidth(200);
   await page.waitForFunction(key => localStorage.getItem(key) === 'false', {}, preferenceKey);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.ProseMirror #navigation-paragraph'); await sidebarWidth(200);
+  await page.waitForSelector('.files-center-container'); await sidebarWidth(200);
   assert.equal(await page.$eval(collapse, element => element.getAttribute('aria-expanded')), 'true', 'Reload must also restore the expanded desktop preference');
   await active('/files-center'); await noOverflow();
 
@@ -269,10 +436,10 @@ try {
   await storagePage.close();
   assert.deepEqual(writes, [], 'Pure navigation must not request models or mutate business data');
   assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
-  console.log(`App navigation passed: left sidebar, collapse/state preservation, reload preferences and blocked storage, four SPA routes, active document route, mobile push panel/Escape/focus/selection, zero model or write requests. Screenshots: ${directory}`);
+  console.log(`App navigation passed: four SPA routes and navigation preferences, full-width editor without global desktop/mobile navigation, real script-opened editor Cancel/Close with parent tab and preference preserved, right-hand assistant drag/keyboard/width persistence and window clamp, mobile editor-first layout, zero model or write requests. Screenshots: ${directory}`);
 } catch (error) {
   if (page) await page.screenshot({ path: directory + 'failure.png', fullPage: true, waitForFonts: false }).catch(() => {});
-  writeFileSync(directory + 'diagnostics.json', JSON.stringify({ errors, writes, unexpected, requests, requestFailures }, null, 2));
+  writeFileSync(directory + 'diagnostics.json', JSON.stringify({ errors, writes, unexpected, requests, requestFailures, assistantWidths, headerGeometries }, null, 2));
   throw error;
 } finally {
   try { if (browser) await browser.close(); }

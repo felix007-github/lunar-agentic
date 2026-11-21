@@ -118,6 +118,7 @@ const { messages, writes } = core;
 let entry;
 let aiUrl;
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/chat-sse", import.meta.url)),
   root: fileURLToPath(new URL("..", import.meta.url)),
   configFile: false,
@@ -144,7 +145,7 @@ const vite = await createServer({
     "import.meta.env.VITE_AI_RETRIEVAL_ENDPOINT":
       JSON.stringify("/unused-retrieval"),
   },
-  server: { host: "127.0.0.1", port: 0 },
+  server: { host: "127.0.0.1", port: 0, strictPort: false },
   plugins: [
     {
       name: "isolated-assistant-sse-test",
@@ -191,9 +192,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import chatReducer from '/src/modules/studio/store/slices/chatSlice.ts';
-import { Assistant } from '/src/modules/studio/components/Assistant/chat/Assistant.tsx';
-import { createHttpChatHistoryStore } from '/src/modules/studio/components/Assistant/chat/chat-history.ts';
+import chatReducer from '/src/store/slices/chat-slice.ts';
+import { Assistant } from '/src/components/assistant/Assistant.tsx';
+import { createHttpChatHistoryStore } from '/src/models/assistant/chat-history.ts';
 const historyStore = createHttpChatHistoryStore(import.meta.env.VITE_AI_EDITOR_ENDPOINT);
 const reduxStore = configureStore({ reducer: { chat: chatReducer } });
 window.chatReduxStore = reduxStore;

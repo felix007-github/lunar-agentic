@@ -6,8 +6,13 @@ import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  // Loop retains its existing TypeScript/unit/browser checks; it had no ESLint baseline.
-  globalIgnores(['dist', 'src/modules/loop/**', 'tests/loop/**']),
+  // These migrated pages retain their existing TypeScript/unit/browser baseline.
+  globalIgnores([
+    'dist',
+    'src/pages/{SearchPage,FlowsPage,RunsPage,EvaluationsPage}.tsx',
+    'src/hooks/useImprovementEligibility.ts',
+    'tests/loop/**',
+  ]),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -39,7 +44,7 @@ export default defineConfig([
   {
     // Migrated editor regression fixtures deliberately exercise malformed and
     // partial protocol objects; production editor code keeps the standard rules.
-    files: ['**/src/modules/studio/editor/__tests__/**/*.{ts,tsx}'],
+    files: ['**/src/editor/__tests__/**/*.{ts,tsx}'],
     rules: {
       '@typescript-eslint/ban-ts-comment': 'off',
       '@typescript-eslint/no-explicit-any': 'off',

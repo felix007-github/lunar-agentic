@@ -1,7 +1,7 @@
 # Lunar Studio Assistant 集成说明
 
 本文保留聊天、编辑提案、上下文与校验协议的集成细节。
-日常安装和启动见[应用说明](../../frontend/src/modules/studio/README.md)。
+日常安装和启动见[应用说明](../../frontend/README.md)，源码按技术职责组织，见[目录说明](../../frontend/src/README.md)。
 
 The checked-in development configuration connects the document Assistant to
 Orchestrator, the Python/FastAPI service on port 8001. It sends versioned
@@ -108,7 +108,7 @@ are rejected by the transport layer.
 
 Ordinary assistant text, including streamed and restored replies, is rendered
 as Markdown with formula support. The HTTP envelope and editing operations
-remain structured JSON; see [Assistant](../../frontend/src/modules/studio/components/Assistant/README.md).
+remain structured JSON; see [Assistant](../../frontend/src/components/assistant/README.md).
 
 AI proposals are always validated again inside the editor against the current
 SourceDocument version, SourceMap target, and `expectedText` before preview or

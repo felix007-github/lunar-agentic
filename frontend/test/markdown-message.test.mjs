@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   appType: 'custom', configFile: false, logLevel: 'error',
   esbuild: { jsx: 'automatic' },
   optimizeDeps: { noDiscovery: true },
@@ -13,8 +14,8 @@ const vite = await createServer({
   server: { middlewareMode: true, ws: false },
 });
 after(() => vite.close());
-const { MarkdownMessage } = await vite.ssrLoadModule('/src/modules/studio/components/Assistant/content/MarkdownMessage.tsx');
-const { prepareMessageMarkdown } = await vite.ssrLoadModule('/src/modules/studio/components/Assistant/content/markdown-content.ts');
+const { MarkdownMessage } = await vite.ssrLoadModule('/src/components/markdown/MarkdownMessage.tsx');
+const { prepareMessageMarkdown } = await vite.ssrLoadModule('/src/utils/markdown/markdown-content.ts');
 const render = (text, streaming = false) => renderToStaticMarkup(createElement(MarkdownMessage, { text, streaming }));
 
 test('renders headings, emphasis, lists, quotations, tables and fenced code', () => {

@@ -1,4 +1,4 @@
-function showStartupError() {
+function theAppsetupStart() {
   const startup = document.getElementById("lunar-agent-startup");
   if (!startup) return;
   startup.classList.add("app-startup--error");
@@ -15,9 +15,9 @@ window.addEventListener(
       event.target instanceof HTMLScriptElement ||
       event instanceof ErrorEvent
     ) {
-      showStartupError();
+      theAppsetupStart();
     }
   },
   true,
 );
-window.addEventListener("vite:preloadError", showStartupError);
+window.addEventListener("vite:preloadError", theAppsetupStart);

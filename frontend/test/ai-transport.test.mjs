@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   appType: "custom",
   configFile: false,
   logLevel: "error",
@@ -24,25 +25,25 @@ const {
   createHttpAiEditTransport,
   parseAiEditTransportResponse,
   splitAiSummaryChunkGroup,
-} = await vite.ssrLoadModule("/src/modules/studio/components/Assistant/ai/transport.ts");
+} = await vite.ssrLoadModule("/src/services/ai-editor/transport.ts");
 const { createConfiguredAiEditTransport } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/ai/config.ts",
+  "/src/services/ai-editor/config.ts",
 );
 const { parseMathContent } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/content/math-content.ts",
+  "/src/utils/markdown/math-content.ts",
 );
 const {
   createHttpAiRetrievalTransport,
   selectAiRetrievalContextHits,
 } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/ai/retrieval.ts",
+  "/src/services/ai-editor/retrieval.ts",
 );
 const { advanceAiRequestProgress } = await vite.ssrLoadModule(
-  "/src/modules/studio/components/Assistant/chat/ai-request-progress.ts",
+  "/src/models/assistant/ai-request-progress.ts",
 );
 const { createHttpChatHistoryStore, readChatMessage } =
-  await vite.ssrLoadModule("/src/modules/studio/components/Assistant/chat/chat-history.ts");
-const { studioRunUrl } = await vite.ssrLoadModule("/src/modules/studio/components/Assistant/chat/chat-run.ts");
+  await vite.ssrLoadModule("/src/models/assistant/chat-history.ts");
+const { studioRunUrl } = await vite.ssrLoadModule("/src/models/assistant/chat-run.ts");
 const originalFetch = globalThis.fetch;
 
 describe("Document chat history transport", () => {

@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startTools} from './tools.fixture.mjs';
+import {viteFixtureArgs} from './vite.fixture.mjs';
 const rsi=fileURLToPath(new URL('../../../services/lunar-api/',import.meta.url)),business=fileURLToPath(new URL('../../../services/lunar-api/',import.meta.url)),consoleApp=fileURLToPath(new URL('../../',import.meta.url)),searchApp=consoleApp;
 async function port(){const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const n=s.address().port;await new Promise(r=>s.close(r));return n;}
 const searchPort=await port(),rsiPort=await port(),businessPort=await port(),toolsPort=await port(),id=randomUUID();
@@ -21,7 +22,7 @@ async function stop(child){ await stopFixtureProcess(child); }
 try{
  await startTools(launch,toolsPort);
  backend=await startLunarApiFixture({mode:'agent',origin:consoleUI,port:businessPort,dataDir:businessDir,toolsUrl:'http://127.0.0.1:'+toolsPort+'/mcp'});
- const searchFront=launch(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1'],searchApp);await ready(searchUI,searchFront);
+ const searchFront=launch(process.execPath,viteFixtureArgs('loop-agent'),searchApp);await ready(searchUI,searchFront);
 
  browser=await puppeteer.launch({headless:true,protocolTimeout:30000});
  const user=await browser.newPage(),admin=await browser.newPage(),errors=[],userAPIs=[],adminAPIs=[];

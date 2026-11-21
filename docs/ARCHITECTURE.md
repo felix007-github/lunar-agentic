@@ -7,8 +7,11 @@
 | 目录 | 负责内容 |
 | --- | --- |
 | `frontend/src/app` | 公共导航、路由与页面装配 |
-| `frontend/src/modules/studio` | 文档编辑器和 AI 助手的产品装配 |
-| `frontend/src/modules/loop` | 搜索、执行观察、评测与改进界面 |
+| `frontend/src/{pages,layouts}` | 路由页面、页面框架与面板布局 |
+| `frontend/src/{components,hooks}` | UI 展示与 React 生命周期、交互协调 |
+| `frontend/src/{services,store,types,models,utils}` | 服务访问、界面状态、类型、记录处理与辅助函数 |
+| `frontend/src/assets` | 字体及 `assets/styles` 下的全局与页面样式 |
+| `frontend/src/editor` | 产品编辑器装配、插件、源码事务与投影 |
 | `services/lunar-api/src/lunar_api/documents` | 文件、审阅案例、保存 HTML 和聊天记录 |
 | `services/lunar-api/src/lunar_api/studio` | 文档任务、提案、人工处理、检索与运行日志 |
 | `services/lunar-api/src/lunar_api/search` | 法律搜索会话、skill、LangGraph、checkpoint 与 MCP Client |
@@ -17,6 +20,8 @@
 | `services/lunar-gateway` | HTTP/SSE 模型传输、显式响应策略与实现指纹 |
 | `contracts` | 编辑、运行、评测契约与固定合成数据集 |
 | `experiments/dex` | 独立实验，不作为主线依赖 |
+
+前端按技术职责分类，不设置 `features/`、`modules/` 或平行的 Studio／Loop 源码树；统一 `@/` 指向 `src/`，具体放置规则见[源码说明](../frontend/src/README.md)。
 
 Lunar API 使用一个 `pyproject.toml`、`uv.lock`、`.venv`、生产入口与 `lunar_api` 命名空间。四组路由注册到同一个 FastAPI 应用；根层统一配置、HTTP 策略、依赖与生命周期。模块测试工厂用于隔离验证，生产启动只使用 `lunar_api.app:create_app`。
 

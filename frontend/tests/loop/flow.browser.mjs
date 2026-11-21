@@ -6,8 +6,9 @@ import {mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {stopFixtureProcess} from '../../scripts/lunar-api-fixture.mjs';
+import {viteFixtureArgs} from './vite.fixture.mjs';
 const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
-const base='http://127.0.0.1:'+port,child=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1'],{cwd:new URL('../../',import.meta.url),env:{...process.env,LUNAR_FRONTEND_PORT:String(port)},windowsHide:true,stdio:'pipe'});
+const base='http://127.0.0.1:'+port,child=spawn(process.execPath,viteFixtureArgs('loop-flow'),{cwd:new URL('../../',import.meta.url),env:{...process.env,LUNAR_FRONTEND_PORT:String(port)},windowsHide:true,stdio:'pipe'});
 let browser,logs='';child.stdout.on('data',d=>logs+=d);child.stderr.on('data',d=>logs+=d);
 try{
  for(let i=0;i<100;i++){if(child.exitCode!==null)throw Error(logs);try{if((await fetch(base)).ok)break;}catch{}await delay(100);}

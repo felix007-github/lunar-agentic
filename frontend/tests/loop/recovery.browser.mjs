@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startTools } from './tools.fixture.mjs';
+import { viteFixtureArgs } from './vite.fixture.mjs';
 
 const business = fileURLToPath(new URL('../../../services/lunar-api/', import.meta.url));
 const app = fileURLToPath(new URL('../../', import.meta.url));
@@ -43,7 +44,7 @@ try {
   await startTools(launch, toolsPort);
   backend = await startBackend();
   const runtime = (await fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion;
-  const frontend = launch(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1'], app); await ready(ui, frontend);
+  const frontend = launch(process.execPath, viteFixtureArgs('loop-recovery'), app); await ready(ui, frontend);
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 30000 });
   const page = await browser.newPage(), errors = [], resumes = [];
   page.setDefaultTimeout(30000); await page.setViewport({ width: 1440, height: 1000 });

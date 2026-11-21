@@ -8,8 +8,8 @@ import { createServer } from "vite";
 const entry = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { LunarEditor } from '/src/modules/studio/editor/components';
-import '/src/modules/studio/editor/styles/global.scss';
+import { LunarEditor } from '/src/editor/components';
+import '/src/editor/styles/global.scss';
 const content = '<div data-type="case_summary">' + Array.from({length: 60}, (_, i) => '<p>Paragraph ' + i + '</p>').join('') + '<p>Navigation target</p></div>';
 createRoot(document.querySelector('#editor')).render(React.createElement(LunarEditor, {
   content, sourceVersion: { generation: 1, revision: 1 }, ref: editor => { window.testEditor = editor; },
@@ -18,6 +18,7 @@ window.navigate = async () => { window.revealed = await window.testEditor.reveal
 document.querySelector('button').onclick = window.navigate;
 `;
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/node-navigation", import.meta.url)),
   root: fileURLToPath(new URL("..", import.meta.url)),
   configFile: false,
@@ -27,7 +28,7 @@ const vite = await createServer({
     entries: [],
     include: ["react", "react-dom/client", "react/jsx-runtime"],
   },
-  server: { host: "127.0.0.1", port: 0 },
+  server: { host: "127.0.0.1", port: 0, strictPort: false },
   plugins: [
     {
       name: "node-navigation-fixture",

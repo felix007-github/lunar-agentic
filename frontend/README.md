@@ -32,18 +32,27 @@ Studio 每轮聊天的运行链接打开 `/flows?view=runs&application=studio&ta
 
 ```text
 frontend/
-├── src/main.tsx       React、Redux 与主题入口
-├── src/app/           公共导航、路由与页面装配
-├── src/modules/
-│   ├── studio/        文档页面、编辑器业务装配、AI 助手
-│   └── loop/          搜索、流程页、会话模型与流式协议
+├── src/
+│   ├── main.tsx       React、Redux 与主题入口
+│   ├── app/           应用装配、路由与导航
+│   ├── pages/         路由页面
+│   ├── layouts/       页面框架与面板布局
+│   ├── components/    UI 组件
+│   ├── hooks/         React 生命周期与交互协调
+│   ├── services/      API、HTTP/SSE 与请求编排
+│   ├── store/         Redux 配置、状态与 action
+│   ├── types/         类型定义
+│   ├── models/        记录转换、校验与推导
+│   ├── utils/         通用辅助函数
+│   ├── assets/        字体与 assets/styles 下的全局、页面样式
+│   └── editor/        产品编辑器、插件、源码投影与测试
 ├── scripts/           Studio 浏览器回归
 ├── test/              Studio 应用单测
 ├── tests/loop/        Loop 单测与浏览器回归
 └── package.json       统一前端依赖和命令
 ```
 
-业务代码放所属模块，公共路由与壳层放 `src/app`。Loop 样式在业务容器内生效。两模块复用一套 React 和 Router，不嵌入另一个 React 根节点。
+源码按前端技术职责分类，不设置 `features/`、`modules/` 或独立的 Studio／Loop 源码树。统一 `@/` 指向 `src/`，具体边界见[源码目录说明](src/README.md)。页面组合组件、hooks、状态和服务；编辑器能力独立保留在 `editor/`。样式保留现有容器作用域，平台只有一套 React 根节点和 Router。
 
 ## 验证
 
@@ -63,10 +72,12 @@ pnpm --dir frontend test:browser:loop
 
 `test:browser:studio` 顺序运行编辑器表格、AI 编辑、SSE、节点定位与跨 Studio→Loop 共五组浏览器回归。`test:e2e:runs` 可单独验证真实统一 Lunar API 的 Studio RunStore、documents 聊天存储与 Loop API：摘要 Map/Reduce 同一根运行、生成中只读查看、人工接受／拒绝／预览失效、历史重载定位，以及 投递故障后的记录补齐和整个 API 重启。模型使用受控替身，不请求外部模型。测试服务使用独立数据目录；Windows 受限沙箱需要允许启动本地浏览器和子进程。
 
+`test:e2e:tables` 先检查单元格空白处的真实点击，再运行完整表格编辑回归。`lunar-editor-react@0.0.4` 已包含单元格定位修复，使用正式发布包即可。
+
 `test:e2e:app-navigation` 单独验证公共侧栏：桌面折叠与展开、四个业务路由无整页重载、移动端菜单和 Escape 焦点返回，以及横向布局与编辑器挂载保持。业务 API 使用只读本地替身，并断言导航不发送模型或写入请求。
 
-业务细节见 [Studio](src/modules/studio/README.md) 与 [Loop](src/modules/loop/README.md)，包联调方式见[本地组件包](../docs/lunar-studio/LOCAL_PACKAGES.md)。单一工作区锁文件在仓库根目录，勿在本目录生成第二份锁文件。
+页面入口见 [pages](src/pages/README.md)，业务背景见 [Studio 集成](../docs/lunar-studio/ASSISTANT_INTEGRATION.md) 与 [Loop 专题](../docs/lunar-loop/README.md)，包联调方式见[本地组件包](../docs/lunar-studio/LOCAL_PACKAGES.md)。单一工作区锁文件在仓库根目录，勿在本目录生成第二份锁文件。
 
-`pnpm --dir frontend lint` 沿用 Studio 与公共壳层的 ESLint 规则；Loop 保留原有的类型检查、单测和浏览器回归，本次没有为目录合并修改其业务规则。
+`pnpm --dir frontend lint` 保留原有检查基线；迁入的四个 operations 页面和相关改进资格 hook 继续由类型检查、单测和浏览器回归验证，具体 ESLint 范围以配置为准。
 
 `test:browser:loop` 顺序运行原四组搜索／流程／改进／恢复回归及新增评测组。`test:e2e:evaluations` 可单独运行评测：启动一个真实 Lunar API，使用本机 HTTP 假 Gateway 验证多阶段调用、逐题对比、取消、失败证据、离线历史和重启读取，不请求外部模型。

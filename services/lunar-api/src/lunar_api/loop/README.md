@@ -28,4 +28,4 @@ Studio/Search 保有源业务记录，Loop 不直接查询其私有数据库。�
 uv run --directory services/lunar-api pytest tests/loop -q
 ```
 
-测试使用替身模型与隔离目录；浏览器回归见[Loop 前端](../../../../../frontend/src/modules/loop/README.md)。运行契约见 [Agent Run v1](../../../../../contracts/agent-run-v1/README.md)，固定任务边界见 [Agent Evaluation v1](../../../../../contracts/agent-evaluation-v1/README.md)。
+测试使用替身模型与隔离目录；浏览器回归见[Loop 前端](../../../../../frontend/src/services/README.md)。运行契约见 [Agent Run v1](../../../../../contracts/agent-run-v1/README.md)，固定任务边界见 [Agent Evaluation v1](../../../../../contracts/agent-evaluation-v1/README.md)。

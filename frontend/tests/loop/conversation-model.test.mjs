@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversations,conversationGraph} from '../../src/modules/loop/models/conversation-model.js';
+import {conversations,conversationGraph} from '../../src/models/conversations.js';
 
 const snapshot=(id,conversationId,category='unsampled')=>({id,source:{kind:'agent_run',recordId:'request-'+id},title:'相同标题',importedAt:'2026-11-11T10:00:00Z',revision:0,collection:{conversationId,category}});
 const record=(id,steps,coverage='complete')=>({...snapshot(id,'chat'),messages:[{id:'u',role:'user',content:'问题 '+id},{id:'a',role:'assistant',content:'回答 '+id}],turns:[{requestId:'request-'+id,userMessageId:'u',assistantMessageId:'a',coverage,steps}]});

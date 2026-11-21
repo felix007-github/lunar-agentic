@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {overview,execution,improvement} from '../../src/modules/loop/models/flow-model.js';
+import {overview,execution,improvement} from '../../src/models/flows.js';
 test('overview follows configured tools rather than inventing extra steps',()=>{
  const graph=overview({id:'v1',steps:[{tool:'search_documents',bindConstraints:true},{tool:'open_documents'},{tool:'compose_summary'}]});
  assert.equal(graph.nodes.filter(n=>n.id.startsWith('tool-')).length,3);

@@ -1,6 +1,6 @@
 # Lunar AI 混合检索进度（P6）
 
-> 文档角色：P6 阶段进度与历史测试证据，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
+> 文档角色：P6 阶段进度与历史测试证据，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 >
 > 状态口径：混合检索的产品代码、自动化回归、真实 BGE-M3 与 Qdrant API
 > smoke 已完成；`P6-007` 剩余项仅指真实外部检索环境下的浏览器页面验收。
@@ -41,9 +41,9 @@ AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node �
 1. 阅读 `docs/LUNAR_AI_HYBRID_RETRIEVAL_RFC.md`。
 2. 原阶段任务板 `docs/archive/lunar-ai-hybrid-retrieval/task-board.xlsx` 仅作历史参考；当前实现与验证入口见[文档索引](README.md)。
 3. 运行 `git status --short`，保留用户或其他任务的修改。
-4. Editor 入口：`frontend/src/modules/studio/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts` 和 `frontend/src/modules/studio/editor/runtime/controllers/lunar-editor-controller.ts`。
+4. Editor 入口：`frontend/src/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts` 和 `frontend/src/editor/runtime/controllers/lunar-editor-controller.ts`。
 5. Service 入口：`services/lunar-api/src/lunar_api/studio/app.py`、`core/config.py`、`services/lunar-api/src/lunar_api/studio/services/retrieval.py` 和服务内 `infrastructure/`。
-6. Frontend 入口：`frontend/src/modules/studio/components/Assistant/chat/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
+6. Frontend 入口：`frontend/src/components/assistant/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
 7. 先运行 focused tests；用户要求不要在每次小改后运行完整 build。
 8. 真实联调需独立准备 Embedding 与 Qdrant，在 Orchestrator `.env` 配置端点；使用
    远程 loopback 服务时先建立 SSH 隧道。然后在 `services/orchestrator` 运行

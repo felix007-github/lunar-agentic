@@ -8,7 +8,7 @@ Lunar API 的法律资料搜索 Agent 模块。它持有会话、skill、运行�
 
 `ChatAgent` 先理解会话意图；确定搜索后进入 LangGraph：按 skill 路由 search_documents/open_documents/check_scope，然后 compose_summary、evaluate。固定搜索、候选验证和重放共用同一图；问候、澄清和理解仍在图外。模型 call 与异步通知经 Runtime context 注入，不写入 checkpoint state。
 
-FTS 检索与资料读取由 [Tools](../../../../../services/tools/README.md) 实际执行。本模块不导入能力库、不保存本地语料副本。Tools 默认 `http://127.0.0.1:4322/mcp`，由统一 `TOOLS_MCP_URL` 配置。合成资料不是真实法律库，也不能据此声称法律准确性。
+FTS 检索与资料读取由 [Tools](../../../../tools/README.md) 实际执行。本模块不导入能力库、不保存本地语料副本。Tools 默认 `http://127.0.0.1:4322/mcp`，由统一 `TOOLS_MCP_URL` 配置。合成资料不是真实法律库，也不能据此声称法律准确性。
 
 本地实现、模型和远程 catalogFingerprint 共同绑定运行身份。执行、重放、发布与恢复均校验身份；不兼容时拒绝旧验证并回退基础 skill，不改写旧记录的指纹。工具离线时历史和已完成缓存仍可读，新检索不回退本地实现。
 
@@ -33,4 +33,4 @@ uv run --directory services/lunar-api pytest tests/search -q
 uv run --directory services/lunar-api pytest tests/search/test_checkpoints.py tests/search/test_chat_recovery.py -q
 ```
 
-测试使用模型替身及隔离 Tools 进程，不要求真实模型凭据。Tools 自身的协议与独立发行验收见[服务说明](../../../../../services/tools/README.md)。
+测试使用模型替身及隔离 Tools 进程，不要求真实模型凭据。Tools 自身的协议与独立发行验收见[服务说明](../../../../tools/README.md)。

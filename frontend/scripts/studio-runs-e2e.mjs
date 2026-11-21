@@ -21,14 +21,22 @@ let releaseMap;
 const mapGate=new Promise(resolve=>{releaseMap=resolve;});
 const requests=[],finishedChunks=[];
 let activeMaps=0,maxMaps=0;
+let firstMapRequestId,releaseLaterMap;
+const laterMapFinished=new Promise(resolve=>{releaseLaterMap=resolve;});
 const core=await startCoreFixture(async(request,response)=>{
   requests.push(request);
-  let payload;
+  let payload,releaseFirstMap=false;
   if(request.requestMode==='summary-chunk'){
+    const firstMap=firstMapRequestId===undefined;
+    if(firstMap)firstMapRequestId=request.requestId;
     activeMaps++;maxMaps=Math.max(maxMaps,activeMaps);
     await mapGate;
-    await delay(request.summaryChunk.chunkIndex===1?150:10);
+    if(firstMap)await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('A later summary Map must complete while the first Map is held')),10000);
+      laterMapFinished.then(()=>{clearTimeout(timer);resolve();});
+    });
     activeMaps--;finishedChunks.push(request.requestId);
+    releaseFirstMap=!firstMap;
     payload={kind:'summary-chunk',...request.summaryChunk,
       overview:`Part ${request.summaryChunk.chunkIndex}`,keyPoints:[`Evidence ${request.summaryChunk.chunkIndex}`]};
   }else{
@@ -42,7 +50,7 @@ const core=await startCoreFixture(async(request,response)=>{
         templateId:'document-summary-v1',value:{title:'Content Summary',overview:'Summary across all sections.',
           keyPoints:parts.map(part=>part.overview)}}]}};
   }
-  response.end(JSON.stringify({type:'result',payload})+'\n');
+  response.end(JSON.stringify({type:'result',payload})+'\n',()=>{if(releaseFirstMap)releaseLaterMap();});
 });
 const vite=await createServer({
   configFile:fileURLToPath(new URL('../vite.config.ts',import.meta.url)),
@@ -161,6 +169,7 @@ try{
   console.log('PASS: one real Lunar API, real documents/chat storage, Studio Map/Reduce root run, pending observation, accepted/rejected/obsolete decisions, persisted run links, return to document, read-only Loop and controlled projection failure/backfill and full API restart. No real AI calls.');
   console.log('Artifacts: '+directory);
 }catch(error){console.error('Lunar API:',backend?.logs());
+  console.error('Map order:',JSON.stringify({started:requests.filter(request=>request.requestMode==='summary-chunk').map(request=>({requestId:request.requestId,chunkIndex:request.summaryChunk.chunkIndex})),finished:finishedChunks}));
   if(browser)for(const page of await browser.pages()){console.error('PAGE',page.url(),await page.evaluate(()=>document.body.innerText.slice(0,2200)).catch(()=>''));}
   throw error;}
-finally{releaseMap();await browser?.close();await vite.close();await backend?.close();await core.close();core.check();}
+finally{releaseMap();releaseLaterMap();await browser?.close();await vite.close();await backend?.close();await core.close();core.check();}

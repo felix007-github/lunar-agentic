@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startTools} from './tools.fixture.mjs';
+import {viteFixtureArgs} from './vite.fixture.mjs';
 
 const business=fileURLToPath(new URL('../../../services/lunar-api/',import.meta.url)),app=fileURLToPath(new URL('../../',import.meta.url));
 async function port(){const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const value=server.address().port;await new Promise(r=>server.close(r));return value;}
@@ -21,7 +22,7 @@ async function stop(child){ await stopFixtureProcess(child); }
 try{
  await startTools(launch,toolsPort);
  backend=await startLunarApiFixture({mode:'stream',origin:ui,port:apiPort,dataDir:directory,toolsUrl:'http://127.0.0.1:'+toolsPort+'/mcp'});
- const frontend=launch(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1'],app);await ready(ui,frontend);
+ const frontend=launch(process.execPath,viteFixtureArgs('loop-legal-chat'),app);await ready(ui,frontend);
  browser=await puppeteer.launch({headless:true,protocolTimeout:30000});const page=await browser.newPage(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('BROWSER_ERROR',e.message);});page.setDefaultTimeout(30000);await page.setViewport({width:1440,height:1000});
  page.on('requestfailed',request=>navigation.push({event:'requestfailed',url:request.url(),failure:request.failure()}));
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigation.push({event:'framenavigated',url:frame.url()});});

@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import { createServer } from "vite";
 
 // Table editing is entirely local: this fixture needs neither Python nor an AI service.
 const id = "table-editor-e2e";
+const cellHitOnly = process.argv.includes("--cell-hit-only");
+const hitDirectory = cellHitOnly ? fileURLToPath(new URL(`../.cache/table-cell-hit/${randomUUID()}/`, import.meta.url)) : undefined;
+if (hitDirectory) mkdirSync(hitDirectory, { recursive: true });
 let saved =
   '<!doctype html><html><head><title>Table test</title></head><body><p id="before">Before table</p><table id="sample" data-keep="yes"><tbody><tr><td id="a">A</td><td id="b">B</td></tr><tr><td id="c">C</td><td id="d">D</td></tr></tbody></table><p id="after">After table</p></body></html>';
 saved = saved.replace(
@@ -14,12 +19,14 @@ saved = saved.replace(
     (_, index) => `<p>Document paragraph ${index + 1}</p>`,
   ).join("") + "</body>",
 );
+if (cellHitOnly) saved = '<!doctype html><html><body><p id="before">Before table</p><table id="sample"><tbody><tr><td id="wide"><p>Short</p></td><td id="nested"><p><strong>Bold <em>nested text</em></strong></p></td><td id="empty"><p></p></td></tr><tr><td id="rowspan" rowspan="2"><p>Rowspan</p></td><td id="colspan" colspan="2"><p>Colspan</p></td></tr><tr><td id="multi"><p>First paragraph</p><p><span>Second paragraph</span></p></td><td id="last">Last cell</td></tr></tbody></table><p id="after">After table</p></body></html>';
 let saves = 0;
 const vite = await createServer({
   cacheDir: fileURLToPath(
     new URL("../node_modules/.vite-e2e/tables", import.meta.url),
   ),
   root: fileURLToPath(new URL("..", import.meta.url)),
+  optimizeDeps: { force: true },
   define: {
     "import.meta.env.VITE_API_URL": JSON.stringify("/api"),
     "import.meta.env.VITE_CORE_API_URL": JSON.stringify("/api"),
@@ -30,7 +37,7 @@ const vite = await createServer({
       "/table-fixture/retrieval",
     ),
   },
-  server: { host: "127.0.0.1", port: 0 },
+  server: { host: "127.0.0.1", port: 0, strictPort: false },
 });
 let browser;
 let page;
@@ -191,6 +198,86 @@ try {
     waitUntil: "domcontentloaded",
   });
   await ready();
+  if (cellHitOnly) {
+    await page.addStyleTag({ content: '.ProseMirror #sample{width:100%;table-layout:fixed}.ProseMirror #sample td{height:120px;padding:24px 34px;vertical-align:top}.ProseMirror #sample p{margin:0 0 16px}' });
+    assert.equal(await page.$eval('.ProseMirror #rowspan', cell => cell.rowSpan), 2);
+    assert.equal(await page.$eval('.ProseMirror #colspan', cell => cell.colSpan), 2);
+    assert.equal((await page.$$('.ProseMirror #multi p')).length, 2);
+    // Read the mounted controller only; pointer events drive every selection.
+    await page.evaluate(() => {
+      const host = document.querySelector('.lunar-editor-host');
+      const fiberKey = Object.keys(host).find(key => key.startsWith('__reactFiber'));
+      for (let fiber = host[fiberKey]; fiber; fiber = fiber.return) {
+        for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+          const view = hook.memoizedState?.view;
+          if (view?.dom === document.querySelector('.ProseMirror')) {
+            window.__tableHitView = view;
+            view.dom.addEventListener('mousedown', event => { window.__tableHitPointerCell = event.target.closest?.('td,th')?.id || null; }, true);
+            return;
+          }
+        }
+      }
+      throw Error('Mounted editor controller was not found');
+    });
+    const probes = [], failures = [];
+    async function probe(cellId, position) {
+      await page.click('.ProseMirror #after');
+      const point = await page.$eval(`.ProseMirror #${cellId}`, (cell, position) => {
+        const box = cell.getBoundingClientRect();
+        const x = position === 'left-padding' ? box.left + 10 : box.right - 20;
+        const y = position === 'bottom-right' ? box.bottom - 20 : box.top + box.height / 2;
+        const view = window.__tableHitView;
+        const raw = view?.posAtCoords({ left: x, top: y });
+        const resolved = raw && view.state.doc.resolve(raw.pos);
+        let cellRange;
+        view?.state.doc.descendants((node, pos) => {
+          if ((['cell', 'header_cell'].includes(node.type.spec.tableRole) || ['table_cell', 'table_header'].includes(node.type.name)) && view.nodeDOM(pos) === cell) cellRange = { pos, nodeSize: node.nodeSize, contentFrom: pos + 1, contentTo: pos + node.nodeSize - 1 };
+        });
+        return { x, y, bounds: { left: box.left, top: box.top, right: box.right, bottom: box.bottom }, hitCell: document.elementFromPoint(x, y)?.closest('td,th')?.id, raw: raw && { ...raw, parentType: resolved.parent.type.name, cellRange } };
+      }, position);
+      assert.equal(point.hitCell, cellId, 'The real pointer must be inside the intended DOM cell');
+      await page.mouse.click(point.x, point.y);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const selection = await page.evaluate(() => {
+        const view = window.__tableHitView;
+        if (!view) throw Error('The rendered editor must expose its actual ProseMirror view');
+        const selected = view.state.selection;
+        let modelCell = null;
+        for (let depth = selected.$anchor.depth; depth > 0; depth--) {
+          if (['cell', 'header_cell'].includes(selected.$anchor.node(depth).type.spec.tableRole) || ['table_cell', 'table_header'].includes(selected.$anchor.node(depth).type.name)) {
+            const dom = view.nodeDOM(selected.$anchor.before(depth));
+            modelCell = (dom instanceof Element ? dom : dom?.parentElement)?.closest('td,th')?.id || null;
+            break;
+          }
+        }
+        const native = getSelection(), node = native?.focusNode;
+        return { pointerCell: window.__tableHitPointerCell, modelCell, nativeCell: (node instanceof Element ? node : node?.parentElement)?.closest('td,th')?.id || null, selection: selected.constructor.name, anchor: selected.anchor, head: selected.head, nativeOffset: native?.focusOffset };
+      });
+      assert.equal(selection.pointerCell, cellId, 'The actual mouse event must target the intended cell');
+      const result = { cellId, position, point, ...selection }; probes.push(result);
+      return result;
+    }
+    for (const viewportWidth of [1600, 1130]) {
+      await page.setViewport({ width: viewportWidth, height: 1000 });
+      for (const cellId of ['wide', 'nested', 'empty', 'rowspan', 'colspan', 'multi', 'last']) {
+        for (const position of ['middle-right', 'bottom-right', 'left-padding']) {
+          const result = await probe(cellId, position);
+          if (result.modelCell !== cellId || result.nativeCell !== cellId) {
+            failures.push({ viewportWidth, ...result });
+            // Re-enter from outside the table so repeatability uses real clicks too.
+            for (let repeat = 0; repeat < 2; repeat++) failures.push({ viewportWidth, repeat: repeat + 1, ...await probe(cellId, position) });
+            writeFileSync(hitDirectory + 'probes.json', JSON.stringify({ probes, failures }, null, 2));
+            await page.screenshot({ path: hitDirectory + 'failure.png', fullPage: true, waitForFonts: false });
+            assert.equal(result.modelCell, cellId, `Blank-space click selected another model cell: ${JSON.stringify(result)}. Evidence: ${hitDirectory}`);
+            assert.equal(result.nativeCell, cellId, `Blank-space click selected another native cell: ${JSON.stringify(result)}. Evidence: ${hitDirectory}`);
+          }
+        }
+      }
+    }
+    writeFileSync(hitDirectory + 'probes.json', JSON.stringify({ probes, failures }, null, 2));
+    assert.deepEqual(errors, []);
+    console.log(`Table cell hit tests passed: ${probes.length} real clicks, DOM and ProseMirror cells agree. Evidence: ${hitDirectory}`);
+  } else {
   await page.click(".ProseMirror #a p");
   await dragPastTable();
   await page.waitForSelector(".lunar-table-toolbar");
@@ -688,6 +775,7 @@ try {
   process.stdout.write(
     "Table editor browser E2E passed: floating icon toolbar, tooltip/keyboard focus, scroll/resize clipping, captions, merge/split, row/column commands, properties, save/reload and undo/redo.\n",
   );
+  }
 } catch (error) {
   if (process.env.TABLE_EDITOR_SCREENSHOT)
     await page?.screenshot({

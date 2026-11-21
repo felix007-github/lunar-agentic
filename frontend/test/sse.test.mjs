@@ -4,12 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
 const vite = await createServer({
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { middlewareMode: true, ws: false },
 });
-const { requestSse, readServerSentEvents } = await vite.ssrLoadModule('/src/modules/studio/utils/sse.ts');
+const { requestSse, readServerSentEvents } = await vite.ssrLoadModule('/src/utils/sse.ts');
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 after(() => vite.close());

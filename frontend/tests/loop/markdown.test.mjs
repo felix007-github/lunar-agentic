@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdown } from '../../src/modules/loop/lib/markdown.mjs';
+import { renderMarkdown } from '../../src/utils/markdown/markdown.mjs';
 
 test('renders headings, nested lists, quotes, tables and fenced code', () => {
   const result = renderMarkdown('# 标题\n\n## 小标题\n\n- 第一项\n  - 子项\n\n1. 步骤\n\n> 引用内容\n\n| 名称 | 作用 |\n| --- | --- |\n| Memory | 记忆 |\n\n```js\nconst value = "<tag>";\n```');
