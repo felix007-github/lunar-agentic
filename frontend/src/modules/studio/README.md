@@ -22,7 +22,7 @@
 pnpm dev:platform --profile studio
 ```
 
-页面地址：[127.0.0.1:5000/files-center](http://127.0.0.1:5000/files-center)。与 Loop 共用一个前端进程，统一 Lunar API 默认监听 8000。
+页面地址：[127.0.0.1:5100/files-center](http://127.0.0.1:5100/files-center)。与 Loop 共用一个前端进程，统一 Lunar API 默认监听 8000。
 
 ## 配置与依赖
 

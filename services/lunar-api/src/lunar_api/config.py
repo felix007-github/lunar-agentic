@@ -63,7 +63,7 @@ class Settings:
         self.frontend_port = int(
             frontend_port
             if frontend_port is not None
-            else values.get("LUNAR_FRONTEND_PORT", values.get("FRONTEND_PORT", 5000))
+            else values.get("LUNAR_FRONTEND_PORT", values.get("FRONTEND_PORT", 5100))
         )
         if self.host != "127.0.0.1" or not all(
             1 <= number <= 65535 for number in (self.port, self.frontend_port)

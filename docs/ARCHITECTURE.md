@@ -24,7 +24,7 @@ Lunar API 使用一个 `pyproject.toml`、`uv.lock`、`.venv`、生产入口与 
 
 ```mermaid
 flowchart LR
-    Web["统一 React 前端 :5000"] --> API["Lunar API :8000"]
+    Web["统一 React 前端 :5100"] --> API["Lunar API :8000"]
     subgraph Business["同一 Python 进程"]
         API --> Documents["documents：文件与聊天"]
         API --> Studio["studio：文档任务"]

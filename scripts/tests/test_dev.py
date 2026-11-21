@@ -131,7 +131,7 @@ class PlanTests(unittest.TestCase):
                     dev.arguments(["--data-root", str(location)]), root, {}
                 )
             }
-            self.assertEqual(plan["api"].env["DATA_DIR"], str(location))
+            self.assertEqual(Path(plan["api"].env["DATA_DIR"]).resolve(), location.resolve())
             self.assertNotIn("DATA_DIR", plan["tools"].env)
             self.assertFalse(
                 location.exists(), "Planning must not create or migrate module data"

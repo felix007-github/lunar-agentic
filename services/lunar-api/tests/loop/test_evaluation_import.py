@@ -34,7 +34,7 @@ class EvaluationImportTests(unittest.IsolatedAsyncioTestCase):
         self.directory = self.root / str(uuid4())
         self.store = Store(self.directory)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(self.store, FakeAI())),
-                                       base_url="http://127.0.0.1:4319", headers={"Origin": "http://127.0.0.1:5000"})
+                                       base_url="http://127.0.0.1:4319", headers={"Origin": "http://127.0.0.1:5100"})
 
     async def asyncTearDown(self):
         await self.client.aclose()

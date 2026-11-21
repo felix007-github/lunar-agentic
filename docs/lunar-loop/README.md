@@ -8,7 +8,7 @@
 
 | 模块 | 目录 | 默认地址 |
 | --- | --- | --- |
-| 统一 React SPA | `frontend` | `http://127.0.0.1:5000` |
+| 统一 React SPA | `frontend` | `http://127.0.0.1:5100` |
 | Lunar API（search / loop 模块） | `services/lunar-api` | `http://127.0.0.1:8000` |
 | Tools MCP 服务 | `services/tools` | `http://127.0.0.1:4322/mcp` |
 

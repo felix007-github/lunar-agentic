@@ -18,7 +18,7 @@ uv run --locked scripts/setup.py
 pnpm dev:platform --profile loop
 ```
 
-统一前端使用 `http://127.0.0.1:5000`：
+统一前端使用 `http://127.0.0.1:5100`：
 
 | 路由 | 用途 |
 | --- | --- |

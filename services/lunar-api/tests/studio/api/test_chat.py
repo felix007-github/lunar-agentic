@@ -141,7 +141,7 @@ def test_chat_preflight_validation_and_header_boundaries():
             result = client.options(
                 path,
                 headers={
-                    "origin": "http://localhost:5000",
+                    "origin": "http://localhost:5100",
                     "access-control-request-method": method,
                     "access-control-request-headers": headers,
                 },

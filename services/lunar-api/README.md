@@ -11,7 +11,7 @@ pnpm dev:platform
 uv run --directory services/lunar-api lunar-api
 ```
 
-两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`；`GET /health` 返回应用与模块状态，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5000`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。
+两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`；`GET /health` 返回应用与模块状态，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5100`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。
 
 ## 模块与 API
 

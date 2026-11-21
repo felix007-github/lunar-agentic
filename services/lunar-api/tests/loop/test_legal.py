@@ -55,8 +55,8 @@ class LegalTests(unittest.IsolatedAsyncioTestCase):
         self.business=create_business(self.business_repo,self.provider)
         self.peer=LegalClient(self.business.state.search)
         self.app=create_app(self.store,self.ai,self.peer);self.service=self.app.state.loop.legal
-        self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='http://127.0.0.1:4319',headers={'Origin':'http://127.0.0.1:5000'})
-        self.business_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.business),base_url='http://127.0.0.1:4321',headers={'Origin':'http://127.0.0.1:5000'})
+        self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='http://127.0.0.1:4319',headers={'Origin':'http://127.0.0.1:5100'})
+        self.business_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.business),base_url='http://127.0.0.1:4321',headers={'Origin':'http://127.0.0.1:5100'})
     async def asyncTearDown(self):
         await self.service.close();await self.client.aclose();await self.business_client.aclose()
         self.assertEqual(self.directory.resolve().parent,self.root.resolve());shutil.rmtree(self.directory)

@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
-DEFAULT_PORTS = {"web": 5000, "api": 8000, "tools": 4322}
+DEFAULT_PORTS = {"web": 5100, "api": 8000, "tools": 4322}
 PROFILES = {
     "all": ("tools", "api", "web"),
     "studio": ("api", "web"),
@@ -213,6 +213,11 @@ def preflight(services: list[Service]) -> None:
         with socket.socket() as listener:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # A socket that just released the port can linger in TIME_WAIT;
+                # rebinding without SO_REUSEADDR fails there. It still refuses a
+                # port that another process is actively listening on.
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 listener.bind((HOST, service.port))
             except OSError as error:

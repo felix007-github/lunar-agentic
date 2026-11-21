@@ -29,7 +29,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.store, NoAI())
         self.repo = self.app.state.loop.reviews
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://127.0.0.1:4319",
-                                       headers={"Origin": "http://127.0.0.1:5000"})
+                                       headers={"Origin": "http://127.0.0.1:5100"})
 
     async def asyncTearDown(self):
         await self.app.state.loop.evolution.close()
@@ -198,7 +198,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         with closing(self.repo.connect()) as db, db:
             db.execute("CREATE TRIGGER block_review_reset BEFORE DELETE ON review_cases BEGIN SELECT RAISE(ABORT,'review reset failure'); END;")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False),
-                                     base_url='http://127.0.0.1:4319', headers={'Origin': 'http://127.0.0.1:5000'}) as client:
+                                     base_url='http://127.0.0.1:4319', headers={'Origin': 'http://127.0.0.1:5100'}) as client:
             self.assertEqual((await client.post('/api/rsi/reset')).status_code, 500)
         self.assertEqual(self.store.state, before)
         self.assertEqual(Store(self.directory).state, before)

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     host: str = "127.0.0.1"
     port: int = Field(default=8001, ge=1, le=65535)
-    cors_origins: str = "http://localhost:5000,http://127.0.0.1:5000"
+    cors_origins: str = "http://localhost:5100,http://127.0.0.1:5100"
     data_dir: Path = Path("data")
     ai_provider: Literal["none", "gateway"] = "none"
     ai_gateway_endpoint: HttpUrl | None = None

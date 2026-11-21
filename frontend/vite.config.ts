@@ -42,7 +42,7 @@ function refreshInstalledEditors(initial: string): Plugin {
 export default ({ mode }: { mode: string }) => {
   const env = { ...loadEnv(mode, studioRoot, ''), ...process.env };
   const proxy = { '/api': { target: `http://127.0.0.1:${env.LUNAR_API_PORT || 8000}`, changeOrigin: true } };
-  const frontendPort = Number(env.LUNAR_FRONTEND_PORT || env.FRONTEND_PORT || 5000);
+  const frontendPort = Number(env.LUNAR_FRONTEND_PORT || env.FRONTEND_PORT || 5100);
   const fingerprint = editorPackageFingerprint();
   const editorCacheKey = createHash("sha256").update(fingerprint).digest("hex").slice(0, 12);
   return defineConfig({

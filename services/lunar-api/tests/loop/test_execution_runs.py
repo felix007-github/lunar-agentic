@@ -164,7 +164,7 @@ class ExecutionRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_http_ingress_is_absent_and_sink_restricts_application(self):
         value = fixture('summary-waiting')
         self.assertEqual((await self.client.post('/internal/runs/snapshots', json=value)).status_code, 404)
-        for headers in ({'X-Agent-Service': 'legal-search'}, {'X-Agent-Service': 'orchestrator', 'Origin': 'http://127.0.0.1:5000'}):
+        for headers in ({'X-Agent-Service': 'legal-search'}, {'X-Agent-Service': 'orchestrator', 'Origin': 'http://127.0.0.1:5100'}):
             self.assertEqual((await self.client.post('/internal/runs/snapshots', json=value, headers=headers)).status_code, 404)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, client=('203.0.113.1', 1234)), base_url='http://127.0.0.1:4319') as remote:
             self.assertEqual((await remote.post('/internal/runs/snapshots', json=value, headers={'X-Agent-Service': 'orchestrator'})).status_code, 404)

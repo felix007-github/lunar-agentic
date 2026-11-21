@@ -62,7 +62,7 @@ class RuntimeVersionTests(unittest.IsolatedAsyncioTestCase):
                                                               'replayVersion': changed['replayVersion']})
             self.assertEqual(replay.status_code, 409)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=changed_app), base_url='http://127.0.0.1:4321',
-                                     headers={'Origin': 'http://127.0.0.1:5000'}) as client:
+                                     headers={'Origin': 'http://127.0.0.1:5100'}) as client:
             status = (await client.get(f'/api/legal/chat/requests/{request_id}/run')).json()
             self.assertFalse(status['resumable'])
             self.assertEqual((await client.post(f'/api/legal/chat/requests/{request_id}/resume', json={})).status_code, 409)
@@ -336,7 +336,7 @@ class RuntimeVersionTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=updated_app),
             base_url="http://127.0.0.1:4321",
-            headers={"Origin": "http://127.0.0.1:5000"},
+            headers={"Origin": "http://127.0.0.1:5100"},
         ) as client:
             status = await client.get(f"/api/legal/chat/requests/{request_id}/run")
             self.assertEqual(status.status_code, 200, status.text)

@@ -17,8 +17,8 @@ from lunar_api.documents.cleanup_files import main as cleanup_files
 @pytest.mark.parametrize(
     "origins",
     [
-        "http://127.0.0.1:5000,http://localhost:5000",
-        '["http://127.0.0.1:5000","http://localhost:5000"]',
+        "http://127.0.0.1:5100,http://localhost:5100",
+        '["http://127.0.0.1:5100","http://localhost:5100"]',
     ],
 )
 def test_fresh_module_import_and_explicit_tools_never_load_deployment_settings(tmp_path, origins):

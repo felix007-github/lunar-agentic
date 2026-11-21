@@ -39,13 +39,13 @@ def test_real_workflow_through_http_and_cors(tmp_path, contract):
         preflight = client.options(
             "/api/ai-editor/retrieval/index",
             headers={
-                "Origin": "http://localhost:5000",
+                "Origin": "http://localhost:5100",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "content-type",
             },
         )
         assert preflight.status_code == 200
-        assert preflight.headers["access-control-allow-origin"] == "http://localhost:5000"
+        assert preflight.headers["access-control-allow-origin"] == "http://localhost:5100"
         denied = client.options(
             "/api/ai-editor/retrieval/index",
             headers={
@@ -116,6 +116,6 @@ def test_batch_upload_routes_and_finished_progress_stream(tmp_path, contract):
                 and response.json()["indexId"] == contract["expectedIndexId"]
             )
         assert retrieval.embeddings.calls == 1
-        response = client.get(root + "/events", headers={"origin": "http://localhost:5000"})
+        response = client.get(root + "/events", headers={"origin": "http://localhost:5100"})
         assert '"phase":"complete"' in response.text
-        assert response.headers["access-control-allow-origin"] == "http://localhost:5000"
+        assert response.headers["access-control-allow-origin"] == "http://localhost:5100"

@@ -21,7 +21,7 @@
     "test:e2e:tables": "node scripts/table-editor-e2e.mjs",
     "test:browser": "pnpm run test:browser:studio && pnpm run test:browser:loop",
     "test:studio:unit": "node --test test/*.test.mjs",
-    "test:loop": "node --test --test-isolation=none tests/loop/*.test.mjs",
+    "test:loop": "node --test --experimental-test-isolation=none tests/loop/*.test.mjs",
     "test:browser:studio": "pnpm run test:e2e:tables && pnpm run test:e2e:ai && pnpm run test:e2e:sse && pnpm run test:e2e:navigation && pnpm run test:e2e:runs",
     "test:browser:loop": "node tests/loop/legal-chat.browser.mjs && node tests/loop/flow.browser.mjs && node tests/loop/agent.browser.mjs && node tests/loop/recovery.browser.mjs && node tests/loop/evaluations.browser.mjs"
   },

@@ -55,7 +55,7 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
 
 def test_three_business_namespaces_keep_conversations_separate_after_restart(tmp_path):
     ids = {}
-    origin = {"Origin": "http://127.0.0.1:5000"}
+    origin = {"Origin": "http://127.0.0.1:5100"}
     for attempt in range(2):
         with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
             if attempt == 0:
@@ -82,7 +82,7 @@ def test_single_host_and_origin_policy_for_write_modules(tmp_path, path):
         )
         assert client.get("/health", headers={"Host": "external.invalid"}).status_code == 403
         assert (
-            client.post(path, json={}, headers={"Origin": "http://127.0.0.1:5000"}).status_code
+            client.post(path, json={}, headers={"Origin": "http://127.0.0.1:5100"}).status_code
             == 200
         )
 
@@ -116,7 +116,9 @@ def test_scoped_configuration_and_private_data_override(tmp_path):
 
 def test_common_reference_and_process_role_overrides(tmp_path):
     reference = tmp_path / "model.env"
-    reference.write_text("AI_MODEL=reference\nAI_API_KEY=private\n", encoding="utf-8")
+    reference.write_text(
+        "AI_MODEL=reference\nAI_API_KEY=tenant-key-for-secret-redaction\n", encoding="utf-8"
+    )
     value = Settings(
         data_dir=tmp_path,
         env_file=None,
@@ -125,7 +127,7 @@ def test_common_reference_and_process_role_overrides(tmp_path):
     )
     assert value.studio_config["AI_MODEL"] == "reference"
     assert value.search_config["AI_MODEL"] == "search"
-    assert "private" not in repr(value)
+    assert "tenant-key-for-secret-redaction" not in repr(value)
 
 
 def test_existing_data_and_config_are_discovered_read_only(tmp_path, monkeypatch):
@@ -160,13 +162,13 @@ def test_browser_chat_preflight_allows_turn_and_run_headers(tmp_path):
         response = client.options(
             "/api/ai-editor/chat",
             headers={
-                "Origin": "http://127.0.0.1:5000",
+                "Origin": "http://127.0.0.1:5100",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "Content-Type,X-Chat-Turn-Id,X-Agent-Run-Id",
             },
         )
         assert response.status_code == 200
-        assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5000"
+        assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5100"
 
 
 @pytest.mark.parametrize("use_environment", [False, True])

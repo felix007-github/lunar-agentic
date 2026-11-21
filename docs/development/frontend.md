@@ -8,7 +8,7 @@ Studio 与 Loop 合并为一个 React + TypeScript 项目 `frontend/`，共用�
 
 | 应用 | 开发 | 构建 | 地址 |
 | --- | --- | --- | --- |
-| [平台前端](../../frontend/README.md)（Studio + Loop） | `pnpm dev` | `pnpm build` | [127.0.0.1:5000](http://127.0.0.1:5000) |
+| [平台前端](../../frontend/README.md)（Studio + Loop） | `pnpm dev` | `pnpm build` | [127.0.0.1:5100](http://127.0.0.1:5100) |
 | [DEX Lab](../../experiments/dex/web/README.md) | `pnpm dev:dex-lab` | `pnpm build:dex-lab` | [127.0.0.1:5173](http://127.0.0.1:5173) |
 
 Lunar Studio 依赖 Core（8000）和 Orchestrator（8001）；DEX Lab 使用 DEX API（8002）；

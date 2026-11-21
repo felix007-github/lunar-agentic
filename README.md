@@ -8,8 +8,8 @@
 
 | 应用 | 用途 | 前端页面 |
 | --- | --- | --- |
-| [Studio](frontend/src/modules/studio/README.md) | PDF/HTML 文件、文档编辑、摘要与修改提案 | [文件中心](http://127.0.0.1:5000/files-center) |
-| [Loop](frontend/src/modules/loop/README.md) | 法律搜索、执行详情、反馈改进与固定任务对照 | [搜索](http://127.0.0.1:5000/search)、[流程](http://127.0.0.1:5000/flows)、[评测](http://127.0.0.1:5000/evaluations) |
+| [Studio](frontend/src/modules/studio/README.md) | PDF/HTML 文件、文档编辑、摘要与修改提案 | [文件中心](http://127.0.0.1:5100/files-center) |
+| [Loop](frontend/src/modules/loop/README.md) | 法律搜索、执行详情、反馈改进与固定任务对照 | [搜索](http://127.0.0.1:5100/search)、[流程](http://127.0.0.1:5100/flows)、[评测](http://127.0.0.1:5100/evaluations) |
 
 Studio 与搜索任务使用共同的 [Agent Run v1](contracts/agent-run-v1/README.md) 进入运行视图。接受文档提案表示已应用到编辑器，文件保存另行记录。固定摘要评测比较提示词、配置模型与实际 direct/map_reduce 策略，不修改用户文档或自动发布策略，边界见 [Agent Evaluation v1](contracts/agent-evaluation-v1/README.md)。
 

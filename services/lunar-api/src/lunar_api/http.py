@@ -8,7 +8,7 @@ from .studio.api.limits import RequestSizeLimit
 
 
 def configure_http(
-    app: FastAPI, *, port: int = 8000, origin: str = "http://127.0.0.1:5000", origins=None
+    app: FastAPI, *, port: int = 8000, origin: str = "http://127.0.0.1:5100", origins=None
 ):
     allowed = list(origins or [origin])
     app.add_middleware(

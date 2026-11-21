@@ -130,7 +130,7 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.store, NoAI(), NoLegal(), evaluation_client=self.executor.client())
         self.service = self.app.state.loop.experiments
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://127.0.0.1:4319',
-                                        headers={'Origin': 'http://127.0.0.1:5000'})
+                                        headers={'Origin': 'http://127.0.0.1:5100'})
         self.catalog = (await self.client.get('/api/rsi/evaluations/catalog')).json()
 
     async def asyncTearDown(self):
@@ -362,7 +362,7 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         source.write_text('# changed evaluator implementation\n', encoding='utf-8')
         with patch.object(checks_module, '__file__', str(source)):
             app = create_app(self.store, NoAI(), NoLegal(), evaluation_client=self.executor.client())
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:4319', headers={'Origin': 'http://127.0.0.1:5000'}) as other:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:4319', headers={'Origin': 'http://127.0.0.1:5100'}) as other:
             changed = (await other.get('/api/rsi/evaluations/catalog')).json()
             self.assertNotEqual(changed['evaluator']['fingerprint'], self.catalog['evaluator']['fingerprint'])
             rejected = await other.post('/api/rsi/evaluations/runs', json=self.request())
@@ -378,7 +378,7 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
             app = create_app(self.store, NoAI(), NoLegal(), evaluation_client=self.executor.client())
         self.executor.offline = True
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:4319',
-                                     headers={'Origin': 'http://127.0.0.1:5000'}) as other:
+                                     headers={'Origin': 'http://127.0.0.1:5100'}) as other:
             changed = (await other.get('/api/rsi/evaluations/catalog')).json()
             self.assertNotEqual(changed['evaluator']['fingerprint'], self.catalog['evaluator']['fingerprint'])
             cached = await other.post('/api/rsi/evaluations/runs', json=body)

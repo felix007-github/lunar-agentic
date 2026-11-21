@@ -65,7 +65,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.repository, self.provider)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                        base_url='http://127.0.0.1:4321',
-                                       headers={'Origin': 'http://127.0.0.1:5000'})
+                                       headers={'Origin': 'http://127.0.0.1:5100'})
 
     async def test_prepared_resume_uses_frozen_understanding_history_and_public_run_view(self):
         chat_id, request_id, snapshot = await self.prepare(seed_history=True)
@@ -280,7 +280,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
                  'http_version': '1.1', 'method': 'POST', 'scheme': 'http',
                  'path': '/api/legal/chat', 'raw_path': b'/api/legal/chat', 'query_string': b'',
                  'root_path': '', 'server': ('127.0.0.1', 4321), 'client': ('127.0.0.1', 12345),
-                 'headers': [(b'host', b'127.0.0.1:4321'), (b'origin', b'http://127.0.0.1:5000'),
+                 'headers': [(b'host', b'127.0.0.1:4321'), (b'origin', b'http://127.0.0.1:5100'),
                              (b'content-type', b'application/json'), (b'accept', b'text/event-stream')]}
         await asyncio.wait_for(self.app(scope, receive, send), 5)
         self.assertTrue(disconnected.is_set())

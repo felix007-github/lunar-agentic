@@ -37,7 +37,7 @@ class LocalCompositionTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=search_app),
                 base_url='http://127.0.0.1:4321',
-                headers={'Origin': 'http://127.0.0.1:5000'},
+                headers={'Origin': 'http://127.0.0.1:5100'},
             ) as client:
                 response = await client.post('/api/legal/search', json={'taskId': 'ny-delivery'})
             self.assertEqual(response.status_code, 200, response.text)

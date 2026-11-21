@@ -77,7 +77,7 @@ class GovernanceAPITests(unittest.IsolatedAsyncioTestCase):
         self.store, self.ai = Store(self.directory), FakeAI()
         self.chat_id = self.store.state["conversations"][0]["id"]
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(self.store, self.ai)),
-                                       base_url="http://127.0.0.1:4319", headers={"Origin": "http://127.0.0.1:5000"})
+                                       base_url="http://127.0.0.1:4319", headers={"Origin": "http://127.0.0.1:5100"})
 
     async def asyncTearDown(self):
         await self.client.aclose()

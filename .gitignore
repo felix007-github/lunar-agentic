@@ -68,6 +68,9 @@ outputs/
 /data/
 /.data.migration-*/
 
+# Service-local runtime data created when DATA_DIR is not pointed at the root.
+/services/lunar-api/data/
+
 # Retired service directories may retain existing local data/configuration.
 /services/core-service/
 /services/orchestrator/

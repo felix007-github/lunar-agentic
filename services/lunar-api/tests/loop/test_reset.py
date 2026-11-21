@@ -48,7 +48,7 @@ class FullResetTests(unittest.IsolatedAsyncioTestCase):
         with closing(self.repository.connect()) as db, db:
             db.execute("CREATE TRIGGER block_reset BEFORE DELETE ON evolution_trials BEGIN SELECT RAISE(ABORT,'test reset failure'); END;")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app,raise_app_exceptions=False),
-                                     base_url='http://127.0.0.1:4319',headers={'Origin':'http://127.0.0.1:5000'}) as client:
+                                     base_url='http://127.0.0.1:4319',headers={'Origin':'http://127.0.0.1:5100'}) as client:
             response=await client.post('/api/rsi/reset')
         self.assertEqual(response.status_code,500)
         self.assertEqual(self.store.state,before)

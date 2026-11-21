@@ -268,7 +268,7 @@ async def run_workflow(mode="offline", max_calls=32, agent=None, progress=None):
         base = f"http://127.0.0.1:{os.getenv('BACKEND_PORT', '4319')}"
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base,
-                    headers={"Origin": f"http://127.0.0.1:{os.getenv('FRONTEND_PORT', '5000')}"}) as client:
+                    headers={"Origin": f"http://127.0.0.1:{os.getenv('FRONTEND_PORT', '5100')}"}) as client:
                 driver = FlowDriver(client, store, mode, progress)
                 try:
                     await driver.run()
