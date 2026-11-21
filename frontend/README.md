@@ -1,70 +1,72 @@
-# 前端工作区
+# 统一前端
 
-三个 React + TypeScript 应用共享 pnpm workspace 和一个 `pnpm-lock.yaml`。
-各应用有自己的入口、依赖和构建产物，可以独立开发与部署。
+Studio 与 Loop 共用一个 React + TypeScript 项目、一个 HTML 入口、一个路由树与全局导航。开发默认地址为 `http://127.0.0.1:5000`，一次启动即可访问所有业务页面。
 
-## 应用与命令
+## 启动与路由
 
-以下命令在 `frontend` 目录执行：
-
-| 应用 | 开发 | 构建 | 地址 |
-| --- | --- | --- | --- |
-| [Lunar Studio](apps/lunar-studio/README.md) | `pnpm dev:lunar-studio` | `pnpm build:lunar-studio` | [localhost:5000](http://localhost:5000) |
-| [DEX Lab](apps/dex-lab/README.md) | `pnpm dev:dex-lab` | `pnpm build:dex-lab` | [127.0.0.1:5173](http://127.0.0.1:5173) |
-| [Lunar Loop](apps/lunar-loop/README.md) | `pnpm dev:lunar-loop` | `pnpm build:lunar-loop` | [127.0.0.1:4318](http://127.0.0.1:4318) |
-
-Lunar Studio 依赖 Core（8000）和 Orchestrator（8001）；DEX Lab 使用 DEX API（8002）；
-Lunar Loop 通过开发代理访问 Legal Search（4321）和 RSI（4319）。服务启动见[后端说明](../services/README.md)。
-
-## 安装
-
-首次开发从仓库根目录执行 `uv run --locked scripts/setup.py`，统一安装依赖和 Git 钩子。
-环境要求见[根 README](../README.md)。
-
-仅同步前端依赖时，在本目录执行：
+首次安装在仓库根目录运行 `uv run --locked scripts/setup.py`，以后启动前端只需：
 
 ```powershell
-pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-此命令只安装前端依赖，不代替统一安装入口。不要在子应用生成额外的 npm/pnpm 锁文件。
+同时启动本地平台可用根命令 `pnpm dev:platform`；启动器的 profiles、端口和私有数据目录参数见[启动器说明](../scripts/README.md)。它不重装前端依赖，也不修改本地配置文件。前端通过 `VITE_API_URL` 指定公共 API 基址，默认 `/api`；可按需覆盖 Core 或 AI 的单个 endpoint。
 
-## 检查范围
+| 路由 | 模块 | 用途 |
+| --- | --- | --- |
+| `/files-center` | Studio | 文件与审阅案例 |
+| `/human-loop/:id` | Studio | 编辑器、审阅与 AI 助手 |
+| `/search` | Loop | 法律资料搜索与引用 |
+| `/flows` | Loop | 执行轨迹、反馈与改进 |
+| `/evaluations` | Loop | 固定合成摘要的基线／候选对照评测 |
 
-| 范围 | 命令（在 `frontend` 执行） |
-| --- | --- |
-| 所有提供类型检查的应用 | `pnpm typecheck` |
-| Lunar Studio Lint | `pnpm --filter lunar-studio lint` |
-| Lunar Studio 应用单测 / 编辑器回归 | `pnpm --filter lunar-studio test:unit` / `pnpm --filter lunar-studio test:editor` |
-| Lunar Studio 隔离浏览器回归 | `pnpm test:browser:lunar-studio` |
-| DEX Lab 类型检查 | `pnpm --filter dex-lab typecheck` |
-| Lunar Loop 单测 | `pnpm test:lunar-loop` |
-| Lunar Loop 隔离浏览器回归 | `pnpm test:browser:lunar-loop` |
+根路由进入文件中心。原有 Loop 兼容路由继续跳转到 `/flows` 并保留查询参数。Studio 与 Loop 通过 React 路由切换，页面不重新加载；DEX 位于独立实验项目。
 
-当前根脚本 `pnpm lint`、`pnpm test`、`pnpm preview` 仅指向 Lunar Studio，
-不代表整个工作区；使用上表中的明确范围执行命令。
-Lunar Studio 浏览器回归已适配当前审阅路由与 Python Orchestrator，范围见其[应用说明](apps/lunar-studio/README.md)。
+后端启动方式见[服务说明](../docs/development/services.md)。Lunar API 在默认 8000 端口承载 documents、studio、search、loop 四个模块；Tools 保持为独立的 4322 MCP 服务。Agent 通过 MCP 连接 Tools，浏览器只访问统一 HTTP API。Vite 将 `/api` 原样代理到 Lunar API；生产部署也需要该入口与 SPA 页面回退。
 
-## 目录与共享依赖
+Studio 每轮聊天的运行链接打开 `/flows?view=runs&application=studio&task=…`。该视图通过 `/api/rsi` 读取文档与搜索任务，投递失败时 Studio 模块保留快照并补投。摘要的分块与归并属于同一根任务；接受提案只表示写入编辑器，文件保存是否完成单独判断。协议与边界见 [Agent Run v1](../contracts/agent-run-v1/README.md)。
+
+## 目录
+
+评测页 `/evaluations` 通过 RSI 对固定合成摘要执行 baseline/candidate 对比，可选择服务端模型、提示词与 direct/map_reduce 策略。配置、版本、每次实际模型请求和逐项程序检查随实验保存。刷新与打开历史不调用模型；取消保留部分证据，服务重启不自动重发。工作台不发布候选，也不写入文档或记忆。协议及结论限制见 [Agent Evaluation v1](../contracts/agent-evaluation-v1/README.md)。
 
 ```text
 frontend/
-|-- apps/
-|   |-- lunar-studio/
-|   |-- dex-lab/
-|   `-- lunar-loop/
-|-- package.json
-|-- pnpm-workspace.yaml
-|-- pnpm-lock.yaml
-`-- LUNAR_EDITOR_DATA_FLOW.md
+├── src/main.tsx       React、Redux 与主题入口
+├── src/app/           公共导航、路由与页面装配
+├── src/modules/
+│   ├── studio/        文档页面、编辑器业务装配、AI 助手
+│   └── loop/          搜索、流程页、会话模型与流式协议
+├── scripts/           Studio 浏览器回归
+├── test/              Studio 应用单测
+├── tests/loop/        Loop 单测与浏览器回归
+└── package.json       统一前端依赖和命令
 ```
 
-通用 UI 和编辑器以 `@mache-hangar` 包安装，源码与发布在
-[web-components](https://github.com/felix007-github/web-components) 维护。
-本仓库保留业务装配，不维护通用组件副本或共享包发布流程。
-版本以各应用 `package.json` 和工作区锁文件为准。Lunar Studio 的表格增强版当前使用
-[临时本地包](../docs/lunar-studio/LOCAL_PACKAGES.md)联调，产物放在 Git 忽略的 `frontend/.tmp/packages/`；
-验证并发布 npm 后切回正式版本，再提交依赖配置和锁文件。
+业务代码放所属模块，公共路由与壳层放 `src/app`。Loop 样式在业务容器内生效。两模块复用一套 React 和 Router，不嵌入另一个 React 根节点。
 
-Lunar Studio 的编辑器集成细节见[编辑器 README](apps/lunar-studio/src/editor/README.md)和
-[数据流](LUNAR_EDITOR_DATA_FLOW.md)；Lunar Loop 的会话/流程模型保留在该应用内部。
+## 验证
+
+在仓库根目录运行：
+
+```powershell
+pnpm typecheck
+pnpm build
+pnpm --dir frontend test:unit
+pnpm --dir frontend test:editor
+pnpm --dir frontend test:e2e:app-navigation
+pnpm --dir frontend test:browser:studio
+pnpm --dir frontend test:e2e:runs
+pnpm --dir frontend test:e2e:evaluations
+pnpm --dir frontend test:browser:loop
+```
+
+`test:browser:studio` 顺序运行编辑器表格、AI 编辑、SSE、节点定位与跨 Studio→Loop 共五组浏览器回归。`test:e2e:runs` 可单独验证真实统一 Lunar API 的 Studio RunStore、documents 聊天存储与 Loop API：摘要 Map/Reduce 同一根运行、生成中只读查看、人工接受／拒绝／预览失效、历史重载定位，以及 投递故障后的记录补齐和整个 API 重启。模型使用受控替身，不请求外部模型。测试服务使用独立数据目录；Windows 受限沙箱需要允许启动本地浏览器和子进程。
+
+`test:e2e:app-navigation` 单独验证公共侧栏：桌面折叠与展开、四个业务路由无整页重载、移动端菜单和 Escape 焦点返回，以及横向布局与编辑器挂载保持。业务 API 使用只读本地替身，并断言导航不发送模型或写入请求。
+
+业务细节见 [Studio](src/modules/studio/README.md) 与 [Loop](src/modules/loop/README.md)，包联调方式见[本地组件包](../docs/lunar-studio/LOCAL_PACKAGES.md)。单一工作区锁文件在仓库根目录，勿在本目录生成第二份锁文件。
+
+`pnpm --dir frontend lint` 沿用 Studio 与公共壳层的 ESLint 规则；Loop 保留原有的类型检查、单测和浏览器回归，本次没有为目录合并修改其业务规则。
+
+`test:browser:loop` 顺序运行原四组搜索／流程／改进／恢复回归及新增评测组。`test:e2e:evaluations` 可单独运行评测：启动一个真实 Lunar API，使用本机 HTTP 假 Gateway 验证多阶段调用、逐题对比、取消、失败证据、离线历史和重启读取，不请求外部模型。

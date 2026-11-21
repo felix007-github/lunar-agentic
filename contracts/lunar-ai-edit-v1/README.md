@@ -1,7 +1,7 @@
 # Lunar AI Edit v1 跨运行时契约
 
-这里是 Lunar 编辑器前端和 [`services/orchestrator`](../../services/orchestrator/README.md)
-之间的兼容性边界。后端为 Python / FastAPI，运行时不依赖已删除的 Node 服务。
+这里是 Lunar 编辑器前端和 [Lunar API 的 Studio 模块](../../services/lunar-api/src/lunar_api/studio/README.md)
+之间的兼容性边界。后端统一使用 Python / FastAPI，公开入口保持 `/api/ai-editor/*`。
 
 > 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
@@ -16,10 +16,10 @@
 - `fixtures/insert-math-*` 覆盖相对单文本选区前/后插入一个行内公式；
 - `fixtures/upsert-summary-*` 覆盖以完整 `semantic-blocks/v1` 阅读结构生成摘要，并用固定模板在文首插入或更新；该请求不携带 edit candidate 或源码 target；
 - `fixtures/replace-candidate-request.json` 覆盖 P4 无选区全文候选定位；
-- 请求 fixture 必须通过 Orchestrator 的 JSON Schema 和 Python 关系校验；
-- proposal fixture 必须同时通过 Orchestrator 和 Lunar 编辑器校验。
+- 请求 fixture 必须通过 Studio 模块 的 JSON Schema 和 Python 关系校验；
+- proposal fixture 必须同时通过 Studio 模块 和 Lunar 编辑器校验。
 
-这些文件不能代替运行时校验。Orchestrator 仍会校验所有请求，Lunar 仍把返回的 proposal 当成不可信输入。v1 的可选字段和 operation 采用 additive union 演进，旧客户端保持可解析；当前 wire operation 以 `contract.json` 为准，用户能力及选择权限以统一能力清单为准。模型内部语义输出不是 wire operation，必须先由 Orchestrator 绑定请求中的可信 target。
+这些文件不能代替运行时校验。Studio 模块 仍会校验所有请求，Lunar 仍把返回的 proposal 当成不可信输入。v1 的可选字段和 operation 采用 additive union 演进，旧客户端保持可解析；当前 wire operation 以 `contract.json` 为准，用户能力及选择权限以统一能力清单为准。模型内部语义输出不是 wire operation，必须先由 Studio 模块 绑定请求中的可信 target。
 
 `documentStructure` 是 additive 的只读上下文字段，版本固定为
 `semantic-blocks/v1`。它通过 request-local block 关系表达阅读结构，不包含 SourceMap
@@ -31,7 +31,7 @@
 全部有序 `documentSummaryParts`。每个模型请求仍不超过 100K 内容预算，Map 目标为
 约 60K 正文字符，最多 64 块。缺块、重复、乱序、版本变化或预算超限均 fail closed。
 
-`wrap_selection` 是 wire-only 的 deprecated 兼容别名，模型不会输出它。仅当旧请求只允许 `wrap_selection`，且新模型语义恰好是添加一个安全标签、没有任何移除时，Orchestrator 才下转换为旧 proposal；组合添加或移除格式无法无损下转换，会返回升级提示。
+`wrap_selection` 是 wire-only 的 deprecated 兼容别名，模型不会输出它。仅当旧请求只允许 `wrap_selection`，且新模型语义恰好是添加一个安全标签、没有任何移除时，Studio 模块 才下转换为旧 proposal；组合添加或移除格式无法无损下转换，会返回升级提示。
 
 `format_selection` 可以在同一 proposal 中出现多次，但这一批必须全部是 `format_selection`，并且所有基准文档范围互不重叠。编辑器按范围倒序构造一个事务，任一目标无效时整批拒绝。
 
@@ -42,14 +42,14 @@
 执行这一步；判定为全文后可重建 `selection:none` 请求。无选区时的 `selection`
 表示无需额外加载全文，不代表实际存在选区。
 
-全文字面格式化不新增 wire operation。Orchestrator 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
+全文字面格式化不新增 wire operation。Studio 模块 的内部 `format_all_text` 语义会展开成上述纯格式批次；`targetScope: matches` 格式化字面值本身，`targetScope: containing-blocks` 格式化所有包含该字面值的完整文本块。初始候选不完整或目标是完整文本块时，transport 先返回 additive 的 `literal-format-resolution`，编辑器按精确字面值重建完整候选后再次请求。第二次请求绑定原始 `matchText`、`targetScope`、`addTags` 与 `removeTags`，避免模型改变已经定位的意图或只完成部分匹配。
 
-修改 wire protocol 时，必须在同一次变更中更新 manifest、公共 Schema、fixtures、前后端 validator 和契约测试。通用编辑器引擎由 web-components 仓库维护；本目录属于 Lunar App 与 Orchestrator 的业务协议，不随 core/react 编辑器组件迁移。
+修改 wire protocol 时，必须在同一次变更中更新 manifest、公共 Schema、fixtures、前后端 validator 和契约测试。通用编辑器引擎由 web-components 仓库维护；本目录属于 Lunar App 与 Studio 模块 的业务协议，不随 core/react 编辑器组件迁移。
 
-前端 protocol/validator/compiler 现位于 `frontend/apps/lunar-studio/src/editor/plugins/ai/`，
+前端 protocol/validator/compiler 现位于 `frontend/src/modules/studio/editor/plugins/ai/`，
 不再由通用 lunar-editor-core 包承载。基础 Source、版本与历史由 core 保证，App 编译器
 通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
-在 `frontend` 可运行 `pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
+在仓库根目录可运行 `pnpm --dir frontend test:editor --runTestsByPath src/modules/studio/editor/__tests__/ai/protocol.spec.ts src/modules/studio/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
 
 ## 通用节点操作
 
@@ -68,12 +68,12 @@
 
 ## 同步、测试与发布
 
-公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从 `services/orchestrator` 运行：
+公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从 `services/lunar-api` 运行：
 
 ```powershell
 uv run --locked python scripts/sync_public_contracts.py
 uv run --locked python scripts/sync_public_contracts.py --check
-uv run --locked pytest tests/contracts -q
+uv run --locked pytest tests/studio/contracts -q
 uv build --offline
 ```
 
@@ -82,10 +82,10 @@ uv build --offline
 契约测试检测副本漂移，并用这里的所有 request/proposal 样例验证 Python 结构校验、
 关系校验及 transport 响应。前端协议测试也读取这里的全部 proposal 样例。
 
-Python 关系校验入口仍是 `services/orchestrator/src/orchestrator/schemas/contracts.py`；
-模型内部输出、检索、validation 和聊天存储等服务专用 Schema 继续在
-`services/orchestrator/src/orchestrator/schemas/contracts/` 中维护。
+Python 关系校验入口是 `services/lunar-api/src/lunar_api/studio/schemas/contracts.py`；
+模型内部输出、检索、validation 和聊天存储等模块专用 Schema 在
+`services/lunar-api/src/lunar_api/studio/schemas/contracts/` 中维护。
 这些服务专用 Schema 不属于编辑器公共协议。
 
-旧 Node 服务导出工具已移除。Provider 对照样例仍保留在 Orchestrator 测试目录，
+旧 Node 服务导出工具已移除。Provider 对照样例仍保留在 Studio 模块 测试目录，
 作为行为回归基线，不作为公共协议来源；有意改变模型行为时需审查对应期望。

@@ -1,108 +1,101 @@
-default_install_hook_types: [pre-commit]
-
+default_install_hook_types:
+- pre-commit
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
-    hooks:
-      - id: check-added-large-files
-        args: [--maxkb=1024]
-      - id: check-json
-        exclude: (^|/)(tsconfig[^/]*|components)\.json$
-      - id: check-merge-conflict
-      - id: check-yaml
-      - id: end-of-file-fixer
-        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
-      - id: mixed-line-ending
-        args: [--fix=no]
-        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
-      - id: trailing-whitespace
-        exclude: ^(?:docs/archive/|frontend/apps/lunar-loop/src/lib/vendor/)
-
-  - repo: local
-    hooks:
-      - id: core-service-ruff
-        name: core service · ruff check
-        entry: uv run --directory services/core-service ruff check .
-        language: system
-        files: ^services/core-service/.*\.py$
-        types: [python]
-        pass_filenames: false
-
-      - id: core-service-ruff-format
-        name: core service · ruff format
-        entry: uv run --directory services/core-service ruff format --check .
-        language: system
-        files: ^services/core-service/.*\.py$
-        types: [python]
-        pass_filenames: false
-
-      - id: frontend-app-eslint
-        name: frontend app · eslint
-        entry: node scripts/pre-commit-eslint.mjs
-        language: system
-        files: ^frontend/apps/lunar-studio/.*\.[cm]?[jt]sx?$
-
-      - id: frontend-app-typecheck
-        name: frontend app · typecheck
-        entry: pnpm --dir frontend/apps/lunar-studio typecheck
-        language: system
-        files: ^frontend/apps/lunar-studio/.*\.[cm]?[jt]sx?$
-        pass_filenames: false
-
-      - id: orchestrator-ruff
-        name: orchestrator · ruff check
-        entry: uv run --directory services/orchestrator ruff check .
-        language: system
-        files: ^services/orchestrator/.*\.py$
-        types: [python]
-        pass_filenames: false
-
-      - id: orchestrator-ruff-format
-        name: orchestrator · ruff format
-        entry: uv run --directory services/orchestrator ruff format --check .
-        language: system
-        files: ^services/orchestrator/.*\.py$
-        types: [python]
-        pass_filenames: false
-
-      - id: dex-api-tests
-        name: dex api · tests
-        entry: uv run --directory services/dex-api pytest -q
-        language: system
-        files: ^services/dex-api/.*\.py$
-        pass_filenames: false
-
-      - id: dex-lab-typecheck
-        name: dex lab · typecheck
-        entry: pnpm --dir frontend/apps/dex-lab typecheck
-        language: system
-        files: ^frontend/apps/dex-lab/.*\.[cm]?[jt]sx?$
-        pass_filenames: false
-
-      - id: legal-search-tests
-        name: legal search · tests
-        entry: uv run --directory services/legal-search python -m unittest discover -s tests -q
-        language: system
-        files: ^services/legal-search/.*\.py$
-        pass_filenames: false
-
-      - id: rsi-memory-tests
-        name: rsi memory · tests
-        entry: uv run --directory services/rsi-memory python -m unittest discover -s tests -q
-        language: system
-        files: ^services/rsi-memory/.*\.py$
-        pass_filenames: false
-
-      - id: lunar-loop-typecheck
-        name: lunar loop · typecheck
-        entry: pnpm --dir frontend/apps/lunar-loop typecheck
-        language: system
-        files: ^frontend/apps/lunar-loop/.*\.[cm]?[jt]sx?$
-        pass_filenames: false
-
-      - id: lunar-loop-tests
-        name: lunar loop · tests
-        entry: pnpm --dir frontend/apps/lunar-loop test
-        language: system
-        files: ^frontend/apps/lunar-loop/.*\.[cm]?[jt]sx?$
-        pass_filenames: false
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+  - id: check-added-large-files
+    args:
+    - --maxkb=1024
+  - id: check-json
+    exclude: (^|/)(tsconfig[^/]*|components)\.json$
+  - id: check-merge-conflict
+  - id: check-yaml
+  - id: end-of-file-fixer
+    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+  - id: mixed-line-ending
+    args:
+    - --fix=no
+    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+  - id: trailing-whitespace
+    exclude: ^(?:docs/archive/|frontend/src/modules/loop/lib/vendor/)
+- repo: local
+  hooks:
+  - id: lunar-api-ruff
+    name: lunar api - ruff check
+    entry: uv run --directory services/lunar-api ruff check .
+    language: system
+    files: ^services/lunar-api/.*\.py$
+    pass_filenames: false
+  - id: lunar-api-format
+    name: lunar api - format
+    entry: uv run --directory services/lunar-api ruff format --check .
+    language: system
+    files: ^services/lunar-api/.*\.py$
+    pass_filenames: false
+  - id: lunar-api-tests
+    name: lunar api - all module tests
+    entry: uv run --directory services/lunar-api pytest -q
+    language: system
+    files: ^services/(?:lunar-api|lunar-gateway|tools)/.*(?:\.py|pyproject\.toml|uv\.lock)$
+    pass_filenames: false
+  - id: frontend-app-eslint
+    name: frontend app · eslint
+    entry: node scripts/pre-commit-eslint.mjs
+    language: system
+    files: ^frontend/.*\.[cm]?[jt]sx?$
+    exclude: ^frontend/(?:src/modules/loop/|tests/loop/)
+  - id: frontend-app-typecheck
+    name: frontend app · typecheck
+    entry: pnpm --dir frontend typecheck
+    language: system
+    files: ^frontend/.*\.[cm]?[jt]sx?$
+    pass_filenames: false
+  - id: model-gateway-ruff
+    name: model gateway · ruff check
+    entry: uv run --directory services/lunar-gateway ruff check .
+    language: system
+    files: ^services/lunar-gateway/.*\.py$
+    pass_filenames: false
+  - id: model-gateway-ruff-format
+    name: model gateway · ruff format
+    entry: uv run --directory services/lunar-gateway ruff format --check .
+    language: system
+    files: ^services/lunar-gateway/.*\.py$
+    pass_filenames: false
+  - id: model-gateway-tests
+    name: model gateway · tests
+    entry: uv run --directory services/lunar-gateway pytest -q
+    language: system
+    files: ^services/lunar-gateway/
+    pass_filenames: false
+  - id: platform-launcher-tests
+    name: platform launcher · tests
+    entry: uv run --locked python -m unittest discover -s scripts/tests -q
+    language: system
+    files: ^scripts/(?:dev\.py|tests/)
+    pass_filenames: false
+  - id: dex-api-tests
+    name: dex api · tests
+    entry: uv run --directory experiments/dex/api pytest -q
+    language: system
+    files: ^experiments/dex/api/.*\.py$
+    pass_filenames: false
+  - id: dex-lab-typecheck
+    name: dex lab · typecheck
+    entry: pnpm --dir experiments/dex/web typecheck
+    language: system
+    files: ^experiments/dex/web/.*\.[cm]?[jt]sx?$
+    pass_filenames: false
+  - id: tools-service-tests
+    name: tools service · tests
+    entry: uv run --directory services/tools python -m unittest discover -s tests -q
+    language: system
+    files: ^services/tools/.*\.py$
+    pass_filenames: false
+  - id: frontend-unit-tests
+    name: frontend · unit tests
+    entry: pnpm --dir frontend test:unit
+    language: system
+    files: ^frontend/.*\.[cm]?[jt]sx?$
+    pass_filenames: false

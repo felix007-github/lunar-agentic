@@ -1,20 +1,19 @@
 # Lunar Loop 设计与研究资料
 
-法律资料搜索与 RSI 流程查看已合并为一个 React + TypeScript 单页面应用。
-当前前端位于 `frontend/apps/lunar-loop`，在同一文档内切换 `/search` 与 `/flows`。
-应用运行、代理配置和回归入口以[前端说明](../../frontend/apps/lunar-loop/README.md)为准。
+法律资料搜索与 RSI 流程查看作为 Loop 模块，与 Studio 共用一个 React + TypeScript 项目。
+前端位于 `frontend`，Loop 业务代码在 `src/modules/loop`，在同一文档内切换 `/search`、`/flows` 与文档工作台。
+应用运行、代理配置和回归入口以[前端说明](../../frontend/src/modules/loop/README.md)为准。
 
 ## 运行结构
 
 | 模块 | 目录 | 默认地址 |
 | --- | --- | --- |
-| React SPA | `frontend/apps/lunar-loop` | `http://127.0.0.1:4318` |
-| 法律搜索服务 | `services/legal-search` | `http://127.0.0.1:4321` |
-| RSI 服务 | `services/rsi-memory` | `http://127.0.0.1:4319` |
+| 统一 React SPA | `frontend` | `http://127.0.0.1:5000` |
+| Lunar API（search / loop 模块） | `services/lunar-api` | `http://127.0.0.1:8000` |
+| Tools MCP 服务 | `services/tools` | `http://127.0.0.1:4322/mcp` |
 
 首次在仓库根目录运行 `uv run --locked scripts/setup.py`。
-分别用 `uv run --directory services/legal-search legal`、
-`uv run --directory services/rsi-memory rsi` 和 `pnpm --dir frontend dev:lunar-loop` 启动。
+随后用 `pnpm dev:platform --profile loop` 统一启动 API、Tools 和前端。
 原有两个独立静态前端及共用开发服务器已由 React 组件、路由和 Vite 代理替代。
 共享组件样式仍使用已发布的 `@mache-hangar/components`，无需本地构建组件库。
 
@@ -29,8 +28,8 @@
 当前仅使用本地合成合同交付/付款资料，未接入真实法律数据库。
 程序契约验证不等同于真实法律准确性验证。
 
-业务和 RSI 各自保留 SQLite，通过 HTTP 上报、验证和发布，不共享数据库。
-本地数据库位于两个服务各自的 `.data`，演示数据使用 `.data-demo`；这些数据与 `.env` 均不提交。
+search 和 loop 模块各自保留 SQLite，通过进程内接口协作，不直接读取另一模块的私有表。
+业务数据默认位于仓库根 Git 忽略的 `data/search` 和 `data/loop`；显式 `DATA_DIR` 可选择独立根。本机已完成集中及旧服务目录清理，原始数据与配置的已验证压缩备份位于 `data/backups/`；迁移器保留源与后续旧布局清理是不同操作。独有演示数据存入 `data/demos/from-review/{search,loop}`，受控浏览器评测证据单独存入 `data/reports/browser-evaluations`，不导入主实验库。路径与迁移规则见 [Lunar API](../../services/lunar-api/README.md#配置与数据)。
 迁移快照及当时的验证结果见[历史记录](../archive/migration-and-verification-2026-11-14.md)。
 
 ## 设计资料

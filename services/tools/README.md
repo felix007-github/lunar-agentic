@@ -1,0 +1,93 @@
+# Tools 能力服务
+
+一个独立运行的能力服务，发行名称 `lunar-tools-service`，Python 包名 `lunar_tools`。服务内部区分 MCP 协议入口与具体能力模块，当前提供合成法律资料检索。业务 Agent 通过 MCP Client 访问本服务，运行依赖为 MCP SDK 和 Pydantic，不依赖业务 Agent、LangGraph、会话存储或 RSI。
+
+## 启动
+
+首次开发在仓库根目录执行 `uv run --locked scripts/setup.py`；仅同步工具服务时执行：
+
+```powershell
+uv sync --locked --project services/tools
+```
+
+供平台 Agent 使用时，默认启动本机 Streamable HTTP：
+
+```powershell
+uv run --locked --directory services/tools tools
+```
+
+默认 MCP 地址为 `http://127.0.0.1:4322/mcp`，多个本机客户端可以连接同一进程。修改端口时使用 `--port`，并同步 Agent 的 `TOOLS_MCP_URL`：
+
+```powershell
+uv run --locked --directory services/tools tools --port 4422
+```
+
+服务固定绑定本机 IPv4 回环地址，显式检查 Host，不接受带 Origin 的浏览器请求；平台前端仍调用业务 HTTP API，由后端 Agent 的 MCP Client 使用工具协议。HTTP 使用无持久化会话的只读请求处理，不创建业务数据库。远程部署的身份认证和授权不在当前实现中。
+
+外部客户端需要管理本地子进程时，也可使用 stdio：
+
+```powershell
+uv run --locked --directory services/tools tools --transport stdio
+```
+
+stdio 等待标准输入中的 MCP 消息；直接在终端启动后等待输入是正常现象。标准输出仅用于协议，日志写到标准错误。等价模块入口为本服务环境中的 `python -m lunar_tools`，默认同样为 HTTP。
+
+[stdio 客户端配置](examples/mcp-stdio.json)和 [HTTP 客户端配置](examples/mcp-http.json)采用常见的 `mcpServers` 格式。替换 stdio 示例中的服务绝对路径，并确保客户端能找到 `uv`；不同客户端的配置入口可能不同。示例不会写入任何宿主配置。
+
+## 工具
+
+| 工具 | 输入 | 输出 |
+| --- | --- | --- |
+| `search_legal_documents` | 必填 `query`；可选 `jurisdiction`、`year_from`、`limit` | 资料编号、标题、地区、年份、主题及数量 |
+| `get_legal_document` | 必填 `document_id` | 资料全文及元信息 |
+
+先调用搜索：
+
+```json
+{"query":"合同 交付","jurisdiction":"纽约州","year_from":2024,"limit":2}
+```
+
+返回 `DEMO-DELIVERY-3` 后，可以调用原文工具：
+
+```json
+{"document_id":"DEMO-DELIVERY-3"}
+```
+
+目前只访问能力模块中的十条固定合成资料，无需 `.env`、模型密钥或启动其他服务。搜索返回元信息，按编号读取才返回全文；结果均携带合成资料与适用限制。默认 `year_from=0`、`limit=2`，年份范围 0—2100，数量范围 1—10。输入拒绝额外字段和整数类型转换，文本去除首尾空白并校验长度。空结果正常返回，非法参数、不存在的编号映射为 MCP 工具错误，后续调用可继续。
+
+只读资源 `legal://catalog/manifest` 返回 `contract`、`fingerprint` 和资料元信息列表，不含正文。两个工具结果都携带 `catalogFingerprint`，搜索还返回真正执行的 `queryExpression`。Agent 据此固定一次执行的能力身份，并记录真实检索参数；全文始终经读取工具取得。
+
+资料与能力身份在服务创建时冻结；修改实现或资料后需重启 Tools 服务。Agent 发现新身份后会拒绝混用旧候选或继续旧版本执行。工具不可用不会触发本地实现回退。
+
+## 边界
+
+```text
+业务 Agent → LangGraph → MCP Client ─┐
+                                    ├→ Tools 服务
+其他 MCP 客户端 ────────────────────┘    ├── MCP 接口层
+                                        └── capabilities/legal
+```
+
+`server.py` 负责工具发现、协议、参数契约、结果投影与错误映射；`capabilities/legal` 负责资料、FTS5 检索、读取与实现指纹。Agent 负责问题理解、skill、步骤顺序、总结、评测和恢复，不能导入服务内部能力模块。
+
+```text
+src/lunar_tools/
+  __main__.py              tools 启动入口
+  server.py                MCP 工具、资源与传输配置
+  capabilities/legal/      检索实现、资料、领域错误与指纹
+```
+
+当前仅提供法律资料领域的工具，不承担聊天、模型调用、执行调度、候选发布或统一网关职责。Studio 的文档 Agent 尚未接入本工具服务。
+
+## 验证
+
+在仓库根目录执行：
+
+```powershell
+uv run --directory services/tools python -m unittest discover -s tests -q
+uv run --directory services/tools python scripts/check_distribution.py
+```
+
+分别验证能力模块、MCP 协议与真实 stdio／HTTP 进程，以及构建产物的独立安装。产物验证从本服务的 wheel 和 sdist 创建新的非 editable 环境，在无业务 Agent 的环境中调用工具，不通过修改 `PYTHONPATH` 寻找仓库源码。
+
+此前的 `services/legal-tools` 已迁移至 `services/tools`，共享检索包已收回服务内部。外部客户端需更新启动目录，stdio 配置要显式传入 `--transport stdio`；聊天服务的 `uv run legal` 和业务 HTTP 接口保留。

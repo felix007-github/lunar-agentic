@@ -8,7 +8,7 @@
 
 > 2026-10-31：后端运行时已迁至 Python Orchestrator，原 Node 目录已删除。
 > 本文测试数字保留为 P4 历史证据；当前配置与验证见
-> [Orchestrator README](../services/orchestrator/README.md)。
+> [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
 AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
@@ -27,7 +27,7 @@ AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node �
 1. 阅读 `docs/LUNAR_AI_SMART_CONTEXT_RFC.md`。
 2. P4 已完成；`docs/archive/lunar-ai-smart-context/task-board.xlsx` 只保留历史证据，后续问题按[当前实现入口](README.md)定位。
 3. 运行 `git status --short`，保留工作区中已经完成的 P0-P3 修改。
-4. 编辑器入口为 `frontend/apps/lunar-studio/src/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts`；聊天入口为 `frontend/apps/lunar-studio/src/components/Assistant/chat/Assistant.tsx`。服务入口为 `services/orchestrator/src/orchestrator/services/gateway/` 的 `prompts.py`、`provider.py` 与 `operations.py`。
+4. 编辑器入口为 `frontend/src/modules/studio/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts`；聊天入口为 `frontend/src/modules/studio/components/Assistant/chat/Assistant.tsx`。服务入口为 `services/lunar-api/src/lunar_api/studio/services/gateway/` 的 `prompts.py`、`provider.py` 与 `operations.py`。
 5. 先跑 focused tests，再跑编辑器、Orchestrator 和前端应用回归。旧页面浏览器 harness 需迁移，不能直接照搬下方历史 E2E 结果。
 
 ## 阶段计划

@@ -3,6 +3,8 @@
 2026-11-18：应用、服务与本地数据迁移完成；本文记录本轮收尾的检查范围。
 仓库包含三个前端和五个 Python 服务，安装与启动见[根说明](../README.md)。
 
+本文测试数量对应 2026-11-18 的版本。后续 Studio 与 Loop 已合并为统一前端，当前目录和模块边界见[架构说明](ARCHITECTURE.md)。
+
 ## 本轮修复
 
 - Studio 编辑 E2E 切换到 `/human-loop/:id`，SSE E2E 使用真实 Python Orchestrator，移除旧 Node 服务导入。
@@ -20,15 +22,15 @@ Assistant 后续重构：将聊天视图、会话生命周期、提案处理及�
 | 范围 | 结果 | 主要入口 |
 | --- | --- | --- |
 | 本次变更的提交检查 | 通用检查、ESLint、TypeScript、Ruff 与格式检查通过 | `uv run --locked pre-commit run --files <变更文件>` |
-| 三个前端生产构建与类型检查 | 通过 | `pnpm --dir frontend -r --if-present build` |
-| Studio 应用单测 | 66 项通过 | `pnpm --dir frontend/apps/lunar-studio test:unit` |
-| Studio 编辑器集成 | 335 项通过 | `pnpm --dir frontend/apps/lunar-studio test:editor` |
-| Studio 浏览器回归 | 编辑、SSE、节点定位三组通过 | `pnpm --dir frontend test:browser:lunar-studio` |
-| Lunar Loop 单测 | 15 项通过 | `pnpm --dir frontend test:lunar-loop` |
-| Lunar Loop 浏览器回归 | 聊天、只读流程、改进发布三组通过 | `pnpm --dir frontend test:browser:lunar-loop` |
+| 三个前端生产构建与类型检查 | 通过 | `pnpm -r --if-present build` |
+| Studio 应用单测 | 66 项通过 | `pnpm test:unit` |
+| Studio 编辑器集成 | 335 项通过 | `pnpm test:editor` |
+| Studio 浏览器回归 | 编辑、SSE、节点定位三组通过 | `pnpm test:browser:lunar-studio` |
+| Lunar Loop 单测 | 15 项通过 | `pnpm test:lunar-loop` |
+| Lunar Loop 浏览器回归 | 聊天、只读流程、改进发布三组通过 | `pnpm test:browser:lunar-loop` |
 | Core Service | 57 项通过 | `uv run --directory services/core-service pytest -q` |
 | Orchestrator | 140 项通过 | `uv run --directory services/orchestrator pytest -q` |
-| DEX API | 2 项通过 | `uv run --directory services/dex-api pytest -q` |
+| DEX API | 2 项通过 | `uv run --directory experiments/dex/api pytest -q` |
 | Legal Search | 21 项通过 | `uv run --directory services/legal-search python -m unittest discover -s tests -q` |
 | RSI Memory | 192 项通过 | `uv run --directory services/rsi-memory python -m unittest discover -s tests -q` |
 

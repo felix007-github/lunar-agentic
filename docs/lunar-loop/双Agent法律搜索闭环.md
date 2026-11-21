@@ -1,6 +1,6 @@
 # 双 Agent 法律搜索与 Skill 改进闭环
 
-> 本文保留对应阶段的设计与验证记录；当前 React SPA 的运行方式见[应用说明](../../frontend/apps/lunar-loop/README.md)。
+> 本文保留对应阶段的设计与验证记录；当前 React SPA 的运行方式见[应用说明](../../frontend/src/modules/loop/README.md)。
 
 更新日期：2026-11-10。
 
@@ -137,7 +137,7 @@ skill 是三至四个受控步骤的 JSON；当前版本在人可读视图中列
 .venv/Scripts/python.exe -m unittest discover -s tests -q
 
 # 仓库根目录：两个前端、两个后端，两个临时 SQLite
-node frontend/apps/lunar-loop/tests/agent.browser.mjs
+node frontend/tests/loop/agent.browser.mjs
 ```
 
 浏览器测试自行启动和关闭两个后端及两个前端，不访问真实网关或现有数据库，覆盖单页故事、详细记录折叠、实际 HTTP 工具执行、提案、发布、后续搜索、回退、刷新和移动布局。

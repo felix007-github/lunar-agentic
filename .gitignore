@@ -24,6 +24,7 @@ dist/
 node_modules/
 .cache/
 .pnpm-store
+.tmp/
 
 # Build outputs (Vite)
 coverage/
@@ -62,3 +63,13 @@ UserInterfaceState.xcuserstate
 # Local tooling and generated reports
 .codex-temp/
 outputs/
+
+# Unified local runtime databases and uploaded files.
+/data/
+/.data.migration-*/
+
+# Retired service directories may retain existing local data/configuration.
+/services/core-service/
+/services/orchestrator/
+/services/legal-search/
+/services/rsi-memory/

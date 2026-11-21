@@ -1,0 +1,365 @@
+"""The launcher owns routing and processes, never model requests or installation."""
+
+import ctypes
+import importlib.util
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location(
+    "platform_dev", Path(__file__).parents[1] / "dev.py"
+)
+dev = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = dev
+SPEC.loader.exec_module(dev)
+
+
+def unused_port():
+    with socket.socket() as listener:
+        listener.bind((dev.HOST, 0))
+        return listener.getsockname()[1]
+
+
+def fixture_service(name, code, directory, port=None):
+    return dev.Service(
+        name,
+        Path(directory),
+        (sys.executable, "-u", "-c", code),
+        dict(os.environ),
+        port or unused_port(),
+        None,
+    )
+
+
+class PlanTests(unittest.TestCase):
+    def test_profiles_use_one_api_venv_and_preserve_tools_boundary(self):
+        with tempfile.TemporaryDirectory(prefix="platform plan ") as directory:
+            root = Path(directory)
+            services = dev.build_services(dev.arguments([]), root, {})
+            self.assertEqual([item.name for item in services], ["tools", "api", "web"])
+            api = next(item for item in services if item.name == "api")
+            self.assertEqual(api.cwd, root / "services/lunar-api")
+            self.assertEqual(api.argv[1:], ("-B", "-m", "lunar_api", "--no-reload"))
+            self.assertEqual(api.identity, "lunar-api")
+            for service in services:
+                if service.name != "web":
+                    self.assertEqual(
+                        Path(service.argv[0]).parent.parent, service.cwd / ".venv"
+                    )
+                    self.assertEqual(
+                        service.env["VIRTUAL_ENV"], str(service.cwd / ".venv")
+                    )
+            for profile in dev.PROFILES:
+                plan = dev.build_services(
+                    dev.arguments(["--profile", profile, "--no-web"]), root, {}
+                )
+                self.assertNotIn("web", [item.name for item in plan])
+                self.assertEqual(sum(item.name == "api" for item in plan), 1)
+            for profile in ("studio", "evaluations"):
+                plan = dev.build_services(
+                    dev.arguments(["--profile", profile]), root, {}
+                )
+                self.assertEqual([item.name for item in plan], ["api", "web"])
+
+    def test_custom_ports_propagate_one_api_host_guard_mcp_and_web_proxy(self):
+        options = dev.arguments(
+            ["--web-port", "5100", "--api-port", "8100", "--tools-port", "4422"]
+        )
+        inherited = {
+            "PORT": "9999",
+            "AI_MODEL": "keep-model",
+            "AI_GATEWAY_TENANT_KEY": "keep-private",
+        }
+        plan = {
+            item.name: item for item in dev.build_services(options, inherited=inherited)
+        }
+        api, web = plan["api"].env, plan["web"].env
+        self.assertEqual(api["PORT"], "8100")
+        self.assertEqual(api["LUNAR_API_PORT"], "8100")
+        self.assertEqual(api["FRONTEND_PORT"], "5100")
+        self.assertEqual(api["LUNAR_FRONTEND_PORT"], "5100")
+        self.assertEqual(api["TOOLS_MCP_URL"], "http://127.0.0.1:4422/mcp")
+        self.assertEqual(web["LUNAR_API_PORT"], "8100")
+        self.assertEqual(web["VITE_API_URL"], "/api")
+        self.assertEqual(web["VITE_CORE_API_URL"], "/api")
+        self.assertEqual(web["VITE_AI_EDITOR_ENDPOINT"], "/api/ai-editor/chat")
+        self.assertEqual(web["VITE_AI_RETRIEVAL_ENDPOINT"], "/api/ai-editor/retrieval")
+        self.assertEqual(
+            web["VITE_AI_VALIDATION_ENDPOINT"], "/api/ai-editor/validation"
+        )
+        self.assertEqual(web["VITE_LEGAL_API_URL"], "/api/legal")
+        self.assertEqual(web["VITE_RSI_API_URL"], "/api/rsi")
+        self.assertNotIn("LEGAL_SEARCH_PORT", api)
+        self.assertNotIn("BACKEND_PORT", api)
+        self.assertTrue(
+            all(item.env["AI_MODEL"] == "keep-model" for item in plan.values())
+        )
+        self.assertEqual(api["AI_GATEWAY_TENANT_KEY"], "keep-private")
+        self.assertEqual(inherited["PORT"], "9999")
+
+    def test_data_override_is_one_absolute_root_and_never_edits_configuration_or_data(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, data = root / ".env", root / "old.sqlite3"
+            config.write_text(
+                "AI_MODEL=private-model\nDATA_DIR=existing\n", encoding="utf-8"
+            )
+            data.write_bytes(b"existing user data")
+            inherited = {"DATA_DIR": "existing-data"}
+            original = dev.build_services(dev.arguments([]), root, inherited)
+            self.assertEqual(
+                next(item for item in original if item.name == "api").env["DATA_DIR"],
+                "existing-data",
+            )
+            location = root / "private isolated data"
+            plan = {
+                item.name: item
+                for item in dev.build_services(
+                    dev.arguments(["--data-root", str(location)]), root, {}
+                )
+            }
+            self.assertEqual(plan["api"].env["DATA_DIR"], str(location))
+            self.assertNotIn("DATA_DIR", plan["tools"].env)
+            self.assertFalse(
+                location.exists(), "Planning must not create or migrate module data"
+            )
+            self.assertEqual(data.read_bytes(), b"existing user data")
+            self.assertIn("private-model", config.read_text(encoding="utf-8"))
+            self.assertEqual(inherited, {"DATA_DIR": "existing-data"})
+
+    def test_invalid_port_timeout_and_relative_data_are_rejected(self):
+        for arguments in (
+            ["--web-port", "0"],
+            ["--api-port", "65536"],
+            ["--tools-port", "x"],
+            ["--startup-timeout", "nan"],
+            ["--startup-timeout", "inf"],
+            ["--shutdown-timeout", "0"],
+            ["--data-root", "relative-data"],
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                dev.arguments(arguments)
+
+    def test_duplicate_and_occupied_ports_fail_before_any_process_or_dependency_probe(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            first = fixture_service("first", "", directory)
+            same = fixture_service("same", "", directory, first.port)
+            with (
+                patch.object(dev.subprocess, "run") as probe,
+                self.assertRaisesRegex(dev.LaunchError, "both"),
+            ):
+                dev.preflight([first, same])
+            probe.assert_not_called()
+            with socket.socket() as owner:
+                owner.bind((dev.HOST, 0))
+                owner.listen()
+                occupied = fixture_service(
+                    "occupied", "", directory, owner.getsockname()[1]
+                )
+                with (
+                    patch.object(dev.subprocess, "run") as probe,
+                    self.assertRaisesRegex(
+                        dev.LaunchError, "no existing process was stopped"
+                    ),
+                ):
+                    dev.preflight([occupied])
+                probe.assert_not_called()
+                with socket.create_connection(owner.getsockname(), timeout=1):
+                    pass
+
+
+class ProcessTests(unittest.TestCase):
+    def test_http_readiness_checks_only_health_and_validates_service_identity(self):
+        payload = {
+            "status": "ok",
+            "service": "legal-search",
+            "model": {"configured": False},
+        }
+        paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer((dev.HOST, 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        service = dev.Service(
+            "legal", Path.cwd(), (), {}, server.server_port, "/health", "legal-search"
+        )
+        try:
+            self.assertTrue(dev.ready(service), "Model configuration is not liveness")
+            payload["service"] = "different-service"
+            self.assertFalse(dev.ready(service))
+            payload = []
+            self.assertFalse(dev.ready(service))
+            self.assertEqual(paths, ["/health", "/health", "/health"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_smoke_readiness_starts_and_cleans_only_owned_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            port = unused_port()
+            code = f"import socket,time; s=socket.socket(); s.bind(('127.0.0.1',{port})); s.listen(); time.sleep(60)"
+            service = fixture_service("controlled", code, directory, port)
+            logs = []
+            dev.supervise(
+                [service],
+                startup_timeout=10,
+                shutdown_timeout=0.1,
+                smoke=True,
+                emit=logs.append,
+            )
+            self.assertTrue(
+                any("TCP ready; MCP protocol not probed" in line for line in logs)
+            )
+            with socket.socket() as listener:
+                listener.bind((dev.HOST, port))
+
+    def test_child_start_or_runtime_failure_cleans_previously_owned_sibling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = fixture_service(
+                "survivor", "import time; time.sleep(60)", directory
+            )
+            failing = fixture_service("failure", "raise SystemExit(7)", directory)
+            children = []
+            original = dev.ManagedChild
+
+            def record(*args, **kwargs):
+                child = original(*args, **kwargs)
+                children.append(child)
+                return child
+
+            with (
+                patch.object(dev, "ManagedChild", side_effect=record),
+                self.assertRaisesRegex(dev.LaunchError, "exited unexpectedly"),
+            ):
+                dev.supervise([first, failing], 10, 0.1, emit=lambda _: None)
+            self.assertTrue(all(child.process.poll() is not None for child in children))
+            missing = dev.Service(
+                "missing",
+                Path(directory),
+                (str(Path(directory) / "missing-executable"),),
+                dict(os.environ),
+                unused_port(),
+                None,
+            )
+            children.clear()
+            with (
+                patch.object(dev, "ManagedChild", side_effect=record),
+                self.assertRaises(OSError),
+            ):
+                dev.supervise([first, missing], 10, 0.1, emit=lambda _: None)
+            self.assertIsNotNone(children[0].process.poll())
+
+    def test_startup_timeout_cleans_running_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = fixture_service(
+                "never-ready", "import time; time.sleep(60)", directory
+            )
+            with self.assertRaisesRegex(dev.LaunchError, "Startup timed out"):
+                dev.supervise([service], 0.2, 0.1, emit=lambda _: None)
+
+    def test_forced_cleanup_includes_descendant_after_root_exits_and_preserves_unowned_process(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_path = Path(directory) / "grandchild.pid"
+            port = unused_port()
+            child_code = (
+                "import signal,socket,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+                + (
+                    "signal.signal(signal.SIGBREAK,signal.SIG_IGN); "
+                    if os.name == "nt"
+                    else ""
+                )
+                + f"s=socket.socket(); s.bind(('127.0.0.1',{port})); s.listen(); time.sleep(60)"
+            )
+            root_code = f"import subprocess,sys,pathlib; p=subprocess.Popen([sys.executable,'-c',{child_code!r}]); pathlib.Path({str(pid_path)!r}).write_text(str(p.pid))"
+            service = fixture_service("owned-tree", root_code, directory, port)
+            child = dev.ManagedChild(service, lambda _: None)
+            outsider = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                **dev.hidden_window(),
+            )
+            handle = None
+            try:
+                deadline = time.monotonic() + 10
+                while not pid_path.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(pid_path.exists())
+                descendant = int(pid_path.read_text())
+                while not dev.ready(service) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(
+                    dev.ready(service),
+                    "The owned descendant must have actually started",
+                )
+                child.process.wait(timeout=5)
+                if os.name == "nt":
+                    from ctypes import wintypes
+
+                    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+                    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = (
+                        [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD],
+                        wintypes.HANDLE,
+                    )
+                    (
+                        kernel.WaitForSingleObject.argtypes,
+                        kernel.WaitForSingleObject.restype,
+                    ) = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
+                    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+                    handle = kernel.OpenProcess(0x00100000, False, descendant)
+                    self.assertTrue(handle)
+                child.stop(0.1)
+                if os.name == "nt":
+                    self.assertEqual(kernel.WaitForSingleObject(handle, 5000), 0)
+                deadline = time.monotonic() + 5
+                while dev.ready(service) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertFalse(
+                    dev.ready(service),
+                    "The descendant socket must close with the owned job/group",
+                )
+                self.assertIsNone(
+                    outsider.poll(),
+                    "Cleanup must never target an unowned same-name interpreter",
+                )
+            finally:
+                child.stop(0.1)
+                if handle:
+                    kernel.CloseHandle(handle)
+                outsider.terminate()
+                outsider.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

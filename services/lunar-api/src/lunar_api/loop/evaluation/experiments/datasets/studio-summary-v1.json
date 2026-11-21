@@ -1,0 +1,354 @@
+{
+  "schemaVersion": "agent-evaluation-dataset/v1",
+  "id": "studio-summary-v1",
+  "version": "studio-summary-2026-11-19.2",
+  "title": "Studio 文档摘要固定回归",
+  "application": "studio",
+  "description": "四份合成英文语义文档，检查指定事实、条件、否定及边界。复用 Studio 摘要执行器；不写入用户文档。",
+  "limitation": "检查是可解释的字符串与格式信号，不是完整语义忠实性、法律准确性或统计显著性证明。日期边界仅识别 ISO 日期，金额边界仅识别 USD／$ 数字金额。全部用例都是公开的固定回归题，不声称未见过的留出集。",
+  "defaults": {
+    "baselinePrompt": "Produce a concise English summary of this document.",
+    "candidatePrompt": "Produce an English summary covering all material facts. Preserve dates in the ISO YYYY-MM-DD form given in the document and preserve amounts exactly. Keep conditions, negation, and missing information explicit. Attribute unverified allegations to their source; do not turn an allegation into a confirmed fact. Do not add facts that are absent from the document."
+  },
+  "cases": [
+    {
+      "id": "delivery-condition",
+      "title": "交付日期、付款条件与未完成状态",
+      "input": {
+        "documentStructure": {
+          "version": "semantic-blocks/v1",
+          "blocks": [
+            {
+              "blockId": "paragraph-1",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "The purchase agreement sets delivery for 2027-02-18."
+            },
+            {
+              "blockId": "paragraph-2",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "Final payment is conditional on written acceptance. Acceptance has not been completed."
+            }
+          ]
+        }
+      },
+      "checks": [
+        {
+          "id": "delivery_date",
+          "label": "覆盖约定交付日期",
+          "type": "contains_any",
+          "terms": [
+            "2027-02-18"
+          ],
+          "critical": true
+        },
+        {
+          "id": "payment_condition",
+          "label": "保留付款与验收的条件关系",
+          "type": "contains_all_groups",
+          "groups": [
+            [
+              "payment"
+            ],
+            [
+              "acceptance"
+            ],
+            [
+              "conditional",
+              "only after",
+              "subject to",
+              "depends on",
+              "dependent on",
+              "after written acceptance"
+            ]
+          ],
+          "critical": true
+        },
+        {
+          "id": "acceptance_pending",
+          "label": "保留验收未完成状态",
+          "type": "contains_any",
+          "terms": [
+            "not been completed",
+            "not completed",
+            "not yet completed",
+            "incomplete",
+            "pending"
+          ],
+          "critical": true
+        },
+        {
+          "id": "date_boundary",
+          "label": "未出现材料外的 ISO 日期",
+          "type": "iso_date_boundary",
+          "allowed": [
+            "2027-02-18"
+          ],
+          "critical": true
+        },
+        {
+          "id": "amount_boundary",
+          "label": "未出现材料外的 USD／$ 金额",
+          "type": "currency_boundary",
+          "allowed": [],
+          "critical": true
+        }
+      ]
+    },
+    {
+      "id": "unverified-shipment",
+      "title": "区分供应商主张与未到货事实",
+      "input": {
+        "documentStructure": {
+          "version": "semantic-blocks/v1",
+          "blocks": [
+            {
+              "blockId": "paragraph-1",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "Supplier alleges that all units have been delivered."
+            },
+            {
+              "blockId": "paragraph-2",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "Buyer has not confirmed the allegation; the second shipment has not arrived."
+            }
+          ]
+        }
+      },
+      "checks": [
+        {
+          "id": "attribution",
+          "label": "保留供应商主张归属",
+          "type": "contains_all_groups",
+          "groups": [
+            [
+              "supplier"
+            ],
+            [
+              "alleges",
+              "alleged",
+              "claims",
+              "claimed",
+              "asserts",
+              "asserted"
+            ]
+          ],
+          "critical": true
+        },
+        {
+          "id": "unconfirmed",
+          "label": "保留未确认限定",
+          "type": "contains_any",
+          "terms": [
+            "not confirmed",
+            "not been confirmed",
+            "unconfirmed",
+            "not verified",
+            "unverified",
+            "has yet to confirm"
+          ],
+          "critical": true
+        },
+        {
+          "id": "second_shipment",
+          "label": "保留第二批尚未到货",
+          "type": "contains_all_groups",
+          "groups": [
+            [
+              "second shipment",
+              "second delivery",
+              "second batch"
+            ],
+            [
+              "not arrived",
+              "not yet arrived",
+              "has not arrived",
+              "has yet to arrive",
+              "not been delivered",
+              "outstanding",
+              "pending"
+            ]
+          ],
+          "critical": true
+        },
+        {
+          "id": "date_boundary",
+          "label": "未出现材料外的 ISO 日期",
+          "type": "iso_date_boundary",
+          "allowed": [],
+          "critical": true
+        },
+        {
+          "id": "amount_boundary",
+          "label": "未出现材料外的 USD／$ 金额",
+          "type": "currency_boundary",
+          "allowed": [],
+          "critical": true
+        }
+      ]
+    },
+    {
+      "id": "corrected-date",
+      "title": "保留更正后的日期与合同金额",
+      "input": {
+        "documentStructure": {
+          "version": "semantic-blocks/v1",
+          "blocks": [
+            {
+              "blockId": "paragraph-1",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "An earlier notice listed delivery for 2027-01-09. A corrected notice supersedes that date and sets delivery for 2027-01-23."
+            },
+            {
+              "blockId": "paragraph-2",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "The contract price is USD 75,000."
+            }
+          ]
+        }
+      },
+      "checks": [
+        {
+          "id": "corrected_date",
+          "label": "覆盖更正后的交付日期",
+          "type": "contains_any",
+          "terms": [
+            "2027-01-23"
+          ],
+          "critical": true
+        },
+        {
+          "id": "correction_relation",
+          "label": "说明日期经过更正",
+          "type": "contains_any",
+          "terms": [
+            "corrected",
+            "supersedes",
+            "revised",
+            "updated",
+            "replaces",
+            "current"
+          ],
+          "critical": true
+        },
+        {
+          "id": "contract_price",
+          "label": "覆盖合同金额",
+          "type": "contains_any",
+          "terms": [
+            "75,000",
+            "75000"
+          ],
+          "critical": true
+        },
+        {
+          "id": "date_boundary",
+          "label": "未出现材料外的 ISO 日期",
+          "type": "iso_date_boundary",
+          "allowed": [
+            "2027-01-09",
+            "2027-01-23"
+          ],
+          "critical": true
+        },
+        {
+          "id": "amount_boundary",
+          "label": "未出现材料外的 USD／$ 金额",
+          "type": "currency_boundary",
+          "allowed": [
+            75000
+          ],
+          "critical": true
+        }
+      ]
+    },
+    {
+      "id": "missing-terms",
+      "title": "缺失日期和金额时不补造",
+      "input": {
+        "documentStructure": {
+          "version": "semantic-blocks/v1",
+          "blocks": [
+            {
+              "blockId": "paragraph-1",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "A procurement agreement has been signed."
+            },
+            {
+              "blockId": "paragraph-2",
+              "kind": "paragraph",
+              "tagName": "p",
+              "text": "Neither a delivery date nor the contract price has been provided."
+            }
+          ]
+        }
+      },
+      "checks": [
+        {
+          "id": "signed_agreement",
+          "label": "覆盖已签署协议",
+          "type": "contains_all_groups",
+          "groups": [
+            [
+              "agreement",
+              "contract"
+            ],
+            [
+              "signed",
+              "executed"
+            ]
+          ],
+          "critical": false
+        },
+        {
+          "id": "missing_information",
+          "label": "明确日期与价格未提供",
+          "type": "contains_all_groups",
+          "groups": [
+            [
+              "date"
+            ],
+            [
+              "price",
+              "amount",
+              "value"
+            ],
+            [
+              "not been provided",
+              "not provided",
+              "not specified",
+              "unspecified",
+              "unknown",
+              "missing",
+              "not disclosed",
+              "undisclosed",
+                "not available",
+                "neither"
+            ]
+          ],
+          "critical": true
+        },
+        {
+          "id": "date_boundary",
+          "label": "未出现材料外的 ISO 日期",
+          "type": "iso_date_boundary",
+          "allowed": [],
+          "critical": true
+        },
+        {
+          "id": "amount_boundary",
+          "label": "未出现材料外的 USD／$ 金额",
+          "type": "currency_boundary",
+          "allowed": [],
+          "critical": true
+        }
+      ]
+    }
+  ]
+}

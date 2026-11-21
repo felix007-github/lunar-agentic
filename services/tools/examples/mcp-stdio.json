@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "lunar-tools": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "C:/path/to/lunar-agentic/services/tools",
+        "run",
+        "--locked",
+        "tools",
+        "--transport",
+        "stdio"
+      ]
+    }
+  }
+}

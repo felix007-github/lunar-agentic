@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "agent-run/v1",
+  "id": "search-demo",
+  "application": "legal-search",
+  "kind": "legal-search",
+  "title": "纽约州合同交付资料",
+  "subject": {
+    "type": "conversation",
+    "id": "conversation-demo"
+  },
+  "correlation": {
+    "conversationId": "conversation-demo",
+    "requestIds": [
+      "search-demo"
+    ]
+  },
+  "status": "completed",
+  "revision": 1,
+  "createdAt": "2026-11-19T08:00:00Z",
+  "updatedAt": "2026-11-19T08:00:00Z",
+  "execution": {
+    "engine": "langgraph",
+    "workflow": "legal-search",
+    "version": "1"
+  },
+  "steps": [
+    {
+      "id": "search",
+      "kind": "search_documents",
+      "name": "检索资料",
+      "status": "completed",
+      "startedAt": "2026-11-19T08:00:00Z",
+      "input": {
+        "query": "合同 交付"
+      },
+      "output": {
+        "count": 1
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "report-demo",
+      "kind": "search_report",
+      "status": "recorded",
+      "preview": {
+        "conclusion": "合成演示资料检索结果",
+        "citationIds": [
+          "DEMO-DELIVERY-3"
+        ]
+      },
+      "metadata": {
+        "synthetic": true
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "event-search-complete",
+      "sequence": 1,
+      "type": "run.completed",
+      "occurredAt": "2026-11-19T08:00:00Z",
+      "data": {
+        "requestId": "search-demo"
+      }
+    }
+  ]
+}

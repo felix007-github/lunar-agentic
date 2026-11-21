@@ -1,0 +1,31 @@
+{
+  "name": "lunar-agentic",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.1.3",
+  "scripts": {
+    "dev:lunar-studio": "pnpm --filter lunar-agentic-web dev",
+    "build:lunar-studio": "pnpm --filter lunar-agentic-web build",
+    "test": "pnpm --filter lunar-agentic-web test",
+    "lint": "pnpm --filter lunar-agentic-web lint",
+    "typecheck": "pnpm --filter lunar-agentic-web typecheck",
+    "preview": "pnpm --filter lunar-agentic-web preview",
+    "preinstall": "npx only-allow pnpm",
+    "dev:dex-lab": "pnpm --filter dex-lab dev",
+    "build:dex-lab": "pnpm --filter dex-lab build",
+    "dev:lunar-loop": "pnpm --filter lunar-agentic-web dev",
+    "build:lunar-loop": "pnpm --filter lunar-agentic-web build",
+    "test:lunar-loop": "pnpm --filter lunar-agentic-web test:loop",
+    "test:browser:lunar-loop": "pnpm --filter lunar-agentic-web test:browser:loop",
+    "test:browser:lunar-studio": "pnpm --filter lunar-agentic-web test:browser:studio",
+    "dev": "pnpm --filter lunar-agentic-web dev",
+    "dev:platform": "uv run --no-sync scripts/dev.py",
+    "build": "pnpm --filter lunar-agentic-web build",
+    "test:unit": "pnpm --filter lunar-agentic-web test:unit",
+    "test:editor": "pnpm --filter lunar-agentic-web test:editor",
+    "test:loop": "pnpm --filter lunar-agentic-web test:loop",
+    "test:browser": "pnpm --filter lunar-agentic-web test:browser",
+    "test:browser:studio": "pnpm --filter lunar-agentic-web test:browser:studio",
+    "test:browser:loop": "pnpm --filter lunar-agentic-web test:browser:loop"
+  }
+}

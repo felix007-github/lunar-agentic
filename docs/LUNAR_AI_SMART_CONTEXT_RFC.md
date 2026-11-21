@@ -6,7 +6,7 @@
 
 2026-10-31 运行时说明：服务已迁至 Python Orchestrator，原 Node 目录已删除。
 下文保留 P4 的设计边界；聊天持久化、SSE 和文本向量缓存已由后续实现补齐，
-不属于当前待实现项。配置与验证见 [Orchestrator README](../services/orchestrator/README.md)。
+不属于当前待实现项。配置与验证见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 > 阶段边界：本 RFC 的“非目标”描述 P4 实现时点。后续 P5/P6 已增加受约束的
 > 原子多目标编辑、全文字面操作和大文档混合检索；这些后续能力不回写为 P4
@@ -14,8 +14,8 @@
 > [Lunar AI 编辑能力清单](./LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
-> `frontend/apps/lunar-studio/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
-> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> `frontend/src/modules/studio/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 验证命令与历史记录口径见[文档索引](README.md)。
 
 ## 1. 目标

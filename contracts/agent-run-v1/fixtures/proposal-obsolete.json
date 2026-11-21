@@ -1,0 +1,155 @@
+{
+  "schemaVersion": "agent-run/v1",
+  "id": "studio-obsolete-demo",
+  "application": "studio",
+  "kind": "document-edit",
+  "title": "精简选中段落",
+  "subject": {
+    "type": "document",
+    "id": "review-demo",
+    "revision": 4
+  },
+  "correlation": {
+    "turnId": "turn-demo",
+    "requestIds": [
+      "map-1",
+      "map-2",
+      "reduce-1"
+    ]
+  },
+  "status": "completed",
+  "revision": 6,
+  "createdAt": "2026-11-19T08:00:00Z",
+  "updatedAt": "2026-11-19T08:00:00Z",
+  "execution": {
+    "engine": "studio-workflow",
+    "workflow": "studio-assistant",
+    "version": "1"
+  },
+  "steps": [
+    {
+      "id": "map-1",
+      "kind": "summary-chunk",
+      "name": "摘要分块 1/2",
+      "status": "completed",
+      "startedAt": "2026-11-19T08:00:00Z",
+      "finishedAt": "2026-11-19T08:00:00Z",
+      "durationMs": 12,
+      "input": {
+        "baseVersion": {
+          "generation": 1,
+          "revision": 4
+        },
+        "chunkIndex": 1,
+        "totalChunks": 2,
+        "contextCharacters": 60000
+      },
+      "output": {
+        "overview": "交付条款概览",
+        "truncated": false
+      }
+    },
+    {
+      "id": "map-2",
+      "kind": "summary-chunk",
+      "name": "摘要分块 2/2",
+      "status": "completed",
+      "startedAt": "2026-11-19T08:00:00Z",
+      "finishedAt": "2026-11-19T08:00:00Z",
+      "durationMs": 9,
+      "input": {
+        "baseVersion": {
+          "generation": 1,
+          "revision": 4
+        },
+        "chunkIndex": 2,
+        "totalChunks": 2,
+        "contextCharacters": 40000
+      },
+      "output": {
+        "overview": "付款条款概览",
+        "truncated": false
+      }
+    },
+    {
+      "id": "reduce-1",
+      "kind": "summary-reduce",
+      "name": "归并文档摘要",
+      "status": "completed",
+      "startedAt": "2026-11-19T08:00:00Z",
+      "finishedAt": "2026-11-19T08:00:00Z",
+      "input": {
+        "chunkOrder": [
+          1,
+          2
+        ]
+      },
+      "output": {
+        "proposalId": "proposal-demo"
+      }
+    },
+    {
+      "id": "human-review",
+      "kind": "human-review",
+      "name": "等待用户处理",
+      "status": "skipped",
+      "startedAt": "2026-11-19T08:00:00Z",
+      "input": {
+        "proposalId": "proposal-demo"
+      },
+      "finishedAt": "2026-11-19T08:00:00Z",
+      "output": {
+        "decision": "obsolete",
+        "reason": "document_changed"
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "proposal-demo",
+      "kind": "proposal",
+      "status": "obsolete",
+      "preview": {
+        "overview": "合同交付与付款条款摘要"
+      },
+      "metadata": {
+        "proposalId": "proposal-demo",
+        "baseVersion": {
+          "generation": 1,
+          "revision": 4
+        },
+        "saveStatus": "not_recorded"
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "event-start",
+      "sequence": 1,
+      "type": "run.started",
+      "occurredAt": "2026-11-19T08:00:00Z",
+      "data": {
+        "turnId": "turn-demo"
+      }
+    },
+    {
+      "id": "event-proposal",
+      "sequence": 2,
+      "type": "proposal.created",
+      "occurredAt": "2026-11-19T08:00:00Z",
+      "data": {
+        "proposalId": "proposal-demo"
+      }
+    },
+    {
+      "id": "event-obsolete",
+      "sequence": 3,
+      "type": "proposal.obsolete",
+      "occurredAt": "2026-11-19T08:00:00Z",
+      "data": {
+        "proposalId": "proposal-demo",
+        "reason": "document_changed"
+      }
+    }
+  ]
+}

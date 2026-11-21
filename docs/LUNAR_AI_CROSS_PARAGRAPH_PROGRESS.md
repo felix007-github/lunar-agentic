@@ -4,7 +4,7 @@
 
 > 2026-10-31：后端已迁至 Python Orchestrator，旧 Node 目录已删除。下方
 > TypeScript 服务测试是阶段历史；当前后端验证使用 uv/pytest，见
-> [Orchestrator README](../services/orchestrator/README.md)。
+> [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
 AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
@@ -32,10 +32,10 @@ AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node �
 
 ## Recovery Entry Points
 
-1. 阅读本文档和 `frontend/apps/lunar-studio/src/editor/plugins/ai/README.md`。
+1. 阅读本文档和 `frontend/src/modules/studio/editor/plugins/ai/README.md`。
 2. 原阶段已完成；`docs/archive/lunar-ai-cross-paragraph/task-board.xlsx` 只作历史参考，不重新启动旧任务板。
 3. 运行 `git status --short --ignored`，保留用户现有 P0/P1/P2 修改。
-4. 前端重点检查 `frontend/apps/lunar-studio/src/editor/plugins/ai/` 下的 context/protocol/validator/compiler；服务端检查 `services/orchestrator/src/orchestrator/schemas/` 和 `services/orchestrator/src/orchestrator/services/gateway/operations.py`。
+4. 前端重点检查 `frontend/src/modules/studio/editor/plugins/ai/` 下的 context/protocol/validator/compiler；服务端检查 `services/lunar-api/src/lunar_api/studio/schemas/` 和 `services/lunar-api/src/lunar_api/studio/services/gateway/operations.py`。
 5. focused tests 通过后再运行编辑器、Orchestrator 和 app transport 回归；旧页面 E2E 需更新到当前页面后再运行。
 
 ## Architecture Slice Map

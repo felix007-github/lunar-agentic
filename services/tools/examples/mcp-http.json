@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "lunar-tools": {
+      "url": "http://127.0.0.1:4322/mcp"
+    }
+  }
+}

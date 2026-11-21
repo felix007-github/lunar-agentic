@@ -2,7 +2,7 @@
 
 > 2026-11-03 核对：本文保留 2026-08-14 的 14 项 SourceUnit 迁移记录，不再表示
 > 当前包布局或全量测试结果。基础引擎现位于 lunar-editor-core，公式/表格扩展位于
-> lunar-editor-react，Review/AI/页码位于 App。当前实现见[完整数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> lunar-editor-react，Review/AI/页码位于 App。当前实现见[完整数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 当前回归、局部范围回退、Review 和父索引优化见[性能说明](LUNAR_SOURCE_PERFORMANCE.md)。
 > 下方旧 Stencil 命令和 64 层 node overlay 均是阶段记录，不能照作当前实现。
 
@@ -38,7 +38,7 @@
 4. 在本仓库 `frontend` 运行 `pnpm --filter lunar-studio test:editor`；core 包内测试在
    web-components 仓库运行。类型/构建入口见[文档导航](README.md)。
 5. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
-   `frontend/apps/lunar-studio/src/editor/runtime/source/`，业务集成回归在 `frontend/apps/lunar-studio/src/editor/__tests__/`。
+   `frontend/src/modules/studio/editor/runtime/source/`，业务集成回归在 `frontend/src/modules/studio/editor/__tests__/`。
 
 ## Architecture Slice Map
 

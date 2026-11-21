@@ -6,11 +6,11 @@
 
 2026-10-31 运行时说明：当前由 Python Orchestrator 实现，旧 Node 目录已删除。
 匹配仍按 UTF-16 code unit 和 JavaScript `indexOf` 等价语义执行，不使用 Python
-字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/orchestrator/README.md)。
+字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
-> `frontend/apps/lunar-studio/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
-> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](../frontend/LUNAR_EDITOR_DATA_FLOW.md)，
+> `frontend/src/modules/studio/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，
+> 通用 React 包只提供适配器和可选扩展。当前源码链路见[数据流](lunar-studio/EDITOR_DATA_FLOW.md)，
 > 验证命令与历史记录口径见[文档索引](README.md)。
 
 ## 1. 目标

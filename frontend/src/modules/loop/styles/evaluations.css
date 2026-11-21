@@ -1,0 +1,24 @@
+.loop-workspace .evaluations-page{height:100%;overflow:auto;background:#f5f7fb;color:#1d2939;padding:20px;box-sizing:border-box;font:14px/1.6 Inter,system-ui,sans-serif}
+.loop-workspace .evaluations-page *{box-sizing:border-box}
+.loop-workspace .evaluations-page header,.loop-workspace .evaluations-page header nav,.loop-workspace .evaluation-section-title{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.loop-workspace .evaluations-page h1{font-size:22px;margin:0}.loop-workspace .evaluations-page h2{font-size:18px}.loop-workspace .evaluations-page h3{font-size:16px}
+.loop-workspace .evaluation-notice{padding:12px 16px;background:#eaf1ff;border-left:3px solid #5277b8}
+.loop-workspace .evaluation-workspace{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;align-items:start}
+.loop-workspace .evaluation-history,.loop-workspace .evaluation-main{min-width:0}
+.loop-workspace main.evaluation-main{max-width:none;padding:0;margin:0}
+.loop-workspace .evaluation-history>button{display:block;width:100%;text-align:left;margin:8px 0;background:white;padding:12px;border:1px solid #d9e1ef;border-radius:6px;overflow-wrap:anywhere}
+.loop-workspace .evaluation-history>button[aria-pressed=true]{border-color:#476bc0;background:#edf2ff}.loop-workspace .evaluation-history span,.loop-workspace .evaluation-history small{display:block}
+.loop-workspace .evaluation-draft,.loop-workspace .evaluation-main>article{padding:18px;background:white;border:1px solid #dde3ed;border-radius:8px;margin-bottom:16px;min-width:0}
+.loop-workspace .evaluation-draft>summary{font-weight:600;cursor:pointer}.loop-workspace .evaluation-draft>div{margin-top:16px}
+.loop-workspace .evaluation-arm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.loop-workspace .evaluations-page fieldset,.loop-workspace .evaluation-arm{min-width:0;padding:16px;border:1px solid #d9e1ef;border-radius:6px}
+.loop-workspace .evaluations-page label{display:block;margin:10px 0}.loop-workspace .evaluations-page select,.loop-workspace .evaluations-page textarea,.loop-workspace .evaluations-page input{display:block;width:100%;max-width:100%;padding:8px;border:1px solid #bac6d8;border-radius:4px;color:inherit;background:white;font:inherit}
+.loop-workspace .evaluations-page textarea{resize:vertical}.loop-workspace .evaluation-budget{display:flex;gap:20px}.loop-workspace .evaluation-budget label{width:160px}
+.loop-workspace .evaluations-page button{cursor:pointer;font:inherit;color:#244273;padding:7px 12px;border:1px solid #bac6d8;border-radius:4px;background:white}.loop-workspace .evaluations-page button:disabled{opacity:.5;cursor:default}.loop-workspace .evaluations-page button.evaluation-primary{background:#315faa;color:white;border-color:#315faa}
+.loop-workspace .evaluations-page pre{font:12px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;background:#f4f6fa;padding:12px;border-radius:4px}
+.loop-workspace .evaluations-page details{min-width:0;margin:12px 0}.loop-workspace .evaluations-page summary{cursor:pointer}.loop-workspace .evaluation-identity{overflow-wrap:anywhere;font-size:12px;color:#667085}
+.loop-workspace .evaluation-table-scroll{max-width:100%;overflow:auto}.loop-workspace .evaluations-page table{border-collapse:collapse;width:100%;font-size:13px}.loop-workspace .evaluations-page th,.loop-workspace .evaluations-page td{padding:10px;border-bottom:1px solid #e1e7ef;text-align:left}.loop-workspace .evaluations-page tr[aria-selected=true]{background:#edf2ff}.loop-workspace .evaluations-page caption{text-align:left;color:#667085}
+.loop-workspace .evaluation-check,.loop-workspace .evaluation-attempt{border-top:1px solid #e1e7ef;padding-top:10px;margin-top:12px}.loop-workspace .evaluation-answer{background:#f6f8fc;padding:12px;border-radius:4px}.loop-workspace .evaluation-arm p{overflow-wrap:anywhere}
+.loop-workspace .evaluations-page [role=alert]{color:#a32e2e}.loop-workspace .evaluation-section-title label{max-width:250px}
+@media(max-width:900px){.loop-workspace .evaluation-workspace{grid-template-columns:1fr}.loop-workspace .evaluation-history{max-height:240px;overflow:auto}.loop-workspace .evaluation-arm-grid{grid-template-columns:1fr}}
+@media(max-width:500px){.loop-workspace .evaluations-page{padding:12px}.loop-workspace .evaluation-draft,.loop-workspace .evaluation-main>article{padding:12px}.loop-workspace .evaluations-page h1{font-size:19px}.loop-workspace .evaluation-budget{gap:12px}.loop-workspace .evaluations-page th,.loop-workspace .evaluations-page td{padding:7px}}

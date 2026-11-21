@@ -2,7 +2,7 @@
 
 本服务仍保留早期聊天、记忆治理、人工审核和评测 API，以下为这些接口的详细说明。
 当前产品入口是 Lunar Loop 的 `/flows`，并不为每类 API 提供独立页面。
-日常启动见[RSI 服务说明](../../services/rsi-memory/README.md)。
+日常启动见[RSI 服务说明](../../services/lunar-api/src/lunar_api/loop/README.md)。
 
 ## 数据存储
 

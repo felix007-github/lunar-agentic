@@ -1,57 +1,24 @@
-# 后端服务
+# 后端项目
 
-五个独立的 Python / FastAPI 服务，各自维护 `src/<package>`、`pyproject.toml`、`uv.lock` 和 `.venv`。
-日常只启动所用应用对应的服务。
+业务代码统一在 [Lunar API](lunar-api/README.md)：一个 FastAPI 应用、一个端口、一份依赖清单和 uv 环境。内部以模块维持职责和数据所有权，API 路由直接注册到同一个应用。
 
-## 服务与应用
+| 项目 | 职责 | 运行方式 |
+| --- | --- | --- |
+| [lunar-api](lunar-api/README.md) | 文档、Studio Agent、法律搜索、Loop 与评测 | `uv run --directory services/lunar-api lunar-api`，端口 8000 |
+| [tools](tools/README.md) | MCP 接口与能力实现，当前提供只读合成法律资料检索 | `uv run --directory services/tools tools`，HTTP 4322；可选 stdio |
+| [lunar-gateway](lunar-gateway/README.md) | 进程内模型 HTTP/SSE、显式配置辅助和实现指纹 | Python 库，发行名 `lunar-gateway`，导入 `lunar_gateway`，无端口 |
 
-所有命令从仓库根目录执行；每个服务占用一个终端。
+Lunar API 的四个模块位于同一个 `src/lunar_api` 命名空间：
 
-| 服务 | 所属应用与职责 | 默认端口 | 启动命令 |
-| --- | --- | --- | --- |
-| [Core Service](core-service/README.md) | Lunar Studio：文件、案例和聊天记录 | 8000 | `uv run --directory services/core-service core` |
-| [Orchestrator](orchestrator/README.md) | Lunar Studio：模型、提案、校验与检索编排 | 8001 | `uv run --directory services/orchestrator orchestrator` |
-| [DEX API](dex-api/README.md) | DEX Lab：健康检查与 Base 配置 | 8002 | `uv run --directory services/dex-api dev` |
-| [Legal Search](legal-search/README.md) | Lunar Loop：业务搜索、会话、skill 与执行记录 | 4321 | `uv run --directory services/legal-search legal` |
-| [RSI Memory](rsi-memory/README.md) | Lunar Loop：流程采集、改进验证、发布与记忆 | 4319 | `uv run --directory services/rsi-memory rsi` |
+| 模块 | 职责 | API 前缀 |
+| --- | --- | --- |
+| [documents](lunar-api/src/lunar_api/documents/README.md) | 文件、审阅案例、HTML 与聊天存储 | `/api/files`、`/api/review-cases` |
+| [studio](lunar-api/src/lunar_api/studio/README.md) | 文档 Agent、摘要、修改提案、人工处理、检索和 Run | `/api/ai-editor` |
+| [search](lunar-api/src/lunar_api/search/README.md) | 搜索会话、skill、LangGraph 与 checkpoint | `/api/legal` |
+| [loop](lunar-api/src/lunar_api/loop/README.md) | 跨应用运行、固定评测、反馈改进、发布与记忆 | `/api/rsi` |
 
-## 安装与配置
+Studio 直接调用异步文档聊天适配器，Loop 直接调用搜索运行时和摘要执行器。Studio/Search 的持久 outbox 投递到进程内接收器，保留重试、幂等及事件前缀校验。模块不经本机 HTTP 互调，也不互相打开对方数据库。
 
-首次执行根目录的 `uv run --locked scripts/setup.py`。只同步某个服务时：
+Search 通过 MCP Client 使用 Tools，不导入 Tools 能力源码。Tools 保持独立进程与发行验收；模型 Gateway 库只提供传输，提示词、业务流程和发布决策留在 Lunar API。
 
-```powershell
-uv sync --locked --project services/dex-api
-```
-
-按需参考各服务 `.env.example` 配置本地 `.env`。模型凭证只由后端读取。
-Orchestrator、Legal Search 和 RSI 的模型配置彼此独立，不能因一个服务已配置而假设其他服务可用。
-
-Lunar Loop 默认前端为 4318。更改端口时同时检查 Legal Search 的 `LEGAL_FRONTEND_PORT`、
-RSI 的 `FRONTEND_PORT` 和前端开发配置；它们的本地 Host/Origin 校验不能被省略。
-
-## 存储边界
-
-| 服务 | 默认本地存储 |
-| --- | --- |
-| Core Service | `data`：SQLite 元数据和内容文件 |
-| Orchestrator | `data`：检索缓存与索引发布记录；可连接外部 Qdrant |
-| DEX API | 无钱包或交易持久化 |
-| Legal Search | `.data/search.sqlite3` |
-| RSI Memory | `.data/chat-state.sqlite3` |
-
-各服务不共享数据库。Legal Search 与 RSI 通过 HTTP 上报、验证与发布；
-Orchestrator 通过 Core API 读取和保存聊天记录。本地数据、演示数据库和配置均由 Git 忽略。
-
-## 测试
-
-从仓库根目录按需运行：
-
-```powershell
-uv run --directory services/core-service pytest
-uv run --directory services/orchestrator pytest
-uv run --directory services/dex-api pytest
-uv run --directory services/legal-search python -m unittest discover -s tests -q
-uv run --directory services/rsi-memory python -m unittest discover -s tests -q
-```
-
-具体 API、环境变量、运行限制和清理工具以各服务 README 为准。
+统一开发入口为根目录 `pnpm dev:platform`，默认启动前端 5000、API 8000、Tools 4322。业务数据默认位于仓库根 Git 忽略的 `data/{documents,studio,search,loop}`，显式数据根可强隔离。本机数据已集中，旧四个服务目录已清理，原始数据与配置另存已验证压缩备份于 `data/backups/`；清理独立于保留源文件的迁移器。配置、数据迁移、测试和独立启动见[服务开发说明](../docs/development/services.md)。DEX API 位于[实验区](../experiments/dex/api/README.md)，不进入主线启动组合。

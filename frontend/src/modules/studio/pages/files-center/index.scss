@@ -1,0 +1,117 @@
+.files-center-container {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  .right-side {
+    flex: 1;
+    height: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    .top-header {
+      flex: 0 0 60px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 20px;
+      border-bottom: 2px solid #f0f0f0;
+      .header-title {
+        font-size: 20px;
+        font-weight: 500;
+      }
+    }
+    .content {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      .table-area {
+        padding: 20px;
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        box-sizing: border-box;
+        .ant-table-thead {
+          .ant-table-cell {
+            background-color: inherit;
+            font-size: 16px;
+            font-weight: 700;
+            border-bottom: 2px solid #607d8b;
+            padding: 10px 5px;
+            background-color: #fff;
+          }
+        }
+        .ant-table-cell {
+          font-size: 16px;
+          padding: 10px 5px;
+        }
+        .table-row-even {
+          .ant-table-cell {
+            background-color: #f4f7ff;
+          }
+        }
+        .task-id {
+          font-weight: 500;
+          color: var(--wt-text-link);
+          text-decoration: underline;
+          cursor: pointer;
+          display: block;
+          width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .action-icons {
+          cursor: pointer;
+          align-items: center;
+          gap: 12px;
+          justify-content: center;
+        }
+        .action-icon-delete {
+          display: inline-flex;
+          color: #d92d20;
+        }
+        .time-show {
+          font-size: 16px;
+          line-height: 18px;
+        }
+        .custom-text{
+          width: 100%;
+          max-width: 480px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+
+      .pagination-container {
+        flex: 0 0 55px;
+        height: 55px;
+        border-top: 2px solid #f0f0f0;
+      }
+    }
+  }
+
+}
+.button-stack{
+  display: flex;
+  gap: 10px;
+}
+
+.upload-modal-content {
+  width: min(560px, 72vw);
+  padding: 20px 0;
+
+  .ant-upload-wrapper,
+  .ant-upload {
+    width: 100%;
+  }
+
+  .ant-upload-drag {
+    padding: 10px;
+  }
+}

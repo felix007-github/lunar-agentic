@@ -8,8 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent.parent
+PYTHON_PROJECTS = (
+    "services/lunar-gateway",
+    "services/lunar-api",
+    "services/tools",
+    "experiments/dex/api",
+)
 
 
 def run(*args: str) -> None:
@@ -28,6 +33,7 @@ def install_hooks() -> None:
     git = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
         cwd=ROOT,
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -57,22 +63,16 @@ def main() -> int:
 
     # uv run has already synced the root development tools into this interpreter.
     install_hooks()
-    for service in (
-        "core-service",
-        "orchestrator",
-        "dex-api",
-        "legal-search",
-        "rsi-memory",
-    ):
-        run("uv", "sync", "--locked", "--project", f"services/{service}")
+    for project in PYTHON_PROJECTS:
+        run("uv", "sync", "--locked", "--project", project)
 
     if os.name == "nt":
         # pnpm is a Windows command shim. Keep the shell command fixed.
         run(
-            "cmd.exe", "/d", "/s", "/c", "pnpm --dir frontend install --frozen-lockfile"
+            "cmd.exe", "/d", "/s", "/c", "pnpm install --frozen-lockfile"
         )
     else:
-        run("pnpm", "--dir", "frontend", "install", "--frozen-lockfile")
+        run("pnpm", "install", "--frozen-lockfile")
     print("Project setup completed.", flush=True)
     return 0
 

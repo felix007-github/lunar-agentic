@@ -1,17 +1,17 @@
 # 服务架构实施进度
 
 > 2026-10-31 更新：Node AI Service 的全部 HTTP 能力已迁入独立 uv 项目
-> [`services/orchestrator`](../services/orchestrator/README.md)，默认复用 8001 端口。
+> [`services/orchestrator`](../services/lunar-api/src/lunar_api/studio/README.md)，默认复用 8001 端口。
 > 原 Node 目录现已删除。迁移实现、当前配置及资源限制见新服务 README。
 > 下文的 14 个服务拆分任务和旧测试数字是阶段历史，不表示仍存在 Node 运行时。
 
 ## 前端集成现状（2026-11-14）
 
 编辑引擎通过 npm 包 `@mache-hangar/lunar-editor-core`、`@mache-hangar/lunar-editor-react`
-及本地 `frontend/apps/lunar-studio/src/editor` 分为三层。通用源码在 web-components 仓库维护。
+及本地 `frontend/src/modules/studio/editor` 分为三层。通用源码在 web-components 仓库维护。
 AI 协议、上下文、预览和 Review 编译在 App，
 不会由服务端或基础包另行维护 SourceDocument。当前数据流和验证入口见
-[数据流说明](../frontend/LUNAR_EDITOR_DATA_FLOW.md)、[文档索引](README.md)。
+[数据流说明](lunar-studio/EDITOR_DATA_FLOW.md)、[文档索引](README.md)。
 
 ## 当前运行基线（2026-10-31）
 
@@ -23,7 +23,7 @@ AI 协议、上下文、预览和 Review 编译在 App，
 - 迁移验收记录：113 项 Python 测试通过（含 35 个旧版 Provider 对照样例），Ruff、打包、真实 Gateway 与检索 API smoke 通过；这不是本次文档修改重新运行的测试。
 - 上传会话与任务仍在进程内，重启需重新上传；持久化 Worker、自动 TTL 回收和完整大文档性能基准尚未完成。
 
-当前配置、接口和验证命令见 [Orchestrator README](../services/orchestrator/README.md)。
+当前配置、接口和验证命令见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
 旧 Node 导出工具、前端旧路由 E2E 和 SSE E2E 仍有待迁移的非 Markdown 引用，不能
 用历史通过记录替代当前执行结果。旧检索部署资源已删除，外部服务需独立提供。
 
@@ -75,7 +75,7 @@ AI 协议、上下文、预览和 Review 编译在 App，
 5. `OPS-001` 仅作为未来待办。部署与生产集成不在当前验收范围内，不应降低
    当前进度。
 6. Core 命令在 `services/core-service` 中验证，AI 命令在
-   `services/orchestrator` 中验证，前端命令在 `frontend/apps/lunar-studio` 中验证。
+   `services/orchestrator` 中验证，前端命令在 `frontend` 中验证。
 7. AI 服务相对于 SourceDocument 必须保持无状态。它可以接收对话历史，但每个
    编辑提案都必须由 Lunar 校验。
 
@@ -110,7 +110,7 @@ flowchart LR
 
 | 阶段 | 范围 | 完成标准 | 状态 |
 | --- | --- | --- | --- |
-| 1. 服务布局 | 将 FastAPI 和持久化数据迁入 `services/core-service` 并更新路径 | 根目录不再有 `backend/`；Core 测试和检查可从新路径运行 | 已完成 |
+| 1. 服务布局 | 将 FastAPI 和持久化数据迁入 `services/core-service` 并更新路径 | 根目录不再有 `services/`；Core 测试和检查可从新路径运行 | 已完成 |
 | 2. AI 运行时 | Node.js TypeScript 服务、健康检查、配置和生命周期 | typecheck/build/smoke import 通过 | 已完成 |
 | 3. AI 契约 | 严格的 v1 请求/响应校验与可注入 Provider | 成功与失败契约测试通过 | 已完成 |
 | 4. HTTP 验证闭环 | 生产 HTTP transport，以及仅测试使用的注入/静态 Provider 行为 | 有效提案穿过真实 TCP/fetch 或浏览器 HTTP 边界，运行时不存在伪 Provider | 已完成 |
@@ -182,7 +182,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 | 模型输出不能拥有源码身份 | Gateway Provider schema 与提案组装器 | 模型只返回消息或替换文本；服务复制请求中的可信版本和范围，Lunar 再校验提案 |
 | 确定性/正则 Provider 可能被误认为产品 AI | Provider 盘点与 HTTP 测试 | 运行时模式只有 `none`/`gateway`；静态行为仅存在于测试中 |
 | HTTP 错误曾丢弃结构化服务错误消息 | `createHttpAiEditTransport()` | transport 现在解析有界服务错误 envelope，并保留安全回退消息 |
-| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/orchestrator/src/orchestrator/api/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
+| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/lunar-api/src/lunar_api/studio/api/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
 | Vite HMR 使 `networkidle0` 无法作为可靠就绪信号 | 首次 `pnpm test:e2e:ai` 在导航时超时 | 先等待 DOM 内容，再以投影后的 ProseMirror 内容作为业务就绪条件 |
 | 真实浏览器选区必须覆盖法律文档的列表结构 | 页面 `008ea96ea08a4711b087b0d0cf46aa41` 与同级 `li` 回归 | 使用语义文本范围和稳定测试 ID，同时覆盖单段文本及同级列表块替换 |
 | 已配置的公司 Gateway 可穿过生产编辑器边界 | 实时页面选中 `advertisement`；模型返回 `replace_text` 值 `advertising notice`；接受后 SourceDocument HTML 改变，Undo 恢复原文 | 将 `AI-007` 标记为已完成，但不记录端点或凭据值 |

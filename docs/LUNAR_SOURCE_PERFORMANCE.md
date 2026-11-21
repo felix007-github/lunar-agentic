@@ -18,7 +18,7 @@ core 和通用 React 的包内测试在 web-components 仓库运行；下文的�
 固定规模用例位于：
 
 ```text
-frontend/apps/lunar-studio/src/editor/__tests__/source/source-performance.spec.ts
+frontend/src/modules/studio/editor/__tests__/source/source-performance.spec.ts
 ```
 
 测试现运行在独立 Jest/jsdom 环境。下文历史数字保留当时的 Stencil 运行环境，不能直接用于计算迁移后的提速比例。耗时受机器负载影响，因此使用宽松的 30 秒防退化阈值；真正稳定的合同是变更规模、结构共享和同步正确性。
@@ -104,7 +104,7 @@ TypeScript、完整 html-editor 包构建（含现有 React/Vue 输出）及 pre
 常规 Review Accept/Reject 已从无条件完整投影改为局部投影。Source 层继续使用
 精确 `remove` / `unwrap`，不会为了提速重新序列化未编辑的 Source 子树。
 
-- App 的 `frontend/apps/lunar-studio/src/editor/runtime/source/review-projection.ts` 根据旧映射确定 block 范围。段内操作覆盖所属
+- App 的 `frontend/src/modules/studio/editor/runtime/source/review-projection.ts` 根据旧映射确定 block 范围。段内操作覆盖所属
   source-backed block，块级操作覆盖目标块；重叠范围去重，相邻同父范围合并，
   同时保留中间的注释、空白等 source-only 节点。
 - 投影视图保留祖先解析标签，并校验祖先 node type 和属性未变化。删除块后
