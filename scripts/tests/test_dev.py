@@ -15,6 +15,7 @@ import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
@@ -131,7 +132,9 @@ class PlanTests(unittest.TestCase):
                     dev.arguments(["--data-root", str(location)]), root, {}
                 )
             }
-            self.assertEqual(Path(plan["api"].env["DATA_DIR"]).resolve(), location.resolve())
+            self.assertEqual(
+                Path(plan["api"].env["DATA_DIR"]).resolve(), location.resolve()
+            )
             self.assertNotIn("DATA_DIR", plan["tools"].env)
             self.assertFalse(
                 location.exists(), "Planning must not create or migrate module data"
@@ -359,6 +362,160 @@ class ProcessTests(unittest.TestCase):
                     kernel.CloseHandle(handle)
                 outsider.terminate()
                 outsider.wait(timeout=5)
+
+
+class StartupOrderTests(unittest.TestCase):
+    def run_startup(
+        self, names, children, events, probe, *, clock=None, pause=None, timeout=1
+    ):
+        clock = [0.0] if clock is None else clock
+
+        def launch(service, _emit):
+            process = SimpleNamespace(pid=len(children) + 1, returncode=None)
+            process.poll = lambda: process.returncode
+
+            def stop(_timeout):
+                events.append(("stop", service.name))
+                process.returncode = 0
+
+            child = SimpleNamespace(service=service, process=process, stop=stop)
+            children[service.name] = child
+            events.append(("start", service.name))
+            return child
+
+        def sleep(seconds):
+            if pause is None:
+                clock[0] += seconds
+            else:
+                pause(seconds)
+
+        services = [
+            dev.Service(name, Path.cwd(), (), {}, 10000 + index, None)
+            for index, name in enumerate(names)
+        ]
+        with (
+            patch.object(dev, "ManagedChild", side_effect=launch),
+            patch.object(dev, "ready", side_effect=probe),
+            patch.object(dev.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(dev.time, "sleep", side_effect=sleep),
+        ):
+            dev.supervise(services, timeout, 0.1, smoke=True, emit=lambda _: None)
+
+    def test_backends_start_together_and_web_waits_for_both_health_checks(self):
+        children, events, healthy = {}, [], set()
+        gates = {"api": False, "tools": False}
+        clock = [0.0]
+
+        def probe(service):
+            self.assertTrue({"api", "tools"} <= children.keys())
+            if service.name == "web":
+                self.assertEqual(healthy, {"api", "tools"})
+                return True
+            if gates[service.name]:
+                healthy.add(service.name)
+                events.append(("healthy", service.name))
+                return True
+            self.assertNotIn("web", children)
+            return False
+
+        def advance(seconds):
+            clock[0] += seconds
+            gates["tools" if gates["api"] else "api"] = True
+
+        self.run_startup(
+            ["web", "api", "tools"],
+            children,
+            events,
+            probe,
+            clock=clock,
+            pause=advance,
+        )
+        for name in ("api", "tools"):
+            self.assertLess(
+                events.index(("healthy", name)), events.index(("start", "web"))
+            )
+        self.assertEqual(
+            {name for action, name in events if action == "stop"}, set(children)
+        )
+
+    def test_backend_failure_or_timeout_never_starts_web_and_cleans_backends(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                children, events = {}, []
+
+                def probe(service, failure=failure, children=children):
+                    if failure and service.name == "api":
+                        children["api"].process.returncode = 7
+                    return False
+
+                reason = "api exited unexpectedly" if failure else "Startup timed out"
+                with self.assertRaisesRegex(dev.LaunchError, reason):
+                    self.run_startup(
+                        ["web", "api", "tools"],
+                        children,
+                        events,
+                        probe,
+                        timeout=0.2,
+                    )
+                self.assertNotIn("web", children)
+                self.assertEqual(
+                    {name for action, name in events if action == "stop"},
+                    {"api", "tools"},
+                )
+
+    def test_failure_during_web_warmup_cleans_web_and_all_backends(self):
+        for failing in ("web", "api"):
+            with self.subTest(failing=failing):
+                children, events = {}, []
+
+                def probe(service, failing=failing, children=children):
+                    if service.name == "web":
+                        children[failing].process.returncode = 7
+                        return False
+                    return True
+
+                with self.assertRaisesRegex(
+                    dev.LaunchError, failing + " exited unexpectedly"
+                ):
+                    self.run_startup(["api", "tools", "web"], children, events, probe)
+                self.assertIn("web", children)
+                self.assertEqual(
+                    {name for action, name in events if action == "stop"},
+                    {"api", "tools", "web"},
+                )
+
+    def test_web_warmup_uses_remaining_startup_budget(self):
+        children, events, clock = {}, [], [0.0]
+
+        def probe(service):
+            return service.name != "web" and clock[0] >= 8
+
+        def advance(_seconds):
+            clock[0] = 8.0 if clock[0] < 8 else clock[0] + 1
+
+        with self.assertRaisesRegex(dev.LaunchError, "Startup timed out: web"):
+            self.run_startup(
+                ["api", "tools", "web"],
+                children,
+                events,
+                probe,
+                clock=clock,
+                pause=advance,
+                timeout=10,
+            )
+        self.assertIn("web", children)
+        self.assertLessEqual(
+            clock[0], 10, "Web startup must not reset the total deadline"
+        )
+        self.assertEqual(
+            {name for action, name in events if action == "stop"},
+            {"api", "tools", "web"},
+        )
+
+    def test_web_only_configuration_starts_without_a_backend(self):
+        children, events = {}, []
+        self.run_startup(["web"], children, events, lambda _service: True)
+        self.assertEqual(events, [("start", "web"), ("stop", "web")])
 
 
 if __name__ == "__main__":

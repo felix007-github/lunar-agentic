@@ -17,7 +17,7 @@ pnpm dev:platform
 | 搜索与 Loop | `pnpm dev:platform --profile loop` | Tools、Lunar API、前端 |
 | 固定摘要评测 | `pnpm dev:platform --profile evaluations` | Lunar API、前端 |
 
-启动器复用已有虚拟环境，不安装依赖；后端默认关闭自动重载，Vite 保留 HMR。`--no-web` 省略前端，`--check` 只检查环境与端口，`--smoke` 等待就绪后清理本次进程并退出。端口被占用时不会结束已有进程；退出与子进程失败均只回收本次启动的进程树。
+启动器复用已有虚拟环境，不安装依赖；后端默认关闭自动重载，Vite 保留 HMR。先并行启动后端，健康检查通过后再启动前端，整个启动过程共用一次超时预算。`--no-web` 省略前端，`--check` 只检查环境与端口，`--smoke` 等待就绪后清理本次进程并退出。端口被占用时不会结束已有进程；退出与子进程失败均只回收本次启动的进程树。
 
 默认地址为前端 `127.0.0.1:5100`、API `127.0.0.1:8000`、Tools `127.0.0.1:4322/mcp`。可用 `--web-port`、`--api-port`、`--tools-port` 覆盖，启动器同步子进程的公开地址和来源配置，不改 `.env`。
 

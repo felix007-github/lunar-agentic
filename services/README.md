@@ -21,4 +21,4 @@ Studio 直接调用异步文档聊天适配器，Loop 直接调用搜索运行�
 
 Search 通过 MCP Client 使用 Tools，不导入 Tools 能力源码。Tools 保持独立进程与发行验收；模型 Gateway 库只提供传输，提示词、业务流程和发布决策留在 Lunar API。
 
-统一开发入口为根目录 `pnpm dev:platform`，默认启动前端 5000、API 8000、Tools 4322。业务数据默认位于仓库根 Git 忽略的 `data/{documents,studio,search,loop}`，显式数据根可强隔离。本机数据已集中，旧四个服务目录已清理，原始数据与配置另存已验证压缩备份于 `data/backups/`；清理独立于保留源文件的迁移器。配置、数据迁移、测试和独立启动见[服务开发说明](../docs/development/services.md)。DEX API 位于[实验区](../experiments/dex/api/README.md)，不进入主线启动组合。
+统一开发入口为根目录 `pnpm dev:platform`，默认启动前端 5100、API 8000、Tools 4322。业务数据默认位于仓库根 Git 忽略的 `data/{documents,studio,search,loop}`，显式数据根可强隔离。本机数据已集中，旧四个服务目录已清理，原始数据与配置另存已验证压缩备份于 `data/backups/`；清理独立于保留源文件的迁移器。配置、数据迁移、测试和独立启动见[服务开发说明](../docs/development/services.md)。DEX API 位于[实验区](../experiments/dex/api/README.md)，不进入主线启动组合。

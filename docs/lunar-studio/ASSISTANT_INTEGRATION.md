@@ -3,15 +3,18 @@
 本文保留聊天、编辑提案、上下文与校验协议的集成细节。
 日常安装和启动见[应用说明](../../frontend/README.md)，源码按技术职责组织，见[目录说明](../../frontend/src/README.md)。
 
-The checked-in development configuration connects the document Assistant to
-Orchestrator, the Python/FastAPI service on port 8001. It sends versioned
+The document Assistant connects to the Studio module of Lunar API, the shared
+Python/FastAPI service on port 8000. In this document, Orchestrator refers to
+Studio's orchestration role within that process. It sends versioned
 `lunar-ai-edit/v1` requests and validates the matching `requestId` on responses.
 The `/human-loop/:id` page hosts the shared Assistant; the former HTML detail
 page is no longer a current route.
 
 ```env
-VITE_AI_EDITOR_ENDPOINT=http://127.0.0.1:8001/api/ai-editor/chat
-VITE_AI_RETRIEVAL_ENDPOINT=http://127.0.0.1:8001/api/ai-editor/retrieval
+VITE_API_URL=/api
+# Optional endpoint overrides:
+# VITE_AI_EDITOR_ENDPOINT=/api/ai-editor/chat
+# VITE_AI_RETRIEVAL_ENDPOINT=/api/ai-editor/retrieval
 ```
 
 The consolidation page exposes validation as a persistent AI Review chat beside
@@ -31,9 +34,10 @@ Provider. Automated tests inject static responses only inside the test process
 and still exercise the production transport, proposal preview, editor
 validation, and SourceDocument commit path.
 
-`VITE_AI_EDITOR_ENDPOINT` is required in every mode. Development gets it from
-the checked-in `.env.development`; deployments must inject their own value.
-There is no code-level localhost fallback.
+`VITE_AI_EDITOR_ENDPOINT` and `VITE_AI_RETRIEVAL_ENDPOINT` are optional overrides.
+Their defaults are derived from `VITE_API_URL`, which defaults to `/api`.
+The Vite development server proxies `/api` to Lunar API on port 8000. A static
+deployment must route `/api` to Lunar API or configure an appropriate API base.
 
 Large-document retrieval coalesces adjacent short source blocks into bounded
 semantic windows, uploads the catalog in batches of at most 256 chunks, and
@@ -48,8 +52,8 @@ The shared document Assistant sends bounded context with every request:
 - optional source content capped by the scope's character budget, with visible
   usage/truncation metadata in the composer;
 - bounded conversation context; when history persistence is enabled,
-  Orchestrator restores at most 6 completed exchanges and 12000 UTF-16 units
-  from Core instead of trusting client-supplied history.
+  Studio restores at most 6 completed exchanges and 12000 UTF-16 units
+  from the documents module through the local ChatStore adapter.
 
 P4 adds intelligent no-selection targeting. A non-empty selection remains the
 hard edit target. With only a caret, the editor sends ordered, exact,
@@ -76,14 +80,14 @@ selections continue to advertise `replace_text`. P3 supports continuous sibling
 through `multi_block_text + replace_block_range`; nested-list boundaries,
 tables, different parents and model-generated block structure remain rejected.
 
-The legacy `pnpm test:e2e:ai` harness uses product HTTP transport and test-only
+The `pnpm --dir frontend test:e2e:ai` harness uses product HTTP transport and test-only
 static responses, without a real LLM. Its scenarios cover bounded context/history,
 preview, accept/reject, SourceDocument export, Undo/Redo, stale protection and
-sibling-list replacement. It still navigates to the removed HTML detail route
-and must be migrated to the current page before it is runnable again.
+sibling-list replacement. It opens the current `/human-loop/:id` page with
+isolated backend fixtures.
 
-The review page persists conversation history through Orchestrator to Core.
-Orchestrator restores bounded completed exchanges for the model; pending,
+The review page persists conversation history through Studio's local ChatStore
+adapter to the documents module. Studio restores bounded completed exchanges for the model; pending,
 failed and stopped proposals do not enter model history. Redux caches display
 state per document, and accept/reject reports update the stored proposal status.
 Without a history adapter, the reusable Assistant keeps only its session cache.

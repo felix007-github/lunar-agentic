@@ -4,7 +4,7 @@
 
 | profile | 进程 |
 | --- | --- |
-| `all`（默认） | Lunar API、Tools、Web |
+| `all`（默认） | Tools、Lunar API、Web |
 | `studio` | Lunar API、Web |
 | `loop` | Lunar API、Tools、Web |
 | `evaluations` | Lunar API、Web |
@@ -31,7 +31,7 @@ pnpm dev:platform --data-root C:/work/lunar-private-data --api-port 8100 --web-p
 
 未显式指定总根时，统一根四目录齐全后优先读取，旧路径发现只作迁移前兜底。集中旧数据需要按 [API 迁移说明](../services/lunar-api/README.md#集中已有数据) 显式执行；迁移器保留源文件，验证压缩备份后再独立清理旧布局。本机数据集中与旧布局清理已完成，原始数据和配置的已验证备份位于 `data/backups/`，日常配置已固定到统一根。启动器本身不复制、备份或删除数据。模型与其他业务配置由 Lunar API 读取。
 
-`--check` 仅检查解释器、依赖和空闲端口；`--smoke` 启动并等待就绪后退出。readiness 不调用模型；Tools 仅检查 TCP 监听，不声称验证了 MCP 协议。未配置模型仍可启动并读取历史。
+`--check` 仅检查解释器、依赖和空闲端口；`--smoke` 启动并等待就绪后退出。后端并行启动，通过 readiness 后才启动 Web，避免浏览器在 API 监听前发起代理请求；两个阶段共用一次启动超时预算，已有后端在等待 Web 时仍受监控。readiness 不调用模型；Tools 仅检查 TCP 监听，不声称验证了 MCP 协议。未配置模型仍可启动并读取历史。
 
 端口重复或占用时启动前失败，不接管或终止已有服务。子进程启动／运行失败时清理本次启动的其他进程。Ctrl+C 先请求退出，默认每进程最多等待 5 秒，再清理自有进程树。Windows 通过隐藏窗口、独立进程组和 Job Object 管理子孙进程；无法发送控制台信号时按有界超时关闭自有 Job。`--startup-timeout`、`--shutdown-timeout` 可调整等待秒数。业务恢复仍须显式操作，退出不表示远端模型未计费。
 

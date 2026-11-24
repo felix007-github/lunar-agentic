@@ -534,12 +534,19 @@ def supervise(
     emit: Callable[[str], None] = print,
 ) -> None:
     children: list[ManagedChild] = []
+    waiting: set[str] = set()
+    pending_web = [service for service in services if service.name == "web"]
+
+    def start(service: Service) -> None:
+        child = ManagedChild(service, emit)
+        children.append(child)
+        waiting.add(service.name)
+        emit(f"[{service.name}] starting PID {child.process.pid} at {service.url}")
+
     try:
         for service in services:
-            child = ManagedChild(service, emit)
-            children.append(child)
-            emit(f"[{service.name}] starting PID {child.process.pid} at {service.url}")
-        waiting = {child.service.name for child in children}
+            if service.name != "web":
+                start(service)
         deadline = time.monotonic() + startup_timeout
         while True:
             for child in children:
@@ -557,7 +564,19 @@ def supervise(
                     )
                     emit(f"[{child.service.name}] {suffix}: {child.service.url}")
             if not waiting:
-                break
+                if not pending_web:
+                    break
+                if time.monotonic() >= deadline:
+                    raise LaunchError(
+                        "Startup timed out: "
+                        + ", ".join(service.name for service in pending_web)
+                    )
+                # An already-open browser can reconnect as soon as Vite listens.
+                # Keep it behind the backend readiness gate, not just spawn order.
+                for service in pending_web:
+                    start(service)
+                pending_web.clear()
+                continue
             if time.monotonic() >= deadline:
                 raise LaunchError("Startup timed out: " + ", ".join(sorted(waiting)))
             time.sleep(0.1)

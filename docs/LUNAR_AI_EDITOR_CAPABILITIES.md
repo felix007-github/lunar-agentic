@@ -2,8 +2,9 @@
 
 状态：Canonical · 当前实现基线 · 2026-11-18
 
-后端统一为 Python / FastAPI / uv 的 Orchestrator，默认端口 8001；原 Node 服务目录
-已删除。运行配置见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
+后端为 Python / FastAPI / uv 的统一 Lunar API，默认端口 8000；文档 Agent 由同一进程内的
+Studio 模块承载，下文沿用 Orchestrator 表示其编排角色。运行配置见
+[Lunar API README](../services/lunar-api/README.md) 与 [Studio 模块说明](../services/lunar-api/src/lunar_api/studio/README.md)。
 
 本文档是 Lunar AI 编辑器“当前能做什么、不能做什么”的唯一总入口。新增、收窄或删除能力时，必须先更新这里；各 RFC、Progress、组件 README 和 Service README 不再分别维护另一份完整能力清单。
 
@@ -171,7 +172,7 @@ RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖�
 每次新增或改变 AI 编辑能力，必须在同一变更中完成：
 
 1. 更新本文档中的用户能力、operation、selection 权限和不支持边界。
-2. 更新 `contracts/lunar-ai-edit-v1/contract.json`、`schemas/` 与共享 fixtures，并运行 `services/orchestrator/scripts/sync_public_contracts.py` 同步 Python 发布副本；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
+2. 更新 `contracts/lunar-ai-edit-v1/contract.json`、`schemas/` 与共享 fixtures，并运行 `uv run --locked --directory services/lunar-api python scripts/sync_public_contracts.py` 同步 Python 发布副本；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
 3. 同步前端 TypeScript protocol/JSON Schema/validator 与 Orchestrator JSON Schema、Python 关系校验。
 4. 同步模型 output schema、prompt、可信 provider resolution 和前端 `allowedOperations`。
 5. 补齐 Editor compiler/preview/Undo、Service provider/protocol、App transport 的测试。
