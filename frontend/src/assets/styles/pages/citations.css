@@ -1,0 +1,120 @@
+/* Citation actions use WT UI; these rules only arrange the chat layout. */
+.citations-workspace {
+  box-sizing: border-box;
+  color: #26334d;
+  font-size: 13px;
+}
+.citations-workspace * {
+  box-sizing: border-box;
+}
+.citations-workspace p {
+  margin: 0;
+}
+.citation-file-drawer wt-button:focus-visible {
+  outline: 2px solid var(--wt-color-primary);
+  outline-offset: 3px;
+}
+.citation-chat-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid #e1e6f3;
+  border-radius: 12px;
+  background: #fff;
+}
+.search-page .citation-message .message-main {
+  width: 100%;
+  min-width: 0;
+}
+.citation-chat-actions,
+.citation-file-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.citation-chat-filename {
+  overflow-wrap: anywhere;
+}
+.citation-chat-summary {
+  line-height: 1.7;
+  color: #7c879d;
+}
+.citation-chat-error {
+  margin: 0;
+  color: #b43e43;
+}
+.citation-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.search-page .composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.search-page .chat-file-card {
+  width: 100%;
+  height: auto;
+  min-height: var(--wt-button-height-sm);
+  margin-bottom: 12px;
+  padding: 12px;
+}
+.search-page .chat-file-card .btn-text {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+.search-page .chat-file-card strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.search-page .chat-file-type,
+.search-page .chat-file-hint {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.search-page .chat-file-hint {
+  margin-left: auto;
+}
+.citation-file-drawer .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.citation-file-drawer iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 200px;
+  border: 1px solid #e4e8f1;
+  border-radius: 8px;
+  background: white;
+}
+.citation-preview-caption {
+  margin: 0;
+  color: #78869e;
+  font-size: 12px;
+}
+.citation-file-actions {
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  .citation-chat-workspace {
+    padding: 12px;
+  }
+  .search-page .composer-hint {
+    display: none;
+  }
+  .search-page .chat-file-card .btn-text {
+    flex-wrap: wrap;
+  }
+}

@@ -1,3 +1,4 @@
+from tests.search import recorded_executions
 import asyncio
 import json
 import unittest
@@ -70,7 +71,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_prepared_resume_uses_frozen_understanding_history_and_public_run_view(self):
         chat_id, request_id, snapshot = await self.prepare(seed_history=True)
         calls_before = len(self.provider.calls)
-        pending_before = len(self.repository.pending())
+        pending_before = len(recorded_executions(self.repository))
         await self.reopen()
         before = await self.run_status(request_id)
         self.assertTrue(before['resumable'])
@@ -89,7 +90,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['createdAt'], snapshot['createdAt'])
         self.assertEqual(result['id'], request_id)
         self.assertEqual(result['calls'], 2)
-        self.assertEqual(len(self.repository.pending()), pending_before + 1)
+        self.assertEqual(len(recorded_executions(self.repository)), pending_before + 1)
         conversation = (await self.client.get(f'/api/legal/conversations/{chat_id}')).json()
         self.assertEqual(conversation, response.json()['conversation'])
         self.assertEqual(len(conversation['messages']), 4)
@@ -132,7 +133,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.provider.calls), 2)
         prepared = self.repository.run(request_id)['snapshot']
         self.assertEqual(self.repository.run(request_id)['status'], 'interrupted')
-        self.assertEqual(self.repository.pending(), [])
+        self.assertEqual(recorded_executions(self.repository), [])
         self.assertEqual((await self.client.get(f'/api/legal/searches/{request_id}')).status_code, 404)
         await self.reopen()
         self.assertTrue((await self.run_status(request_id))['resumable'])
@@ -156,7 +157,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(retry.status_code, 200, retry.text)
             self.assertTrue(retry.json()['cached'])
             model.assert_not_called()
-        self.assertEqual(len(self.repository.pending()), 1)
+        self.assertEqual(len(recorded_executions(self.repository)), 1)
         self.assertEqual(self.repository.execution(request_id), first['result'])
 
     async def test_changed_versions_and_later_conversation_prevent_resume_without_model_calls(self):
@@ -236,7 +237,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(status['resumable'])
         self.assertEqual((await self.client.post(f'/api/legal/chat/requests/{request_id}/resume', json={})).status_code, 409)
         self.assertEqual(len(self.provider.calls), calls_before)
-        self.assertEqual(len(self.repository.pending()), 1)
+        self.assertEqual(len(recorded_executions(self.repository)), 1)
 
     async def test_http_disconnect_cancels_search_instead_of_making_it_resumable(self):
         closed = asyncio.Event()
@@ -292,4 +293,4 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post(f'/api/legal/chat/requests/{request_id}/resume', json={})
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.repository.conversation(chat_id)['messages'][-1]['status'], 'failed')
-        self.assertEqual(len(self.repository.pending()), 1)
+        self.assertEqual(len(recorded_executions(self.repository)), 1)

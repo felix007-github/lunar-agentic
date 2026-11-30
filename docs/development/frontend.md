@@ -12,7 +12,7 @@ uv run --directory services/lunar-api lunar-api
 uv run --directory services/tools tools
 ```
 
-平台前端默认 `http://127.0.0.1:5100`，统一 API 为 8000，Tools 为 4322。文档编辑和固定摘要评测可以省略 Tools；法律搜索需要它提供 MCP 能力。启动组合、私有数据根和自定义端口见[服务开发](services.md)。DEX 使用 `pnpm dev:dex-lab`，默认 `127.0.0.1:5173`，不进入平台默认组合。
+平台前端默认 `http://127.0.0.1:5100`，统一 API 为 8000，Tools 为 4322。文档编辑可以省略 Tools；法律搜索需要它提供 MCP 能力。启动组合、私有数据根和自定义端口见[服务开发](services.md)。DEX 使用 `pnpm dev:dex-lab`，默认 `127.0.0.1:5173`，不进入平台默认组合。
 
 前端以 `VITE_API_URL` 指定公开 API 基址，默认 `/api`。Vite 将 `/api` 原样代理到 Lunar API；生产部署同样需要 API 代理和 SPA 路由回退。`VITE_CORE_API_URL` 和各 AI／搜索 endpoint 可用于显式嵌入覆盖，但不代表需要恢复旧的多个业务后端进程。模型凭证只放服务端，不能写入 `VITE_`。
 
@@ -20,7 +20,7 @@ uv run --directory services/tools tools
 
 ## 源码职责
 
-`src/` 按技术职责组织，不按 Studio／Loop 建立 `features/` 或 `modules/`：
+`src/` 按技术职责组织，不按 Studio／Search 建立 `features/` 或 `modules/`：
 
 ```text
 src/
@@ -55,9 +55,10 @@ src/
 | 编辑器集成 | `pnpm --dir frontend test:editor` |
 | 平台导航 | `pnpm --dir frontend test:e2e:app-navigation` |
 | 文档浏览器回归 | `pnpm --dir frontend test:browser:studio` |
-| 搜索、流程与评测浏览器回归 | `pnpm --dir frontend test:browser:loop` |
+| 搜索与恢复浏览器回归 | `pnpm --dir frontend test:browser:search` |
+| 对话流程只读回归 | `pnpm --dir frontend test:browser:flows` |
 | DEX 类型检查 | `pnpm --filter dex-lab typecheck` |
 
-ESLint 保留既有基线；迁入的四个 operations 页面和对应的改进资格 hook 仍由类型、单测与浏览器验证，具体范围以 `frontend/eslint.config.js` 为准。测试命令中的 Studio／Loop 名称用于区分验证集合，不表示源码目录按业务拆分。
+ESLint 保留既有基线；迁入的 Search/Flows/Runs 页面仍由类型、单测与浏览器验证，具体范围以 `frontend/eslint.config.js` 为准。测试命令中的 Studio／Search 名称用于区分验证集合，不表示源码目录按业务拆分。
 
-浏览器测试使用本机受控服务或 API 替身和隔离数据，不访问用户业务数据或真实模型。完整组说明见[统一前端](../../frontend/README.md)，业务背景见 [Studio 集成](../lunar-studio/ASSISTANT_INTEGRATION.md)与 [Loop 专题](../lunar-loop/README.md)。
+浏览器测试使用本机受控服务或 API 替身和隔离数据，不访问用户业务数据或真实模型。完整组说明见[统一前端](../../frontend/README.md)，业务背景见 [Studio 集成](../lunar-studio/ASSISTANT_INTEGRATION.md)与 [搜索与历史资料](../lunar-loop/README.md)。

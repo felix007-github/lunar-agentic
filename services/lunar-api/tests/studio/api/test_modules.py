@@ -15,22 +15,17 @@ from lunar_api.studio.api.handlers import register_exception_handlers
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.module import install as install_studio
 from lunar_api.studio.module import resources as studio_resources
-from lunar_api.studio.services.execution import deliver_runs
 from lunar_api.studio.services.gateway.provider import GatewayProvider
 from tests.studio.fakes import StreamingModel
 
 
-def test_local_document_chat_proposal_outbox_and_restart(tmp_path):
+def test_local_document_chat_proposal_and_restart(tmp_path):
     settings = Settings(_env_file=None, data_dir=tmp_path / "studio")
     model = StreamingModel(
         json.dumps(
             {"kind": "replace_selection", "replacementText": "Gamma", "summary": "Change Beta"}
         )
     )
-    received = []
-
-    async def sink(snapshot):
-        received.append(snapshot)
 
     def application():
         @asynccontextmanager
@@ -88,17 +83,9 @@ def test_local_document_chat_proposal_outbox_and_restart(tmp_path):
             endpoint + "/turns/turn/outcome", json={"outcome": "accepted", "proposalId": proposal}
         )
         assert accepted.status_code == 200
-        original = client.app.state.studio.runs.pending()
-
-        async def broken(_snapshot):
-            raise OSError("Controlled local projection failure")
-
-        client.portal.call(deliver_runs, client.app.state.studio.runs, broken)
-        assert client.app.state.studio.runs.pending() == original
-        client.portal.call(deliver_runs, client.app.state.studio.runs, sink)
-        assert not client.app.state.studio.runs.pending()
-        assert received[-1]["status"] == "completed"
-        assert received[-1]["artifacts"][0]["metadata"]["appliedTo"] == "editor"
+        local = client.get("/api/ai-editor/runs/" + run).json()
+        assert local["status"] == "completed"
+        assert local["artifacts"][0]["metadata"]["appliedTo"] == "editor"
         assert len(model.requests) == 1
     with TestClient(application()) as client:
         history = client.get(endpoint + "/messages").json()

@@ -134,38 +134,6 @@ class SearchModel:
             await asyncio.sleep(0.015 if self.mode == "stream" else 0.01)
 
 
-class NoModel:
-    def public(self):
-        return {"configured": False, "model": "no-loop-model", "host": "test"}
-
-    async def answer_once(self, _messages):
-        raise AssertionError("This browser fixture must not invoke the Loop model")
-
-
-class ImprovementModel(NoModel):
-    def public(self):
-        return {
-            "configured": True,
-            "model": "controlled-rsi-model",
-            "host": "controlled-test",
-        }
-
-    async def answer_once(self, _messages):
-        return json.dumps(
-            {
-                "name": "保留检索范围的法律搜索",
-                "reason": "检索入参遗漏地区与年份，绑定请求约束并核对资料。",
-                "steps": [
-                    {"tool": "search_documents", "bindConstraints": True, "limit": 2},
-                    {"tool": "open_documents"},
-                    {"tool": "check_scope"},
-                    {"tool": "compose_summary"},
-                ],
-            },
-            ensure_ascii=False,
-        )
-
-
 class ControlledStudioModel:
     id = "controlled-studio-browser"
 
@@ -237,7 +205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("studio", "evaluations", "search", "stream", "recovery", "agent"),
+        choices=("studio", "search", "stream", "recovery"),
         required=True,
     )
     parser.add_argument("--origin", type=local_url, required=True)
@@ -245,14 +213,12 @@ def main():
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--tools-url", type=local_url, default="http://127.0.0.1:1/mcp")
     parser.add_argument("--provider-url", type=local_url)
-    parser.add_argument("--gateway-url", type=local_url)
     parser.add_argument("--legacy-chat", action="store_true")
     args = parser.parse_args()
     directory = args.data_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     overrides = {
         "search_provider": SearchModel(args.mode, directory),
-        "loop_ai": ImprovementModel() if args.mode == "agent" else NoModel(),
     }
     studio = {"AI_PROVIDER": "none", "RETRIEVAL_PROVIDER": "none"}
     if args.provider_url:
@@ -261,15 +227,6 @@ def main():
             overrides["studio_chat_service"] = ChatService(
                 HttpFixtureChatStore(args.provider_url)
             )
-    if args.gateway_url:
-        studio.update(
-            AI_PROVIDER="gateway",
-            AI_GATEWAY_ENDPOINT=args.gateway_url,
-            AI_GATEWAY_TENANT_KEY="fixture-only-key",
-            AI_MODEL="baseline-model",
-            EVALUATION_MODELS="candidate-model",
-            EVALUATION_MODEL_REVISION="fixture-v1",
-        )
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", args.port))
         listener.listen(128)
@@ -281,18 +238,11 @@ def main():
             tools_mcp_url=args.tools_url,
             studio_config=studio,
             search_config={},
-            loop_config={},
             env_file=None,
             environ={},
             legacy=False,
         )
 
-        async def snapshot_sink(snapshot):
-            if (directory / "sink-offline").exists():
-                raise ConnectionError("Controlled Loop projection unavailable")
-            return await app.state.loop.ingest_snapshot(snapshot)
-
-        overrides["studio_snapshot_sink"] = snapshot_sink
         app = create_app(settings, overrides=overrides)
         print(
             json.dumps({"url": f"http://127.0.0.1:{port}", "pid": os.getpid()}),

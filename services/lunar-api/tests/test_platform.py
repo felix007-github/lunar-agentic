@@ -25,54 +25,40 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         health = client.get("/health").json()
         assert health["service"] == "lunar-api"
-        assert health["modules"] == ["documents", "studio", "search", "loop"]
+        assert health["modules"] == ["documents", "studio", "search", "citations"]
         paths = client.get("/openapi.json").json()["paths"]
-        assert all(
-            path in paths
-            for path in (
-                "/api/files",
-                "/api/review-cases",
-                "/api/ai-editor/chat",
-                "/api/legal/chat",
-                "/api/rsi/conversations",
-                "/api/rsi/evaluations/runs",
-            )
-        )
-        assert not any(path.startswith("/internal/") for path in paths)
+        for path in ("/api/files", "/api/review-cases", "/api/ai-editor/chat", "/api/legal/chat"):
+            assert path in paths
+        assert client.get("/api/review-cases").status_code == 200
+        assert not any(path.startswith(("/api/rsi", "/internal/")) for path in paths)
         for path in (
-            "/api/review-cases",
-            "/api/rsi/state",
-            "/api/rsi/runs",
-            "/api/rsi/evaluations/runs",
+            "state",
+            "runs",
+            "legal",
+            "conversations",
+            "memory",
+            "evolution/tasks",
+            "evaluations/import",
         ):
-            assert client.get(path).status_code == 200
-        catalog = client.get("/api/rsi/evaluations/catalog").json()
-        assert catalog["executor"]["online"] is True
-        assert catalog["executor"]["models"][0]["configured"] is False
+            assert client.get("/api/rsi/" + path).status_code == 404
+            assert client.post("/api/rsi/" + path, json={}).status_code == 404
+        assert not hasattr(app.state, "loop")
+        assert not (tmp_path / "loop").exists()
         assert app.state.studio.chat.store.store is app.state.documents.store
-        assert app.state.loop.legal is not None
 
 
-def test_three_business_namespaces_keep_conversations_separate_after_restart(tmp_path):
-    ids = {}
+def test_search_conversations_survive_restart_without_rsi(tmp_path):
     origin = {"Origin": "http://127.0.0.1:5100"}
-    for attempt in range(2):
-        with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
-            if attempt == 0:
-                response = client.post("/api/legal/conversations", headers=origin, json={})
-                assert response.status_code == 200
-                ids["search"] = response.json()["id"]
-                response = client.post("/api/rsi/conversations", headers=origin, json={})
-                assert response.status_code == 200
-                ids["loop"] = response.json()["conversation"]["id"]
-            else:
-                assert client.get("/api/legal/conversations/" + ids["search"]).status_code == 200
-                state = client.get("/api/rsi/state").json()
-                assert any(item["id"] == ids["loop"] for item in state["conversations"])
-                assert all(item["id"] != ids["search"] for item in state["conversations"])
+    with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
+        response = client.post("/api/legal/conversations", headers=origin, json={})
+        assert response.status_code == 200
+        identifier = response.json()["id"]
+    with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
+        assert client.get("/api/legal/conversations/" + identifier).status_code == 200
+        assert not (tmp_path / "loop").exists()
 
 
-@pytest.mark.parametrize("path", ["/api/legal/conversations", "/api/rsi/conversations"])
+@pytest.mark.parametrize("path", ["/api/legal/conversations"])
 def test_single_host_and_origin_policy_for_write_modules(tmp_path, path):
     with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
         assert client.post(path, json={}).status_code == 403
@@ -103,13 +89,15 @@ def test_scoped_configuration_and_private_data_override(tmp_path):
         "AI_MODEL=common\nSTUDIO_AI_MODEL=studio\nSEARCH_AI_MODEL=search\n", encoding="utf-8"
     )
     value = Settings(
-        data_dir=tmp_path / "data", env_file=env, environ={"LOOP_AI_MODEL": "loop"}, legacy=False
+        data_dir=tmp_path / "data",
+        env_file=env,
+        environ={"SEARCH_AI_MODEL": "search-process"},
+        legacy=False,
     )
     assert [
         value.studio_config["AI_MODEL"],
         value.search_config["AI_MODEL"],
-        value.loop_config["AI_MODEL"],
-    ] == ["studio", "search", "loop"]
+    ] == ["studio", "search-process"]
     assert value.paths == {name: (tmp_path / "data" / name).resolve() for name in config.ROLES}
     assert "AI_MODEL" not in repr(value)
 
@@ -139,7 +127,7 @@ def test_existing_data_and_config_are_discovered_read_only(tmp_path, monkeypatch
     before = sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*"))
     value = Settings(env_file=None, environ={})
     assert value.paths["documents"] == roots["documents"] / "data"
-    assert value.paths["loop"] == roots["loop"] / ".data"
+    assert value.paths["search"] == roots["search"] / ".data"
     assert value.search_config["AI_MODEL"] == "search"
     assert before == sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*"))
 
@@ -199,7 +187,6 @@ def test_resolved_role_settings_do_not_reload_ambient_model_configuration(tmp_pa
     assert value.studio.ai_provider == "none"
     assert value.studio.ai_model is None
     assert value.search_config.get("AI_MODEL") is None
-    assert value.loop_config.get("AI_MODEL") is None
     explicit = settings(
         tmp_path / "explicit",
         studio_config={
@@ -209,9 +196,11 @@ def test_resolved_role_settings_do_not_reload_ambient_model_configuration(tmp_pa
             "AI_MODEL": "explicit-model",
         },
     )
-    with TestClient(create_app(explicit), base_url="http://127.0.0.1:8000") as client:
-        model = client.get("/api/rsi/evaluations/catalog").json()["executor"]["models"][0]
-        assert model["configured"] is True and model["model"] == "explicit-model"
+    app = create_app(explicit)
+    with TestClient(app, base_url="http://127.0.0.1:8000"):
+        provider_settings = app.state.studio.provider.client.settings
+        assert provider_settings.ai_provider == "gateway"
+        assert provider_settings.ai_model == "explicit-model"
 
 
 def test_repository_data_root_is_preferred_after_complete_migration(tmp_path, monkeypatch):

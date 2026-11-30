@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from lunar_api.search.core.protocol import ServiceError
-from lunar_api.search.search.tools import BASE_SKILL, validate_skill
+from lunar_api.search.search.tools import BASE_SKILL
 
 
 def now():return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
@@ -19,7 +19,6 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS head(id INTEGER PRIMARY KEY CHECK(id=1),skill_id TEXT NOT NULL,revision INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,kind TEXT NOT NULL,data TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,data TEXT NOT NULL,sent INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
@@ -37,39 +36,17 @@ class Repository:
     def _save_execution(self,db,value,kind):
         value['executionKind']=kind
         db.execute('INSERT INTO executions VALUES (?,?,?,?)',(value['id'],now(),kind,encode(value)))
-        db.execute('INSERT INTO outbox(id,data,sent) VALUES (?,?,0)',(value['id'],encode(value)))
     def searches(self):
         with closing(self.connect()) as db:return [json.loads(r[0]) for r in db.execute("SELECT data FROM executions WHERE kind='public' ORDER BY created_at DESC LIMIT 5")]
+    def executions(self):
+        """Saved public executions for read-only flow inspection, including older turns."""
+        with closing(self.connect()) as db:
+            return [json.loads(row[0]) for row in db.execute("SELECT data FROM executions WHERE kind='public' ORDER BY created_at DESC,id")]
     def execution(self,identifier):
         with closing(self.connect()) as db:
             row=db.execute("SELECT data FROM executions WHERE id=? AND kind='public'",(identifier,)).fetchone()
             if not row:raise ServiceError(404,'业务搜索记录不存在。')
             return json.loads(row[0])
-    def pending(self):
-        with closing(self.connect()) as db:return [json.loads(r[0]) for r in db.execute('SELECT data FROM outbox WHERE sent=0 ORDER BY rowid LIMIT 10')]
-    def delivered(self,identifier):
-        with closing(self.connect()) as db,db:db.execute('UPDATE outbox SET sent=1 WHERE id=?',(identifier,))
-    def publish(self,skill,expected,model,run_id):
-        validate_skill({k:skill.get(k) for k in ('name','reason','steps')})
-        if not isinstance(skill.get('id'),str) or not skill['id'].startswith('legal-skill-') or len(skill['id'])>100:raise ServiceError(400,'候选 skill ID 无效。')
-        if skill.get('model')!=model:raise ServiceError(409,'业务模型与候选验证模型不同。')
-        with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE')
-            head=db.execute('SELECT skill_id,revision FROM head WHERE id=1').fetchone()
-            old=db.execute('SELECT data FROM skills WHERE id=?',(skill['id'],)).fetchone()
-            if old and json.loads(old[0]).get('validationRunId')==run_id and head[0]==skill['id']:return
-            if head!=(expected.get('id'),expected.get('revision')) or skill.get('parentId')!=head[0]:raise ServiceError(409,'业务 skill 已变化，拒绝覆盖新版本。')
-            stored={**skill,'validationRunId':run_id}
-            db.execute('INSERT INTO skills VALUES (?,?)',(stored['id'],encode(stored)))
-            db.execute('UPDATE head SET skill_id=?,revision=revision+1 WHERE id=1',(stored['id'],))
-    def rollback(self,identifier,revision):
-        with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE')
-            if db.execute('SELECT skill_id,revision FROM head WHERE id=1').fetchone()!=(identifier,revision):raise ServiceError(409,'业务 skill 版本已改变。')
-            skill=json.loads(db.execute('SELECT data FROM skills WHERE id=?',(identifier,)).fetchone()[0])
-            if not skill.get('parentId'):raise ServiceError(400,'当前已是初始 skill。')
-            db.execute('UPDATE head SET skill_id=?,revision=revision+1 WHERE id=1',(skill['parentId'],))
-
     def _conversation(self,db,identifier):
         row=db.execute('SELECT data FROM conversations WHERE id=?',(identifier,)).fetchone()
         if not row:raise ServiceError(404,'会话不存在。')
@@ -94,6 +71,51 @@ class Repository:
             if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0]>=100:raise ServiceError(400,'演示服务最多保存 100 个会话。')
             db.execute('INSERT INTO conversations VALUES (?,?,?,?)',(chat['id'],chat['createdAt'],chat['updatedAt'],encode(chat)))
         return chat
+
+    def attach_citation(self, chat_id, document_id, filename, instruction=''):
+        """Persist an HTML attachment and its result in ordinary chat history."""
+        from uuid import uuid4
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if chat_id:
+                chat = self._conversation(db, chat_id)
+            else:
+                if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0] >= 100:
+                    raise ServiceError(400, '演示服务最多保存 100 个会话。')
+                chat = {'id': str(uuid4()), 'title': '新的对话', 'createdAt': now(), 'updatedAt': now(), 'messages': []}
+                db.execute('INSERT INTO conversations VALUES (?,?,?,?)', (chat['id'], chat['createdAt'], chat['updatedAt'], encode(chat)))
+            if any(m.get('citationDocumentId') == document_id for m in chat['messages']):
+                return chat
+            if len(chat['messages']) > 98:
+                raise ServiceError(400, '当前会话已达 100 条消息，请新建对话。')
+            if any(m.get('status') in {'pending', 'interrupted'} and m.get('requestId') for m in chat['messages']):
+                raise ServiceError(409, '请先完成或继续当前搜索，再上传 HTML。')
+            common = {'citationDocumentId': document_id, 'citationFilename': filename, 'status': 'complete', 'createdAt': now()}
+            chat['messages'].extend([
+                {**common, 'id': 'citation-upload:' + document_id, 'role': 'user', 'kind': 'citation_upload',
+                 'content': instruction or '请为这份 HTML 生成引用标注。'},
+                {**common, 'id': 'citation-task:' + document_id, 'role': 'assistant', 'kind': 'citation_task',
+                 'content': '已收到 HTML，等待识别引用。'},
+            ])
+            if chat['title'] == '新的对话':
+                chat['title'] = ('引用标注 · ' + filename)[:48]
+            chat['updatedAt'] = now()
+            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat['id']))
+            return chat
+
+    def sync_citation(self, chat_id, document_id, text, revision=None):
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            chat = self._conversation(db, chat_id)
+            message = next((m for m in chat['messages'] if m.get('id') == 'citation-task:' + document_id), None)
+            if message and revision is not None and message.get('citationRevision', 0) > revision:
+                return
+            if message and (message['content'] != text or message.get('citationRevision') != revision):
+                message['content'] = text
+                if revision is not None:
+                    message['citationRevision'] = revision
+                chat['updatedAt'] = now()
+                db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat_id))
 
     def cached_turn(self,chat_id,message,request_id):
         """Read an existing idempotent result without starting a new turn."""

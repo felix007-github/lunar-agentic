@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createServer as createNetServer} from 'node:net';
-import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -58,13 +58,13 @@ const vite=await createServer({
   logLevel:'error',server:{host:'127.0.0.1',port:0,strictPort:false,proxy:{'/api':{target:apiUrl,changeOrigin:true}}},
   define:{'import.meta.env.VITE_AI_EDITOR_ENDPOINT':JSON.stringify('/api/ai-editor/chat'),
     'import.meta.env.VITE_AI_RETRIEVAL_ENDPOINT':JSON.stringify('/unused-retrieval'),
-    'import.meta.env.VITE_RSI_API_URL':JSON.stringify('/api/rsi'), 'import.meta.env.VITE_CORE_API_URL':JSON.stringify('/api'), 'import.meta.env.VITE_API_URL':JSON.stringify('/api')},
+'import.meta.env.VITE_CORE_API_URL':JSON.stringify('/api'), 'import.meta.env.VITE_API_URL':JSON.stringify('/api')},
 });
 let browser,backend;
 async function read(url){const response=await fetch(url,{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error(`HTTP ${response.status}: ${url}`);return response.json();}
 async function eventually(work){let last;for(let index=0;index<160;index++){try{return await work();}catch(error){last=error;}await delay(100);}throw last;}
 const localRun=id=>read(apiUrl+'/api/ai-editor/runs/'+encodeURIComponent(id));
-async function collected(id,status){return eventually(async()=>{const run=await read(apiUrl+'/api/rsi/runs/'+encodeURIComponent(id)+'?application=studio');assert.equal(run.status,status);return run;});}
+async function collected(id,status){return eventually(async()=>{const run=await localRun(id);assert.equal(run.status,status);return run;});}
 async function summary(page){
   await page.bringToFront();
   await page.waitForSelector('[data-testid="ai-editor-instruction"]:not(:disabled)');
@@ -97,13 +97,13 @@ try{
   assert.equal(new URL(first.url).searchParams.get('task'),first.id);
   const popup=browser.waitForTarget(target=>target.url()===first.url);
   await studio.click(`[data-studio-run-id="${first.id}"]`);
-  const loop=await(await popup).page();loop.setDefaultTimeout(60000);
-  loop.on('pageerror',error=>errors.push(error.message));
+  const inspector=await(await popup).page();inspector.setDefaultTimeout(60000);
+  inspector.on('pageerror',error=>errors.push(error.message));
   await collected(first.id,'running');
-  await loop.waitForSelector('[data-run-status="running"]');
-  await loop.waitForSelector('[data-step-id]');
-  assert.match(await loop.$eval('[data-run-executor]',element=>element.textContent),/studio-workflow/);
-  assert.equal(await loop.$('#improve-request'),null);
+  await inspector.waitForSelector('[data-run-status="running"]');
+  await inspector.waitForSelector('[data-step-id]');
+  assert.match(await inspector.$eval('[data-run-executor]',element=>element.textContent),/studio-workflow/);
+  assert.equal(await inspector.$('#improve-request'),null);
   assert.equal(await studio.$('[data-testid="ai-editor-preview"]'),null,'observing the run must not fabricate a proposal');
   releaseMap();
   await studio.waitForSelector('[data-testid="ai-editor-preview"]');
@@ -117,21 +117,21 @@ try{
   const index=await read(apiUrl+'/api/ai-editor/runs?documentId='+documentId);
   assert.equal(index.items.length,1,'All Map and Reduce RPCs belong to one root run');
   await collected(first.id,'waiting_for_user');
-  await loop.reload({waitUntil:'domcontentloaded'});await loop.waitForSelector('[data-run-status="waiting_for_user"]');
+  await inspector.reload({waitUntil:'domcontentloaded'});await inspector.waitForSelector('[data-run-status="waiting_for_user"]');
   const modelCount=requests.length;
-  await loop.reload({waitUntil:'domcontentloaded'});await loop.waitForSelector('[data-run-status="waiting_for_user"]');
-  assert.equal(requests.length,modelCount,'Loop reads must never invoke a model');
+  await inspector.reload({waitUntil:'domcontentloaded'});await inspector.waitForSelector('[data-run-status="waiting_for_user"]');
+  assert.equal(requests.length,modelCount,'Studio reads must never invoke a model');
   await studio.click('[data-testid="ai-editor-accept"]');
   await collected(first.id,'completed');
-  await loop.reload({waitUntil:'domcontentloaded'});await loop.waitForSelector('[data-artifact-status="accepted"]');
-  assert.match(await loop.$eval('[data-artifact-status="accepted"]',element=>element.textContent),/已应用到编辑器.*文件保存未记录/);
+  await inspector.reload({waitUntil:'domcontentloaded'});await inspector.waitForSelector('[data-artifact-status="accepted"]');
+  assert.match(await inspector.$eval('[data-artifact-status="accepted"]',element=>element.textContent),/已应用到编辑器.*文件保存未记录/);
   assert.deepEqual(uiPosts,[],'Accepting a proposal must not claim to save the document');
   await studio.reload({waitUntil:'domcontentloaded'});await studio.waitForSelector(`[data-studio-run-id="${first.id}"]`);
   assert.equal(await studio.$eval(`[data-studio-run-id="${first.id}"]`,link=>link.href),first.url);
   assert.equal(requests.length,modelCount,'Reloading display history must not replay the workflow');
-  await loop.click('[data-run-document]');await loop.waitForSelector('.ProseMirror');
-  assert.equal(new URL(loop.url()).pathname,'/human-loop/'+documentId);
-  await loop.close();
+  await inspector.click('[data-run-document]');await inspector.waitForSelector('.ProseMirror');
+  assert.equal(new URL(inspector.url()).pathname,'/human-loop/'+documentId);
+  await inspector.close();
 
   await summary(studio);await studio.waitForSelector('[data-testid="ai-editor-preview"]');
   const second=await lastRun(studio);assert.notEqual(second.id,first.id);
@@ -142,7 +142,6 @@ try{
   await collected(second.id,'completed');await observer.goto(second.url,{waitUntil:'domcontentloaded'});
   await observer.waitForSelector('[data-artifact-status="rejected"]');
 
-  writeFileSync(directory+'api/sink-offline','offline');
   await summary(studio);await studio.waitForSelector('[data-testid="ai-editor-preview"]');
   const third=await lastRun(studio);assert.notEqual(third.id,second.id);
   await studio.$eval('.ProseMirror',element=>{const range=document.createRange();range.selectNodeContents(element);range.collapse(false);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);element.focus();document.dispatchEvent(new Event('selectionchange',{bubbles:true}));});
@@ -153,20 +152,19 @@ try{
   assert.equal(obsolete.status,'completed');
   assert.equal(obsolete.steps.find(step=>step.kind==='human-review').status,'skipped');
   const callsBeforeDelivery=requests.length;
-  unlinkSync(directory+'api/sink-offline');
   const delivered=await collected(third.id,'completed');assert.equal(delivered.artifacts[0].status,'obsolete');
   await observer.goto(third.url,{waitUntil:'domcontentloaded'});await observer.waitForSelector('[data-artifact-status="obsolete"]');
-  await observer.screenshot({path:directory+'studio-loop-runs.png',fullPage:true,waitForFonts:false});
+  await observer.screenshot({path:directory+'studio-inspector-runs.png',fullPage:true,waitForFonts:false});
   await observer.setViewport({width:390,height:844});
   assert.equal(await observer.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Mobile runs view cannot overflow horizontally');
-  await observer.screenshot({path:directory+'studio-loop-runs-mobile.png',fullPage:true,waitForFonts:false});
-  assert.equal(requests.length,callsBeforeDelivery,'Offline outbox delivery and Loop reads cannot rerun a model');
+  await observer.screenshot({path:directory+'studio-inspector-runs-mobile.png',fullPage:true,waitForFonts:false});
+  assert.equal(requests.length,callsBeforeDelivery,'Local run reads cannot rerun a model');
   assert.equal((await read(apiUrl+'/api/ai-editor/runs?documentId='+documentId)).items.length,3);
   await backend.close();backend=await startLunarApiFixture(backendOptions);
   await observer.reload({waitUntil:'domcontentloaded'});await observer.waitForSelector('[data-artifact-status="obsolete"]');
   assert.equal(requests.length,callsBeforeDelivery,'Restarting the single API never replays Studio model work');
   assert.deepEqual(errors,[]);core.check();
-  console.log('PASS: one real Lunar API, real documents/chat storage, Studio Map/Reduce root run, pending observation, accepted/rejected/obsolete decisions, persisted run links, return to document, read-only Loop and controlled projection failure/backfill and full API restart. No real AI calls.');
+  console.log('PASS: one real Lunar API, real documents/chat storage, Studio Map/Reduce root run, pending observation, accepted/rejected/obsolete decisions, persisted run links, return to document, read-only Studio and source-owned run history and full API restart. No real AI calls.');
   console.log('Artifacts: '+directory);
 }catch(error){console.error('Lunar API:',backend?.logs());
   console.error('Map order:',JSON.stringify({started:requests.filter(request=>request.requestMode==='summary-chunk').map(request=>({requestId:request.requestId,chunkIndex:request.summaryChunk.chunkIndex})),finished:finishedChunks}));

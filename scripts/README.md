@@ -7,9 +7,8 @@
 | `all`（默认） | Tools、Lunar API、Web |
 | `studio` | Lunar API、Web |
 | `loop` | Lunar API、Tools、Web |
-| `evaluations` | Lunar API、Web |
 
-例如 `pnpm dev:platform --profile evaluations`。`--no-web` 只启动所选后端。Lunar API 是一个 Python 项目、虚拟环境和进程，内部包含 documents、studio、search、loop 四个业务模块。Tools 是独立 MCP 服务；Lunar Gateway 是进程内共享库，不单独启动。DEX 仍为独立实验。
+例如 `pnpm dev:platform --profile studio`。`--no-web` 只启动所选后端。Lunar API 是一个 Python 项目、虚拟环境和进程，内部包含 documents、studio、search 三个业务模块。Tools 是独立 MCP 服务；Lunar Gateway 是进程内共享库，不单独启动。DEX 仍为独立实验。
 
 | 参数 | 默认值 |
 | --- | --- |
@@ -17,7 +16,7 @@
 | `--api-port` | 8000 |
 | `--tools-port` | 4322 |
 
-启动器统一管理这些监听端口、公开地址与允许来源，优先于本次子进程中已有的端口设置。API 绑定 `127.0.0.1`，使用 `services/lunar-api/.venv` 和工作目录，通过 `python -B -m lunar_api --no-reload` 启动；前端保留 Vite HMR。各模块共享同一个 `/api` 入口：文件与案例使用原路径，文档 AI 使用 `/api/ai-editor`，搜索使用 `/api/legal`，Loop 使用 `/api/rsi`。RSI 的法律改进入口位于 `/api/rsi/legal`。
+启动器统一管理这些监听端口、公开地址与允许来源，优先于本次子进程中已有的端口设置。API 绑定 `127.0.0.1`，使用 `services/lunar-api/.venv` 和工作目录，通过 `python -B -m lunar_api --no-reload` 启动；前端保留 Vite HMR。各模块共享同一个 `/api` 入口：文件与案例使用原路径，文档 AI 使用 `/api/ai-editor`，搜索使用 `/api/legal`。
 
 公开配置为 `LUNAR_API_PORT`／`PORT`、`LUNAR_FRONTEND_PORT`／`FRONTEND_PORT` 和 `TOOLS_MCP_URL`。前端默认使用相对地址 `VITE_API_URL=/api`，由 Vite 转发到 API 端口。启动器同步原有 Core/AI endpoint 覆盖项以兼容现有前端配置，不输出环境变量表，也不读取、合并或重写本地 `.env`。
 
@@ -27,9 +26,9 @@ Lunar API 源码 checkout 默认使用仓库根 Git 忽略的 `data/`；API `.en
 pnpm dev:platform --data-root C:/work/lunar-private-data --api-port 8100 --web-port 5100
 ```
 
-`--data-root` 映射为 API 的 `DATA_DIR`，强制使用所选根的 documents、studio、search、loop 子目录，角色路径和旧配置不能覆盖它。API 自身的相对 `DATA_DIR`／`--data-dir` 以 API 项目目录解析；安装包找不到源码仓库时，默认数据根为工作目录下的 `data/`。
+`--data-root` 映射为 API 的 `DATA_DIR`，强制使用所选根的 documents、studio、search 子目录，角色路径和旧配置不能覆盖它。API 自身的相对 `DATA_DIR`／`--data-dir` 以 API 项目目录解析；安装包找不到源码仓库时，默认数据根为工作目录下的 `data/`。
 
-未显式指定总根时，统一根四目录齐全后优先读取，旧路径发现只作迁移前兜底。集中旧数据需要按 [API 迁移说明](../services/lunar-api/README.md#集中已有数据) 显式执行；迁移器保留源文件，验证压缩备份后再独立清理旧布局。本机数据集中与旧布局清理已完成，原始数据和配置的已验证备份位于 `data/backups/`，日常配置已固定到统一根。启动器本身不复制、备份或删除数据。模型与其他业务配置由 Lunar API 读取。
+未显式指定总根时，统一根三目录齐全后优先读取，旧路径发现只作迁移前兜底。集中旧数据需要按 [API 迁移说明](../services/lunar-api/README.md#集中已有数据) 显式执行；迁移器保留源文件，验证压缩备份后再独立清理旧布局。本机数据集中与旧布局清理已完成，原始数据和配置的已验证备份位于 `data/backups/`，日常配置已固定到统一根。启动器本身不复制、备份或删除数据。模型与其他业务配置由 Lunar API 读取。
 
 `--check` 仅检查解释器、依赖和空闲端口；`--smoke` 启动并等待就绪后退出。后端并行启动，通过 readiness 后才启动 Web，避免浏览器在 API 监听前发起代理请求；两个阶段共用一次启动超时预算，已有后端在等待 Web 时仍受监控。readiness 不调用模型；Tools 仅检查 TCP 监听，不声称验证了 MCP 协议。未配置模型仍可启动并读取历史。
 

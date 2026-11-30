@@ -1,5 +1,7 @@
 """Real process MCP boundary, transport failures and catalog recovery semantics."""
 
+from tests.search import recorded_executions
+
 import asyncio
 import importlib.util
 import json
@@ -323,4 +325,4 @@ class ToolsBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 task_for("ny-delivery"), skill, change_catalog
             )
         self.assertEqual(raised.exception.status, 409)
-        self.assertEqual(self.repository.pending(), [])
+        self.assertEqual(recorded_executions(self.repository), [])

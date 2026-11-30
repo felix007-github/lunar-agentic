@@ -59,9 +59,8 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/lunar_api/{search,loop}/**/*.py" = ["E501", "E701", "E702", "E731", "I", "UP", "B", "ASYNC"]
-"tests/{search,loop}/**/*.py" = ["E501", "E701", "E702", "E731", "I", "UP", "B", "ASYNC"]
-"scripts/loop/**/*.py" = ["E501", "E701", "E702", "E731", "I", "UP", "B", "ASYNC"]
+"src/lunar_api/search/**/*.py" = ["E501", "E701", "E702", "E731", "I", "UP", "B", "ASYNC"]
+"tests/search/**/*.py" = ["E501", "E701", "E702", "E731", "I", "UP", "B", "ASYNC"]
 
 [tool.ruff.format]
-exclude = ["src/lunar_api/search/**", "src/lunar_api/loop/**", "tests/search/**", "tests/loop/**", "scripts/loop/**"]
+exclude = ["src/lunar_api/search/**", "tests/search/**"]

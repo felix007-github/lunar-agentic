@@ -13,7 +13,7 @@ from lunar_api.studio.core.errors import ServiceError
 from lunar_api.studio.infrastructure.local_chat import LocalChatStore
 from lunar_api.studio.infrastructure.runs import MAX_SNAPSHOT_BYTES, RunStore, encoded
 from lunar_api.studio.services.chat.service import ChatService
-from lunar_api.studio.services.execution import StudioExecution, deliver_runs
+from lunar_api.studio.services.execution import StudioExecution
 from lunar_api.studio.services.gateway.provider import GatewayProvider
 from tests.studio.fakes import MemoryChatStore, StreamingModel
 
@@ -106,16 +106,6 @@ def test_sixty_four_map_steps_keep_full_event_prefix_and_bounded_schema(tmp_path
     assert complete["artifacts"][0]["metadata"]["appliedTo"] == "editor"
     assert complete["artifacts"][0]["metadata"]["saveStatus"] == "not_recorded"
     assert_wire(complete)
-    previous = []
-    with reopened.transaction() as db:
-        snapshots = [
-            json.loads(row[0])
-            for row in db.execute("SELECT data FROM run_outbox ORDER BY revision")
-        ]
-    for snapshot in snapshots:
-        assert_wire(snapshot)
-        assert snapshot["events"][: len(previous)] == previous
-        previous = snapshot["events"]
 
 
 def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path):
@@ -259,31 +249,15 @@ def test_waiting_restart_and_core_failure_retry_keep_one_decision(tmp_path, deci
     assert_wire(snapshot)
 
 
-def test_transactional_outbox_survives_offline_delivery_then_drains(tmp_path):
-    async def scenario():
-        store = RunStore(tmp_path / "runs.sqlite3")
-        identifier, _ = store.reserve(BODY)
-        store.finish(BODY["requestId"], {"kind": "message", "message": "Done"})
-        original = store.pending()
-        assert len(original) == store.get(identifier)["revision"]
-
-        async def offline(snapshot):
-            raise OSError("Local projection temporarily unavailable")
-
-        await deliver_runs(store, offline)
-        assert store.pending() == original
-        received = []
-
-        async def online(snapshot):
-            received.append(snapshot)
-
-        await deliver_runs(RunStore(store.path), online)
-        assert not store.pending()
-        assert [item["revision"] for item in received] == list(range(1, len(original) + 1))
-        for snapshot in received:
-            assert_wire(snapshot)
-
-    asyncio.run(scenario())
+def test_source_run_journal_no_longer_creates_a_delivery_outbox(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    identifier, _ = store.reserve(BODY)
+    store.finish(BODY["requestId"], {"kind": "message", "message": "Done"})
+    assert RunStore(store.path).get(identifier)["status"] == "completed"
+    with store.transaction() as db:
+        assert (
+            db.execute("SELECT name FROM sqlite_master WHERE name='run_outbox'").fetchone() is None
+        )
 
 
 @pytest.mark.parametrize("outcome,status", [("stopped", "cancelled"), ("error", "failed")])

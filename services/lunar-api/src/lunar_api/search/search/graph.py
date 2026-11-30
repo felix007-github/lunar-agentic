@@ -78,7 +78,7 @@ async def compose_summary(state: SearchState, runtime: Runtime[SearchContext]) -
     raw = None
     started = monotonic()
     if sources:
-        # Chat and replay may amend this list with their exact recorded context.
+        # Chat may amend this list with their exact recorded context.
         # Keep that real model input in the returned state and domain trace.
         raw = await runtime.context.call(messages)
         summary = validate_summary(parse_object(raw))

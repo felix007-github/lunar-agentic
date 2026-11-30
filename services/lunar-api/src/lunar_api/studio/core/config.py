@@ -20,8 +20,6 @@ class Settings(BaseSettings):
     ai_model: str | None = None
     ai_timeout_ms: int = Field(default=60000, ge=1000, le=600000)
     ai_max_retries: int = Field(default=2, ge=0, le=5)
-    evaluation_models: str = ""
-    evaluation_model_revision: str = Field(default="unspecified", min_length=1, max_length=200)
     retrieval_provider: Literal["none", "qdrant"] = "none"
     ai_embedding_provider: Literal["openai-compatible", "model-serving"] = "openai-compatible"
     ai_embedding_endpoint: HttpUrl | None = None

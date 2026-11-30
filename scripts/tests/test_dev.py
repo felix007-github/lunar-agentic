@@ -67,11 +67,8 @@ class PlanTests(unittest.TestCase):
                 )
                 self.assertNotIn("web", [item.name for item in plan])
                 self.assertEqual(sum(item.name == "api" for item in plan), 1)
-            for profile in ("studio", "evaluations"):
-                plan = dev.build_services(
-                    dev.arguments(["--profile", profile]), root, {}
-                )
-                self.assertEqual([item.name for item in plan], ["api", "web"])
+            plan = dev.build_services(dev.arguments(["--profile", "studio"]), root, {})
+            self.assertEqual([item.name for item in plan], ["api", "web"])
 
     def test_custom_ports_propagate_one_api_host_guard_mcp_and_web_proxy(self):
         options = dev.arguments(
@@ -100,7 +97,7 @@ class PlanTests(unittest.TestCase):
             web["VITE_AI_VALIDATION_ENDPOINT"], "/api/ai-editor/validation"
         )
         self.assertEqual(web["VITE_LEGAL_API_URL"], "/api/legal")
-        self.assertEqual(web["VITE_RSI_API_URL"], "/api/rsi")
+        self.assertNotIn("VITE_RSI_API_URL", web)
         self.assertNotIn("LEGAL_SEARCH_PORT", api)
         self.assertNotIn("BACKEND_PORT", api)
         self.assertTrue(

@@ -16,14 +16,13 @@ export async function stopFixtureProcess(child, { force = false } = {}) {
   finally { clearTimeout(timer); }
 }
 
-export async function startLunarApiFixture({ mode = 'studio', origin, port = 0, dataDir, providerUrl, gatewayUrl, toolsUrl, legacyChat = false }) {
+export async function startLunarApiFixture({ mode = 'studio', origin, port = 0, dataDir, providerUrl, toolsUrl, legacyChat = false }) {
   const project = new URL('../../services/lunar-api/', import.meta.url);
   const python = fileURLToPath(new URL(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python', project));
   const directory = dataDir || fileURLToPath(new URL(`../.cache/lunar-api/${randomUUID()}/`, import.meta.url));
   mkdirSync(directory, { recursive: true });
   const args = ['-I', '-B', fileURLToPath(new URL('./fixtures/lunar-api.py', import.meta.url)), '--mode', mode, '--origin', origin, '--data-dir', directory, '--port', String(port)];
   if (providerUrl) args.push('--provider-url', providerUrl);
-  if (gatewayUrl) args.push('--gateway-url', gatewayUrl);
   if (toolsUrl) args.push('--tools-url', toolsUrl);
   if (legacyChat) args.push('--legacy-chat');
   const child = spawn(python, args, { cwd: fileURLToPath(project), env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -16,7 +16,7 @@ from .config import PROJECT_ROOT, ROLES, Settings, repository_root, resolve_path
 
 
 def require_stopped(port: int) -> None:
-    for number in sorted({port, 8000, 8001, 4319, 4321}):
+    for number in sorted({port, 8000, 8001, 4321}):
         with socket.socket() as connection:
             connection.settimeout(0.2)
             if connection.connect_ex(("127.0.0.1", number)) == 0:
@@ -66,7 +66,6 @@ def discover_archives(repository: Path | None) -> dict[str, Path]:
         return {}
     candidates = {
         "demos/from-review/search": repository / "services/legal-search/.data-demo/from-review",
-        "demos/from-review/loop": repository / "services/rsi-memory/.data-demo/from-review",
         "reports/browser-evaluations": repository / "frontend/.cache/evaluations-browser",
     }
     return {name: path for name, path in candidates.items() if path.is_dir()}

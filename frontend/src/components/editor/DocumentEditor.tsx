@@ -264,9 +264,10 @@ export function DocumentEditor({
           ) : null}
         </HtmlEditorPanelBody>
       </div>
+      {/* CodeMirror uses native scrollbars to expose horizontal overflow. */}
       <OverlayScrollbar
         wrapRef={sectionRef}
-        targetSelector=".html-editor__pane--active"
+        targetSelector=".html-editor__pane--active:not(.html-editor__code)"
       />
       <TableToolbar rootRef={sectionRef} state={table} disabled={modeDisabled || editorMode !== 'rich'}
         onCommand={command => void handleTableCommand(command)} />

@@ -9,9 +9,9 @@ export default defineConfig([
   // These migrated pages retain their existing TypeScript/unit/browser baseline.
   globalIgnores([
     'dist',
-    'src/pages/{SearchPage,FlowsPage,RunsPage,EvaluationsPage}.tsx',
-    'src/hooks/useImprovementEligibility.ts',
-    'tests/loop/**',
+    'src/pages/{SearchPage,FlowsPage,RunsPage}.tsx',
+    'tests/search/**',
+    'tests/flows/**',
   ]),
   {
     files: ['**/*.{ts,tsx}'],

@@ -19,7 +19,6 @@ ROLES = {
     "documents": "core-service",
     "studio": "orchestrator",
     "search": "legal-search",
-    "loop": "rsi-memory",
 }
 
 
@@ -46,7 +45,6 @@ class Settings:
         tools_mcp_url: str | None = None,
         studio_config: Mapping | None = None,
         search_config: Mapping | None = None,
-        loop_config: Mapping | None = None,
         env_file: str | Path | None = PROJECT_ROOT / ".env",
         environ: Mapping[str, str] | None = None,
         legacy: bool = True,
@@ -120,7 +118,6 @@ class Settings:
 
         self.studio_config = role_config("studio", studio_config)
         self.search_config = role_config("search", search_config)
-        self.loop_config = role_config("loop", loop_config)
         self.paths = {}
         for role in ROLES:
             override = values.get(role.upper() + "_DATA_DIR") if explicit_data is None else None
@@ -131,7 +128,6 @@ class Settings:
                     "documents": "DATA_DIR",
                     "studio": "DATA_DIR",
                     "search": "LEGAL_DATA_DIR",
-                    "loop": "RSI_DATA_DIR",
                 }[role]
                 previous = resolve_path(
                     old.get(role, {}).get(key)

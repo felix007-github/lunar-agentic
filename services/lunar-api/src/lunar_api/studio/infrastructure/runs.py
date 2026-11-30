@@ -1,4 +1,4 @@
-"""Durable Studio run journal, request cache and transactional delivery outbox."""
+"""Durable Studio run journal, request cache."""
 
 import copy
 import hashlib
@@ -77,9 +77,7 @@ class RunStore:
                 "CREATE TABLE IF NOT EXISTS run_requests (id TEXT PRIMARY KEY,run_id TEXT NOT NULL,"
                 "digest TEXT NOT NULL,request TEXT NOT NULL,mode TEXT NOT NULL,chunk INTEGER,"
                 "status TEXT NOT NULL,response TEXT,error TEXT);"
-                "CREATE TABLE IF NOT EXISTS run_outbox (run_id TEXT NOT NULL,"
-                "revision INTEGER NOT NULL,"
-                "data TEXT NOT NULL,sent INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(run_id,revision));"
+                ""
             )
             db.execute("BEGIN IMMEDIATE")
             yield db
@@ -121,10 +119,6 @@ class RunStore:
         db.execute(
             "UPDATE runs SET snapshot=?,binding=? WHERE id=?",
             (payload, encoded(binding), snapshot["id"]),
-        )
-        db.execute(
-            "INSERT INTO run_outbox(run_id,revision,data) VALUES (?,?,?)",
-            (snapshot["id"], snapshot["revision"], payload),
         )
 
     def _ensure(self, db, document, turn, instruction, request_id=None):
@@ -477,21 +471,3 @@ class RunStore:
                     (error, snapshot["id"]),
                 )
                 self._save(db, snapshot, binding, "run.interrupted")
-
-    def pending(self):
-        if not self.path.exists():
-            return []
-        with self.transaction() as db:
-            return [
-                dict(row)
-                for row in db.execute(
-                    "SELECT run_id,revision,data FROM run_outbox "
-                    "WHERE sent=0 ORDER BY rowid LIMIT 20"
-                )
-            ]
-
-    def delivered(self, identifier, revision):
-        with self.transaction() as db:
-            db.execute(
-                "UPDATE run_outbox SET sent=1 WHERE run_id=? AND revision=?", (identifier, revision)
-            )

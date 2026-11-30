@@ -2,7 +2,6 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   CloseOutlined,
-  ExperimentOutlined,
   FileTextOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -40,15 +39,9 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
     },
     {
       to: "/flows",
-      label: "对话流程 · RSI",
+      label: "对话流程",
       icon: <ApartmentOutlined />,
       active: pathname === "/flows",
-    },
-    {
-      to: "/evaluations",
-      label: "评测",
-      icon: <ExperimentOutlined />,
-      active: pathname === "/evaluations",
     },
   ];
 

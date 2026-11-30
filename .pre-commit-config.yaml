@@ -44,7 +44,7 @@ repos:
     entry: node scripts/pre-commit-eslint.mjs
     language: system
     files: ^frontend/.*\.[cm]?[jt]sx?$
-    exclude: ^frontend/(?:src/pages/(?:SearchPage|FlowsPage|RunsPage|EvaluationsPage)\.tsx$|src/hooks/useImprovementEligibility\.ts$|tests/loop/)
+    exclude: ^frontend/(?:src/pages/(?:SearchPage|FlowsPage|RunsPage)\.tsx$|tests/(?:search|flows)/)
   - id: frontend-app-typecheck
     name: frontend app · typecheck
     entry: pnpm --dir frontend typecheck

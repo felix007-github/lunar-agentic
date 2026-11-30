@@ -9,11 +9,7 @@ export type ReviewRecord = {
 };
 export type BusinessConversation = { id: string; title: string; updatedAt: string; requestIds?: string[] };
 export type ConversationItem = BusinessConversation & { cases: ReviewRecord[]; requestIds: string[]; issueCount: number };
-export type ImprovementRun = {
-  id: string; status: string; createdAt: string; sourceRequestId?: string; sourceReviewId?: string;
-  source?: { requestId?: string; reviewId?: string }; [key: string]: unknown;
-};
-export type FlowState = { business: { online: boolean; conversations: BusinessConversation[] }; runs: ImprovementRun[]; running?: boolean };
+export type FlowState = { business: { online: boolean; conversations: BusinessConversation[] } };
 export type NodeData = {
   caseId?: string; requestId?: string; message?: Message;
   execution?: ExecutionInfo;
@@ -26,5 +22,3 @@ export type FlowGraph = {
   nodes: FlowNode[]; edges: FlowEdge[]; width: number; height: number; note?: string;
   groups?: { id: string; title: string; description: string; y: number }[];
 };
-
-export type Eligibility = { eligible: boolean; running?: boolean; reason: string; runs: ImprovementRun[] };

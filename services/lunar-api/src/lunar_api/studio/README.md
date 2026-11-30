@@ -14,17 +14,9 @@ ChatService 保留轮次锁、上下文预算、提案归属和人工决定幂�
 
 ## 持久化与投影
 
-Studio 数据目录包含 `runs.sqlite3`（运行、请求缓存、outbox）与可选 `retrieval.db`（Embedding 缓存、索引发布）。运行快照和 outbox 同事务提交，再通过可注入的异步 sink 投递到 Loop；失败保留待投递记录，重启后可重试。人工决定先保存 intent，聊天持久成功后终结 Run，同决定可重交、冲突决定返回 409。
+Studio 数据目录包含 `runs.sqlite3`（运行与请求缓存）与可选 `retrieval.db`（Embedding 缓存、索引发布）。快照只保存在本模块，不创建 outbox 或向 RSI 投递。人工决定先保存 intent，聊天持久成功后终结 Run，同决定可重交、冲突决定返回 409。
 
 BM25/向量混合检索和暂存上传保留原能力，可连接外部 Embedding/Qdrant。暂存会话和任务在内存中，服务重启后需要重新上传；向量缓存与发布记录持久化。模块重用 `lunar_gateway` 传输，显式保留 2M UTF-16 限额、complete 的旧空文本/finish 语义及流连接前重试；成功建立流后不重试。
-
-## 固定任务评测
-
-`services.evaluations.LocalExecutor` 给 Loop 提供本地 catalog/execute，直接复用真实 summary pipeline。direct 实际执行一次摘要，map_reduce 执行两块摘要与一次 reduce，修复也按真实 HTTP POST 计数，最坏 3/9 次，传输重试为零，总 deadline 120 秒。
-
-评测只返回摘要与证据，不访问用户文档、不创建用户 Run、不应用提案。模型只能选服务端名单；执行前后校验实现与模型指纹，包含共享 Gateway 源码。缺少真实 usage 时 token 为 null，cost 为 null；原始输出按预算截断并保留长度与 SHA256。
-
-模型配置通过统一入口的 `STUDIO_` 覆盖，例如 `STUDIO_AI_PROVIDER=gateway`、`STUDIO_AI_MODEL`、`STUDIO_EVALUATION_MODELS`。完整配置见 [Lunar API](../../../README.md#配置与数据)。
 
 ## 结构与验证
 

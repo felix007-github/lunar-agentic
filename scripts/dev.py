@@ -26,7 +26,6 @@ PROFILES = {
     "all": ("tools", "api", "web"),
     "studio": ("api", "web"),
     "loop": ("tools", "api", "web"),
-    "evaluations": ("api", "web"),
 }
 PROJECTS = {
     "api": (
@@ -137,7 +136,6 @@ def build_services(
             "VITE_API_URL": "/api",
             "VITE_CORE_API_URL": "/api",
             "VITE_LEGAL_API_URL": "/api/legal",
-            "VITE_RSI_API_URL": "/api/rsi",
             "VITE_AI_EDITOR_ENDPOINT": "/api/ai-editor/chat",
             "VITE_AI_RETRIEVAL_ENDPOINT": "/api/ai-editor/retrieval",
             "VITE_AI_VALIDATION_ENDPOINT": "/api/ai-editor/validation",

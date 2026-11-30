@@ -1,6 +1,6 @@
 # 前端源码目录
 
-源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio、搜索、流程和评测共用这些目录；不再建立 `features/`、`modules/` 或两套应用源码树。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [Loop 专题](../../docs/lunar-loop/README.md)。
+源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio 与法律搜索共用这些目录；不再建立 `features/`、`modules/` 或两套应用源码树。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [搜索与历史资料](../../docs/lunar-loop/README.md)。
 
 | 目录 | 职责 |
 | --- | --- |
@@ -12,7 +12,7 @@
 | [services/](services/README.md) | API 地址、HTTP/SSE 访问、AI 传输和请求编排 |
 | `store/` | Redux 配置、slice、selector 与异步 action |
 | `types/` | 跨文件使用的 TypeScript 类型与接口 |
-| `models/` | 会话、流程、评测与编辑记录的转换、校验和推导 |
+| `models/` | 会话、流程与编辑记录的转换、校验和推导 |
 | `utils/` | 日期、DOM 就绪、Markdown 等辅助函数和库 |
 | `assets/` | 字体等静态资源；全局与页面样式位于 `assets/styles/` |
 | [editor/](editor/README.md) | 本产品的编辑器装配、插件、Schema、源码投影和编辑器测试 |

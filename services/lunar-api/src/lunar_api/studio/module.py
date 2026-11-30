@@ -13,8 +13,7 @@ from .infrastructure.qdrant import QdrantVectorStore
 from .infrastructure.runs import RunStore
 from .infrastructure.storage import RetrievalStorage
 from .services.chat.service import ChatService
-from .services.evaluations import LocalExecutor
-from .services.execution import StudioExecution, deliver_runs
+from .services.execution import StudioExecution
 from .services.gateway.provider import GatewayProvider, UnconfiguredProvider
 from .services.retrieval import HybridRetrieval
 from .services.uploads import UploadManager
@@ -32,7 +31,6 @@ async def resources(
     documents,
     http_client,
     *,
-    snapshot_sink=None,
     provider=None,
     retrieval=None,
     chat_service=None,
@@ -59,26 +57,11 @@ async def resources(
         ),
         chat=chat_service or ChatService(LocalChatStore(documents.store)),
         settings=settings,
-        evaluation_http=http_client,
         retrieval=retrieval,
         uploads=UploadManager(retrieval),
-        executor=LocalExecutor(settings, http_client),
     )
 
-    async def deliver():
-        while True:
-            try:
-                await deliver_runs(runs, snapshot_sink)
-            except Exception:
-                # A transient local database failure must not terminate delivery.
-                pass
-            await asyncio.sleep(3)
-
-    delivery = asyncio.create_task(deliver()) if snapshot_sink is not None else None
     try:
         yield module
     finally:
-        if delivery is not None:
-            delivery.cancel()
-            await asyncio.gather(delivery, return_exceptions=True)
         await module.uploads.close()

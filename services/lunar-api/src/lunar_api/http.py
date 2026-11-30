@@ -27,7 +27,7 @@ def configure_http(
             return JSONResponse({"error": "请通过本地业务服务地址访问。"}, status_code=403)
         unsafe = request.method not in ("GET", "HEAD", "OPTIONS")
         supplied = request.headers.get("origin")
-        protected = request.url.path.startswith(("/api/legal", "/api/rsi"))
+        protected = request.url.path.startswith(("/api/legal", "/api/citations"))
         if unsafe and (
             (supplied is not None and supplied not in allowed)
             or (protected and supplied not in allowed)

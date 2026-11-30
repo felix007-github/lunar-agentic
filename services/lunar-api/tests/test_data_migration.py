@@ -69,7 +69,7 @@ def test_all_roles_publish_verified_files_and_logical_databases_once(sources, tm
     content.mkdir()
     (content / "document.html").write_bytes(b"<html>private-file-content</html>")
     (content / "empty-directory").mkdir()
-    (sources["loop"] / "report.json").write_text('{"test":true}', "utf-8")
+    (sources["search"] / "report.json").write_text('{"test":true}', "utf-8")
     with closing(database(documents / "lunar-agent.db")):
         pass
     before = {name: fingerprint(path) for name, path in sources.items()}
@@ -81,7 +81,7 @@ def test_all_roles_publish_verified_files_and_logical_databases_once(sources, tm
     assert (
         target / "documents/files/document.html"
     ).read_bytes() == b"<html>private-file-content</html>"
-    assert (target / "loop/report.json").read_bytes() == b'{"test":true}'
+    assert (target / "search/report.json").read_bytes() == b'{"test":true}'
     assert json.loads((target / migration.MANIFEST).read_bytes()) == report
     assert "private-row-value" not in json.dumps(report)
     assert "private-file-content" not in json.dumps(report)
@@ -141,7 +141,7 @@ def test_corrupt_candidate_database_refuses_all_four_roles_and_cleans_private_st
     sources, tmp_path
 ):
     (sources["documents"] / "keep.txt").write_text("source-remains", "utf-8")
-    (sources["loop"] / "invalid.db").write_bytes(b"private-invalid-database-value")
+    (sources["search"] / "invalid.db").write_bytes(b"private-invalid-database-value")
     before = {name: fingerprint(path) for name, path in sources.items()}
     with pytest.raises(migration.MigrationError) as failure:
         migration.migrate_data(sources, tmp_path / "data")

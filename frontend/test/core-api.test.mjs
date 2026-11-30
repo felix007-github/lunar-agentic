@@ -24,7 +24,7 @@ test('all deployment modes share one API base without separate service ports', (
 const { resolveApiEndpoint } = await vite.ssrLoadModule('/src/services/api-config.ts');
 test('public namespaces and explicit endpoints remain distinct under one API', () => {
   assert.equal(resolveApiEndpoint('/api/', 'legal/chat'), '/api/legal/chat');
-  assert.equal(resolveApiEndpoint('/api', 'rsi/legal/runs'), '/api/rsi/legal/runs');
+  assert.equal(resolveApiEndpoint('/api', 'ai-editor/runs'), '/api/ai-editor/runs');
   assert.equal(resolveApiEndpoint('/api', 'ai-editor/chat'), '/api/ai-editor/chat');
   assert.equal(resolveApiEndpoint('/api', 'ai-editor/chat', ' https://api.example.test/custom '), 'https://api.example.test/custom');
 });

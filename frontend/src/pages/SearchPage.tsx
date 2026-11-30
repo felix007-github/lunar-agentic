@@ -1,8 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { WtIcon } from '@mache-hangar/components/react';
 import { errorText } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
 import { SearchMessageCard } from '../components/chat/SearchMessageCard';
+import { SearchCitationMessage } from '../components/chat/SearchCitationMessage';
+import { UiButton } from '../components/common/UiButton';
+import { citationsApi } from '../services/citations-api';
 import { streamChat } from '../services/search-stream.mjs';
 import type { ChatState, Conversation, Message } from '../types/search';
 
@@ -15,6 +19,11 @@ export function SearchPage() {
   const [busy, setBusy] = useState(true);
   const [status, setStatus] = useState('正在加载会话…');
   const [sidebar, setSidebar] = useState(false);
+  const [uploading, setUploading] = useState<string>();
+  const [viewing, setViewing] = useState<string>();
+  const [historyRead, setHistoryRead] = useState(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const viewFile = useCallback((id: string) => setViewing(id), []);
   const busyRef = useRef(true);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
@@ -31,7 +40,7 @@ export function SearchPage() {
     const chat = await searchApi.conversation(id, lifetime.current?.signal);
     if (lifetime.current?.signal.aborted) return;
     follow.current = true;
-    setConversation(chat); remember(chat.id); setSidebar(false);
+    setConversation(chat); remember(chat.id); setSidebar(false); setViewing(undefined); setHistoryRead(value => value + 1);
   }
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller;
@@ -42,6 +51,11 @@ export function SearchPage() {
         if (task) {
           setInput(next.tasks.find(item => item.id === task)?.question || '');
           remember(null); setStatus('问题已填入，可以修改后发送。');
+        } else if (params.get('citation')) {
+          const chat = await citationsApi.conversation(params.get('citation')!, controller.signal);
+          await select(chat.id);
+          setState(await searchApi.state(controller.signal));
+          setStatus('已载入文件及其引用标注结果。');
         } else if (params.get('request')) {
           const chat = await searchApi.forRequest(params.get('request')!, lifetime.current?.signal);
           await select(chat.id); setStatus('已载入此请求所在的会话。');
@@ -64,6 +78,16 @@ export function SearchPage() {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [conversation]);
 
+  useEffect(() => {
+    const messages = scroll.current?.querySelector('#messages');
+    if (!messages) return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    });
+    observer.observe(messages);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => { if (!busy) textarea.current?.focus(); }, [busy]);
 
   async function action(work: () => Promise<void>) {
@@ -76,6 +100,7 @@ export function SearchPage() {
   function newChat() {
     if (busyRef.current) return;
     setConversation(undefined); remember(null); setInput(''); setSidebar(false);
+    setViewing(undefined);
     setStatus('直接输入问题，开始新的对话。'); textarea.current?.focus();
   }
   async function streamReply(chat: Conversation, requestId: string, endpoint: string, payload: unknown, instruction?: string) {
@@ -132,26 +157,59 @@ export function SearchPage() {
     });
   }
 
+  async function uploadHtml(file: File) {
+    if (!/\.html?$/i.test(file.name)) { setStatus('请选择 .html 或 .htm 文件。'); return; }
+    if (file.size > 2 * 1024 * 1024) { setStatus('HTML 文件不能超过 2 MB。'); return; }
+    await action(async () => {
+      const signal = lifetime.current?.signal;
+      const chat = conversation || await searchApi.createConversation(signal);
+      remember(chat.id);
+      setConversation(chat);
+      setStatus('正在上传 HTML…');
+      const document = await citationsApi.upload(file, chat.id, input.trim(), signal);
+      if (signal?.aborted) return;
+      setInput(''); setUploading(document.id); follow.current = true;
+      setConversation(await searchApi.conversation(chat.id, signal));
+      try { setState(await searchApi.state(signal)); } catch { /* The uploaded file is already saved. */ }
+      setStatus('正在生成引用标注，结果会显示在这段对话中…');
+      try {
+        await citationsApi.analyze(document.id, document.revision, signal);
+        if (!signal?.aborted) setStatus('标注已生成，可以查看文件或下载 HTML。');
+      } finally {
+        if (!signal?.aborted) {
+          setUploading(undefined);
+          setConversation(await searchApi.conversation(chat.id, signal));
+        }
+      }
+    });
+  }
+
   return <div className="search-page">
     <aside className={'sidebar' + (sidebar ? ' open' : '')} id="sidebar">
       <Link className="brand" to="/search">↻ Loop <span>法律资料对话</span></Link>
-      <button id="new-chat" className="new-chat" disabled={busy} onClick={newChat}>＋ 新建对话</button>
+      <UiButton plain id="new-chat" className="new-chat" disabled={busy} onPress={newChat}><WtIcon slot="before" name="add" size="16px" aria-hidden="true" />新建对话</UiButton>
       <p className="sidebar-label">最近对话</p>
       <nav id="conversations" aria-label="会话列表">{state?.conversations.map(chat =>
-        <button className={'conversation' + (chat.id === currentId ? ' selected' : '')} data-conversation={chat.id} title={chat.title} key={chat.id} disabled={busy} onClick={() => void action(async () => { await select(chat.id); setStatus('已载入会话，历史回复不会重新生成。'); })}>{chat.title}</button>
+        <Link className={'conversation' + (chat.id === currentId ? ' selected' : '')} to={'/search?conversation=' + encodeURIComponent(chat.id)} aria-current={chat.id === currentId ? 'page' : undefined} aria-disabled={busy} tabIndex={busy ? -1 : undefined} data-conversation={chat.id} title={chat.title} key={chat.id} onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void action(async () => { await select(chat.id); setStatus('已载入会话，历史回复不会重新生成。'); });
+        }}>{chat.title}</Link>
       )}</nav>
-      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '● 法律搜索服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link id="console-link" to="/flows">RSI 对话流程 →</Link></div>
+      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '● 法律搜索服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link to="/flows">对话流程 →</Link></div>
     </aside>
     <main>
       <header className="chat-header"><div><h1>法律资料搜索</h1><span>对话、检索、总结与引用</span></div><nav>
-        <button id="history-toggle" className="mobile-only" aria-label="打开会话列表" onClick={() => setSidebar(!sidebar)}>会话</button>
-        <button id="new-chat-mobile" className="mobile-only" disabled={busy} onClick={newChat}>新建</button>
-        <button id="refresh" disabled={busy} onClick={() => void action(async () => { setState(await searchApi.state(lifetime.current?.signal)); if (currentId) await select(currentId); setStatus('已刷新会话，不会重新调用模型。'); })}>刷新</button>
+        <UiButton plain id="history-toggle" className="mobile-only" aria-label="打开会话列表" aria-expanded={sidebar} aria-controls="conversations" onPress={() => setSidebar(!sidebar)}>会话</UiButton>
+        <UiButton plain id="new-chat-mobile" className="mobile-only" disabled={busy} onPress={newChat}>新建</UiButton>
+        <UiButton plain id="refresh" disabled={busy} onPress={() => void action(async () => { setState(await searchApi.state(lifetime.current?.signal)); if (currentId) await select(currentId); setStatus('已刷新会话，不会重新调用模型。'); })}>刷新</UiButton>
       </nav></header>
       <div className="chat-scroll" id="chat-scroll" ref={scroll} onScroll={() => { const element = scroll.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }}>
-        <div id="messages">{conversation?.messages.length ? conversation.messages.map((message, index) => <SearchMessageCard key={message.id || `${index}-${message.role}`} message={message} resumeDisabled={busy || !state?.configured} onResume={message => void resume(message)} />) :
-          <section className="welcome"><p className="eyebrow">LEGAL SEARCH</p><h2>有什么法律检索问题？</h2><p>直接提问，也可以接着上一轮继续追问。<br />我会结合检索到的资料整理总结，并给出引用。</p>
-            <div className="suggestions">{state?.tasks.slice(0, 3).map(task => <button key={task.id} disabled={busy} data-prompt={task.question} onClick={() => { setInput(task.question); textarea.current?.focus(); }}>{task.question}</button>)}</div>
+        <div id="messages">{conversation?.messages.length ? conversation.messages.map((message, index) => message.kind === 'citation_task' && message.citationDocumentId
+          ? <SearchCitationMessage key={`${message.id}-${historyRead}`} id={message.citationDocumentId} filename={message.citationFilename || 'document.html'} uploading={uploading === message.citationDocumentId} viewing={viewing === message.citationDocumentId} onView={viewFile} onClose={() => setViewing(undefined)} />
+          : <SearchMessageCard key={message.id || `${index}-${message.role}`} message={message} resumeDisabled={busy || !state?.configured} onResume={message => void resume(message)} onViewFile={viewFile} />) :
+          <section className="welcome"><p className="eyebrow">LEGAL SEARCH</p><h2>有什么法律检索问题？</h2><p>直接提问，也可以上传 HTML 识别并标记引用。<br />文件、候选引用和最终结果都会保留在对话中。</p>
+            <div className="suggestions">{state?.tasks.slice(0, 3).map(task => <UiButton plain key={task.id} disabled={busy} data-prompt={task.question} onPress={() => { setInput(task.question); textarea.current?.focus(); }}>{task.question}</UiButton>)}</div>
           </section>}
         </div>
       </div>
@@ -159,7 +217,8 @@ export function SearchPage() {
         <form id="chat-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           <label className="sr-only" htmlFor="message">输入你的问题</label>
           <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入你的法律检索问题，也可以继续追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-          <div className="composer-bottom"><span>Enter 发送 · Shift + Enter 换行</span><button id="send" className="primary" type="submit" disabled={busy || !state?.configured || !input.trim()}>发送 ↗</button></div>
+          <input ref={fileInput} type="file" accept=".html,.htm,text/html" aria-label="选择 HTML 文件" className="citation-file-input" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadHtml(file); }} />
+          <div className="composer-bottom"><div className="composer-tools"><UiButton plain id="upload-html" disabled={busy} onPress={() => fileInput.current?.click()}><WtIcon slot="before" name="upload" size="16px" aria-hidden="true" />上传 HTML</UiButton><span className="composer-hint">Enter 发送 · Shift + Enter 换行</span></div><UiButton id="send" disabled={busy || !state?.configured || !input.trim()} onPress={() => void send()}>发送<WtIcon slot="after" name="msg_send" size="16px" aria-hidden="true" /></UiButton></div>
         </form>
         <p className="composer-note">当前使用合成演示资料库；回答会说明依据与资料限制。</p>
       </div>

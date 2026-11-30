@@ -1,5 +1,4 @@
 import App from "../App";
-import LegacyLoopRoute from "./LegacyLoopRoute";
 import { lazy } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
@@ -9,7 +8,7 @@ const DocumentLayout = lazy(() => import("@/layouts/DocumentLayout"));
 const OperationsLayout = lazy(() => import("@/layouts/OperationsLayout"));
 const SearchPage = lazy(() => import("@/pages/SearchPage").then(module => ({ default: module.SearchPage })));
 const FlowsRoute = lazy(() => import("./FlowsRoute"));
-const EvaluationsPage = lazy(() => import("@/pages/EvaluationsPage").then(module => ({ default: module.EvaluationsPage })));
+const CitationsPage = lazy(() => import("@/pages/CitationsPage"));
 
 const router = createBrowserRouter([
   {
@@ -32,10 +31,10 @@ const router = createBrowserRouter([
         children: [
           { path: "/search", element: <SearchPage />, handle: { title: "法律搜索" } },
           { path: "/flows", element: <FlowsRoute />, handle: { title: "对话流程" } },
-          { path: "/evaluations", element: <EvaluationsPage />, handle: { title: "固定任务评测" } },
         ],
       },
-      ...['agent', 'review', 'flow', 'chat', 'memory', 'evolution'].map(path => ({ path: '/' + path, element: <LegacyLoopRoute /> })),
+      { path: "/citations", element: <CitationsPage />, handle: { title: "引用标注" } },
+      { path: "/citations/:id", element: <CitationsPage />, handle: { title: "引用标注" } },
       { path: '*', element: <Navigate replace to="/files-center" /> },
     ],
   },

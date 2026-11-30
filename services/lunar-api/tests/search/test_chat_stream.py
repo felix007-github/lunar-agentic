@@ -1,3 +1,4 @@
+from tests.search import recorded_executions
 import asyncio
 import json
 import unittest
@@ -75,7 +76,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         await iterator.aclose()
         self.assertTrue(closed.is_set());self.assertFalse(lock.locked())
         self.assertEqual(self.repository.conversation(cid)['messages'][-1]['status'],'failed')
-        self.assertIn('正在生成',self.repository.pending()[0]['trace'][0]['output']['raw'])
+        self.assertIn('正在生成',recorded_executions(self.repository)[0]['trace'][0]['output']['raw'])
 
     async def test_invalid_final_output_is_error_and_does_not_save_preview(self):
         async def stream(_messages):

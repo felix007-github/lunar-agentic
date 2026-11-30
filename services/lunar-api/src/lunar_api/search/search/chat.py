@@ -79,7 +79,7 @@ class ChatAgent:
         messages=copy.deepcopy(prepared['messages']) if prepared else plan_messages(message,history)
         trace=copy.deepcopy(prepared['trace']) if prepared else []
         calls=prepared['calls'] if prepared else 0
-        previous=prepared['previousRequestId'] if prepared else next((m.get('requestId') for m in reversed(chat['messages'][:-2]) if m['role']=='assistant' and m.get('status')=='complete'),None)
+        previous=prepared['previousRequestId'] if prepared else next((m['requestId'] for m in reversed(chat['messages'][:-2]) if m['role']=='assistant' and m.get('status')=='complete' and m.get('requestId')),None)
         task=copy.deepcopy(prepared['task']) if prepared else {'id':'chat:'+request_id,'title':message[:32],'question':message,'jurisdiction':'','yearFrom':0,'topic':''}
         created=prepared['createdAt'] if prepared else now()
         model=copy.deepcopy(prepared['model']) if prepared else self.identity()

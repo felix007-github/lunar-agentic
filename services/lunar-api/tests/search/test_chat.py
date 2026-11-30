@@ -1,4 +1,6 @@
+from contextlib import closing
 import json
+from tests.search import recorded_executions
 import unittest
 from uuid import uuid4
 from lunar_api.search.storage.repository import Repository
@@ -18,7 +20,10 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         state=(await self.client.get('/api/legal/state')).json();head=self.repository.head()
         skill={**BASE_SKILL,'id':'legal-skill-chat-test','parentId':head['id'],'model':state['model'],'runtimeVersion':state['runtimeVersion'],
                'steps':[{'tool':'search_documents','bindConstraints':True,'limit':2},{'tool':'open_documents'},{'tool':'compose_summary'}]}
-        self.repository.publish(skill,head,state['model'],'chat-test')
+        # Seed a previously stored skill; runtime RSI publication has been removed.
+        with closing(self.repository.connect()) as db, db:
+            db.execute('INSERT INTO skills VALUES (?,?)',(skill['id'],json.dumps(skill)))
+            db.execute('UPDATE head SET skill_id=?,revision=revision+1 WHERE id=1',(skill['id'],))
 
     async def test_free_question_and_followup_use_real_context_and_current_skill(self):
         await self.use_scoped_skill();cid=await self.create()
@@ -36,6 +41,21 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(second.json()['conversation']['messages']),4)
         self.assertEqual(len(Repository(self.repository.path).conversation(cid)['messages']),4)
         self.assertEqual(len(self.provider.calls),4)
+
+    async def test_html_attachment_preserves_search_context_and_conversation(self):
+        await self.use_scoped_skill();cid=await self.create()
+        first=await self.send(cid,'帮我检索纽约州2024年之后的合同交付资料，附引用。')
+        self.assertEqual(first.status_code,200,first.text)
+        self.repository.attach_citation(cid,'citation-test','sample.html','识别文件引用')
+        self.repository.sync_citation(cid,'citation-test','识别完成，共 2 条候选。')
+        second=await self.send(cid,'把刚才的检索内容再简短一点。')
+        self.assertEqual(second.status_code,200,second.text)
+        self.assertEqual(second.json()['result']['previousRequestId'],first.json()['result']['id'])
+        self.assertEqual(second.json()['result']['task']['jurisdiction'],'纽约州')
+        messages=second.json()['conversation']['messages']
+        self.assertEqual(len(messages),6)
+        self.assertEqual(messages[2]['citationDocumentId'],'citation-test')
+        self.assertEqual(messages[3]['content'],'识别完成，共 2 条候选。')
 
     async def test_other_conversation_does_not_inherit_previous_scope(self):
         first=await self.create();await self.send(first,'纽约州2024年以后的合同交付资料。')
@@ -73,7 +93,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         response=await self.send(cid,'纽约州的合同资料')
         self.assertEqual(response.status_code,502)
         chat=self.repository.conversation(cid);self.assertEqual(chat['messages'][-1]['status'],'failed')
-        pending=self.repository.pending();self.assertEqual(len(pending),1)
+        pending=recorded_executions(self.repository);self.assertEqual(len(pending),1)
         self.assertEqual(pending[0]['traceCoverage'],'partial');self.assertFalse(pending[0]['evaluation']['passed'])
 
     async def test_restart_marks_incomplete_turn_failed_without_model_retry(self):
@@ -89,7 +109,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         response=await self.send(cid,'把刚才的内容再简短一点。')
         self.assertEqual(response.status_code,502)
         self.assertEqual(self.repository.conversation(cid)['messages'][-1]['status'],'failed')
-        self.assertFalse(self.repository.pending()[0]['evaluation']['passed'])
+        self.assertFalse(recorded_executions(self.repository)[0]['evaluation']['passed'])
 
     async def test_summary_failure_keeps_the_actual_model_attempt(self):
         cid=await self.create();complete=self.provider.complete
@@ -99,7 +119,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.provider.complete=bad
         response=await self.send(cid,'纽约州2024年以后合同交付资料。')
         self.assertEqual(response.status_code,502)
-        record=self.repository.pending()[0]
+        record=recorded_executions(self.repository)[0]
         self.assertEqual(record['calls'],2)
         self.assertEqual(record['traceCoverage'],'partial')
         self.assertEqual(record['trace'][-2]['output']['raw'],'invalid summary')

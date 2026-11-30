@@ -1,3 +1,4 @@
+from tests.search import recorded_executions
 import asyncio
 import copy
 import json
@@ -296,7 +297,7 @@ class WorkflowChatTests(unittest.IsolatedAsyncioTestCase):
             'message': '纽约州2024年以后的合同交付资料。',
         })
         self.assertEqual(response.status_code, 502)
-        record = self.repository.pending()[0]
+        record = recorded_executions(self.repository)[0]
         self.assertEqual([step['kind'] for step in record['trace']], [
             'understand_question', 'search_documents', 'open_documents',
             'summary_attempt', 'execution_error',
@@ -349,7 +350,7 @@ class WorkflowChatTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(closed.is_set())
         self.assertFalse(lock.locked())
-        record = self.repository.pending()[0]
+        record = recorded_executions(self.repository)[0]
         self.assertEqual(record['traceCoverage'], 'partial')
         self.assertEqual(record['execution']['engine'], 'langgraph')
         self.assertEqual([step['kind'] for step in record['trace']], [

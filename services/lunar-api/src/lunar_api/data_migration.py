@@ -16,7 +16,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-ROLES = ("documents", "studio", "search", "loop")
+ROLES = ("documents", "studio", "search")
 MANIFEST = "migration-manifest.json"
 SIDECARS = ("-wal", "-shm", "-journal")
 SQLITE_HEADER = b"SQLite format 3\x00"

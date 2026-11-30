@@ -2,11 +2,6 @@ packages:
   - "frontend"
   - "experiments/*/web"
 
-# 本地联调时如需让 app 和适配层共用本地构建的 core，可临时打开下面这段，
-# 并先把 tarball 放到 .tmp/packages/ 下：
-# overrides:
-#   '@mache-hangar/lunar-editor-core': 'file:.tmp/packages/mache-hangar-lunar-editor-core-0.0.2-table.1.tgz'
-
 catalog:
   "@types/jest": "^29.5.14"
   jest: "^29.7.0"
@@ -26,5 +21,5 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@mache-hangar/components@0.1.4'
-  - '@mache-hangar/lunar-editor-core@0.0.2'
-  - '@mache-hangar/lunar-editor-react@0.0.4'
+  - '@mache-hangar/lunar-editor-core@0.0.3'
+  - '@mache-hangar/lunar-editor-react@0.0.5'

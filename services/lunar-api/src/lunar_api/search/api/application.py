@@ -2,7 +2,7 @@ from lunar_api.search.api.chat_stream import chat_response
 import asyncio
 import hashlib
 import json
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from importlib.metadata import version
 
@@ -17,11 +17,10 @@ from lunar_api.search.ai.provider import Provider
 from lunar_api.search.ai import provider as provider_module
 from lunar_api.search.core import protocol as protocol_module
 from lunar_api.search.storage.repository import Repository, now
-from lunar_api.search.search.tools import BASE_SKILL, LABELS, TASKS, skill_markdown, task_for, validate_skill
+from lunar_api.search.search.tools import BASE_SKILL, LABELS, TASKS, skill_markdown, task_for
 from lunar_api.search.search import agent as agent_module, tools as tools_module
 from lunar_api.search.search import graph as graph_module
 from lunar_api.search.search import chat as chat_module, projection as projection_module
-from lunar_api.search.search import replay as replay_module
 from lunar_api.search.search import recovery as recovery_module
 from lunar_api.search.storage import checkpoints as checkpoints_module
 from lunar_api.search.infrastructure import tools_client as tools_client_module
@@ -47,14 +46,13 @@ class SearchRuntime:
 
 
 
-def create_resources(data_dir:Path, *,repository=None,provider=None,tools_client=None,event_sink=None):
+def create_resources(data_dir:Path, *,repository=None,provider=None,tools_client=None):
     directory=Path(data_dir)
     resources=SearchRuntime()
     repository=repository or Repository(directory/'search.sqlite3');provider=provider or Provider()
     tools_client=tools_client or ToolsClient()
     agent=SearchAgent(repository.path.with_name('checkpoints.sqlite3'),tools_client=tools_client)
     lock=asyncio.Lock()
-    resources.event_sink=event_sink
     # Local code identity and remote capability identity are distinct. Bind a
     # fresh manifest to each write; read-only history remains usable offline.
     source=b''.join(Path(module.__file__).read_bytes() for module in (
@@ -67,30 +65,11 @@ def create_resources(data_dir:Path, *,repository=None,provider=None,tools_client
         'langgraph','langgraph-checkpoint','langchain-core','langgraph-checkpoint-sqlite','aiosqlite','mcp',
     )},sort_keys=True).encode()
     local_runtime=hashlib.sha256(source+engine_versions+lunar_gateway.implementation_fingerprint().encode()).hexdigest()[:20]
-    replay_version=hashlib.sha256(Path(replay_module.__file__).read_bytes()).hexdigest()[:20]
-
-    async def deliver():
-        while True:
-            if resources.event_sink is not None:
-                for result in repository.pending():
-                    try:
-                        await resources.event_sink(result)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        # Keep the durable item for the next delivery attempt.
-                        break
-                    repository.delivered(result['id'])
-            await asyncio.sleep(3)
 
     @asynccontextmanager
     async def lifespan():
         repository.interrupt_chat_turns()
-        worker=asyncio.create_task(deliver())
-        try:yield
-        finally:
-            worker.cancel()
-            with suppress(asyncio.CancelledError):await worker
+        yield
 
     app=APIRouter()
     resources.repository=repository
@@ -134,29 +113,27 @@ def create_resources(data_dir:Path, *,repository=None,provider=None,tools_client
         skill=active(bound)
         return {'currentSkill':{**skill,'markdown':skill_markdown(skill)},'publishedSkill':repository.head(),'tasks':[task_for(t['id']) for t in TASKS],
                 'tools':LABELS,'model':identity(provider),'configured':provider.public().get('configured',False),'searches':repository.searches(),'suiteVersion':SUITE_VERSION,
-                'service':'legal-search','running':lock.locked(),'runtimeVersion':bound['runtime'] if bound else None,'replayVersion':replay_version,'conversations':repository.conversations(),
+                'service':'legal-search','running':lock.locked(),'runtimeVersion':bound['runtime'] if bound else None,'conversations':repository.conversations(),
                 'localRuntimeVersion':local_runtime,'catalogFingerprint':bound['manifest']['fingerprint'] if bound else None,
                 'toolService':{'online':bound is not None,'url':tools_client.url,**({'error':error.message} if error else {})},'execution':agent.execution}
 
-    async def execute(task_id,skill,kind,replay=None,bound=None):
+    async def execute(task_id):
         if lock.locked():raise ServiceError(409,'业务 Agent 正在执行另一请求。')
         if not provider.public().get('configured'):raise ServiceError(503,'法律搜索服务尚未配置模型。')
-        bound=bound or await binding()
-        skill=skill or active(bound)
+        bound=await binding()
+        skill=active(bound)
         if lock.locked():raise ServiceError(409,'业务 Agent 正在执行另一请求。')
         async with lock:
             before=identity(provider)
             async def call(messages):
-                if replay:replay_module.preserve_context(replay,messages)
                 return await asyncio.wait_for(provider.complete(messages),90)
-            result=await agent.execute(replay['task'] if replay else task_for(task_id),skill,call,catalog_fingerprint=bound['manifest']['fingerprint']);result['model']=identity(provider)
+            result=await agent.execute(task_for(task_id),skill,call,catalog_fingerprint=bound['manifest']['fingerprint']);result['model']=identity(provider)
             if result['model']!=before:raise ServiceError(409,'模型配置在执行中变化。')
-            if replay:result.update(replayOf=replay['id'],replayVersion=replay_version)
-            result['suiteVersion']=SUITE_VERSION;result['runtimeVersion']=bound['runtime'];result['localRuntimeVersion']=local_runtime;result['createdAt']=now();repository.save_execution(result,kind);return result
+            result['suiteVersion']=SUITE_VERSION;result['runtimeVersion']=bound['runtime'];result['localRuntimeVersion']=local_runtime;result['createdAt']=now();repository.save_execution(result,'public');return result
 
     @app.post('/api/legal/search')
     async def search(request:Request):
-        value=await read_body(request);return await execute(value.get('taskId'),None,'public')
+        value=await read_body(request);return await execute(value.get('taskId'))
 
     @app.get('/api/legal/searches/{identifier}')
     async def search_snapshot(identifier:str):
@@ -220,44 +197,7 @@ def create_resources(data_dir:Path, *,repository=None,provider=None,tools_client
         async with lock:
             return await worker.execute(chat_id,message,request_id,active(bound))
 
-    async def evaluate(value):
-        skill=value.get('skill')
-        if not isinstance(skill,dict) or not isinstance(skill.get('id'),str):raise ServiceError(400,'请提供完整 skill 快照。')
-        validate_skill({k:skill.get(k) for k in ('name','reason','steps')})
-        return await execute(value.get('taskId'),skill,'evaluation')
-
-    async def publish(value):
-        if lock.locked():raise ServiceError(409,'业务任务仍在执行，请稍后发布。')
-        bound=await binding()
-        if lock.locked():raise ServiceError(409,'业务任务仍在执行，请稍后发布。')
-        if value.get('suiteVersion')!=SUITE_VERSION or value.get('runtimeVersion')!=bound['runtime'] or value.get('model')!=identity(provider) or value.get('gatePassed') is not True:
-            raise ServiceError(409,'验证的模型、资料版本或发布门槛不一致。')
-        if value.get('replayVersion') is not None and value['replayVersion']!=replay_version:raise ServiceError(409,'重放实现已变化，拒绝发布旧验证结果。')
-        if not isinstance(value.get('skill'),dict) or not isinstance(value.get('expectedHead'),dict) or not isinstance(value.get('runId'),str):raise ServiceError(400,'发布参数无效。')
-        repository.publish(value['skill'],value['expectedHead'],identity(provider),value['runId']);return await state()
-
-    async def replay(value):
-        source=repository.execution(required_text(value.get('requestId'),'原请求编号',160))
-        replay_module.require_replayable(source)
-        bound=await binding()
-        if source.get('model')!=identity(provider) or source.get('runtimeVersion')!=bound['runtime'] or source.get('suiteVersion')!=SUITE_VERSION:
-            raise ServiceError(409,'原请求的模型、工具或资料版本已变化，请在当前版本重新提问。')
-        if value.get('replayVersion')!=replay_version:raise ServiceError(409,'重放实现已变化，请重新开始验证。')
-        skill=value.get('skill')
-        if not isinstance(skill,dict) or not isinstance(skill.get('id'),str):raise ServiceError(400,'请提供完整 skill 快照。')
-        validate_skill({k:skill.get(k) for k in ('name','reason','steps')})
-        return await execute(None,skill,'evaluation',replay=source,bound=bound)
-
-    async def rollback(value):
-        if lock.locked():raise ServiceError(409,'请等待业务任务结束。')
-        if not isinstance(value.get('skillId'),str) or type(value.get('revision')) is not int:raise ServiceError(400,'回退参数无效。')
-        repository.rollback(value['skillId'],value['revision']);return await state()
-
     resources.state=state
-    resources.evaluate=evaluate
-    resources.replay=replay
-    resources.publish=publish
-    resources.rollback=rollback
     resources.snapshot=search_snapshot
     return resources
 

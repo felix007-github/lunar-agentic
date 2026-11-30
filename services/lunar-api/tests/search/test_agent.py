@@ -1,3 +1,4 @@
+from tests.search import recorded_executions
 import copy
 import json
 import re
@@ -10,7 +11,6 @@ from lunar_api.search.api import create_app
 from lunar_api.search.storage.repository import Repository
 from lunar_api.search.search.tools import BASE_SKILL
 from tests.search.tools_service import ensure_tools
-from tests.search.runtime_peer import RuntimePeer
 
 
 class TestProvider:
@@ -37,17 +37,17 @@ class BusinessTests(unittest.IsolatedAsyncioTestCase):
         self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='http://127.0.0.1:4321',headers={'Origin':'http://127.0.0.1:5100'})
     async def asyncTearDown(self):
         await self.client.aclose();self.assertEqual(self.directory.resolve().parent,self.root.resolve());shutil.rmtree(self.directory)
-    async def test_business_executes_without_rsi_and_persists_outbox(self):
+    async def test_business_executes_and_persists_its_own_records(self):
         result=await self.client.post('/api/legal/search',json={'taskId':'ny-delivery'})
         self.assertEqual(result.status_code,200);data=result.json()
         self.assertEqual(data['skillId'],BASE_SKILL['id']);self.assertEqual(len(self.provider.calls),1)
         self.assertEqual(data['trace'][0]['input']['filters'],{})
-        self.assertEqual(len(Repository(self.repository.path).pending()),1)
-    async def test_private_execution_is_not_http_and_invalid_skill_is_rejected(self):
-        self.assertEqual((await self.client.post('/internal/execute',json={})).status_code,404)
-        async with RuntimePeer(self.app) as peer:
-            value={'taskId':'ny-delivery','skill':{'id':'bad','name':'bad','reason':'bad','steps':[{'tool':'execute_python'}]}}
-            self.assertEqual((await peer.post('/internal/execute',json=value)).status_code,400)
+        self.assertEqual(len(recorded_executions(Repository(self.repository.path))),1)
+    async def test_removed_improvement_ports_are_not_exposed(self):
+        for name in ('execute','publish','replay','rollback'):
+            self.assertEqual((await self.client.post('/internal/'+name,json={})).status_code,404)
+        for name in ('evaluate','publish','replay','rollback','event_sink'):
+            self.assertFalse(hasattr(self.app.state.search,name))
         self.assertEqual(self.provider.calls,[])
 
     async def test_business_frontend_origin_and_readonly_request_snapshot(self):

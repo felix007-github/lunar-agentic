@@ -17,6 +17,3 @@ class CustomBuildHook(BuildHookInterface):
             runs = source.parent / "agent-run-v1"
             if runs.is_dir():
                 build_data["force_include"][str(runs)] = "contracts/agent-run-v1"
-            evaluations = source.parent / "agent-evaluation-v1"
-            if evaluations.is_dir():
-                build_data["force_include"][str(evaluations)] = "contracts/agent-evaluation-v1"

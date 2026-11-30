@@ -13,6 +13,10 @@ if (hitDirectory) mkdirSync(hitDirectory, { recursive: true });
 let saved =
   '<!doctype html><html><head><title>Table test</title></head><body><p id="before">Before table</p><table id="sample" data-keep="yes"><tbody><tr><td id="a">A</td><td id="b">B</td></tr><tr><td id="c">C</td><td id="d">D</td></tr></tbody></table><p id="after">After table</p></body></html>';
 saved = saved.replace(
+  '<table id="sample"',
+  Array.from({ length: 7 }, (_, index) => `<p>Before table ${index + 1}</p>`).join("") + '<table id="sample"',
+);
+saved = saved.replace(
   "</body>",
   Array.from(
     { length: 35 },
@@ -108,35 +112,18 @@ try {
   };
   const chooseMenu = async (toolbarLabel, entryLabel) => {
     await click(toolbarLabel);
-    await page.waitForSelector(
-      ".lunar-table-popover.ant-dropdown:not(.ant-dropdown-hidden)",
-    );
-    await page.waitForFunction(
-      (label) =>
-        [
-          ...document.querySelectorAll(
-            ".lunar-table-popover.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item",
-          ),
-        ].some(
-          (item) =>
-            item.textContent.trim() === label &&
-            item.getAttribute("aria-disabled") !== "true",
-        ),
+    const item = await page.waitForFunction(
+      (label) => [...document.querySelectorAll(
+        '.lunar-table-popover[role="menu"] [role^="menuitem"]:not(:disabled)',
+      )].find(button => button.textContent.trim() === label),
       {},
       entryLabel,
     );
-    const menuId = await page.evaluate((label) => {
-      const item = [
-        ...document.querySelectorAll(
-          ".lunar-table-popover.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item",
-        ),
-      ].find((el) => el.textContent.trim() === label);
-      if (!item || item.getAttribute("aria-disabled") === "true")
-        throw new Error("Unavailable menu item: " + label);
-      return item.getAttribute("data-menu-id");
-    }, entryLabel);
-    assert.ok(menuId, "Menu item needs a stable pointer target");
-    await page.locator(`[data-menu-id="${menuId}"]`).click();
+    try {
+      await item.asElement().click();
+    } finally {
+      await item.dispose();
+    }
   };
   const dragCells = async (first, last) => {
     const point = (selector) =>
@@ -325,13 +312,9 @@ try {
       ),
     ].every((icon) => icon.querySelector("svg")),
   );
-  await page.hover('[aria-label="Columns"]');
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll('[role="tooltip"]')].some(
-      (tooltip) =>
-        tooltip.textContent === "Columns" &&
-        tooltip.getBoundingClientRect().width > 0,
-    ),
+  assert.equal(
+    await page.$eval('button[aria-label="Columns"]', button => button.title),
+    "Columns",
   );
   await page.keyboard.down("Alt");
   await page.keyboard.press("F10");
@@ -369,13 +352,42 @@ try {
         /auto|scroll/.test(getComputedStyle(element).overflowY)
       ) {
         window.tableTestScroller = element;
-        element.scrollTop = element.scrollHeight;
         return;
       }
     }
     throw new Error("Scrollable editor viewport not found");
   });
+  await click("Columns");
+  const columnsMenu = '.lunar-table-popover[role="menu"][aria-label="Columns"]';
+  await page.waitForSelector(columnsMenu, { visible: true });
+  const columnPositions = menuSelector => {
+    const button = document.querySelector('button[aria-label="Columns"]')?.getBoundingClientRect();
+    const menu = document.querySelector(menuSelector)?.getBoundingClientRect();
+    if (!button || !menu) return null;
+    return { top: button.top, gap: menu.top - button.bottom, offset: menu.left - button.left };
+  };
+  for (const delta of [64, -36]) {
+    const before = await page.evaluate(columnPositions, columnsMenu);
+    assert.ok(before, "Column menu must stay open during scrolling");
+    await page.evaluate(amount => { window.tableTestScroller.scrollTop += amount; }, delta);
+    await page.waitForFunction(
+      (menuSelector, previous) => {
+        const button = document.querySelector('button[aria-label="Columns"]')?.getBoundingClientRect();
+        const menu = document.querySelector(menuSelector)?.getBoundingClientRect();
+        return button && menu && Math.abs(button.top - previous.top) > 15
+          && Math.abs(menu.top - button.bottom - previous.gap) < 2
+          && Math.abs(menu.left - button.left - previous.offset) < 2;
+      },
+      { timeout: 5000 },
+      columnsMenu,
+      before,
+    );
+  }
+  await page.evaluate(() => {
+    window.tableTestScroller.scrollTop = window.tableTestScroller.scrollHeight;
+  });
   await page.waitForSelector(".lunar-table-toolbar", { hidden: true });
+  await page.waitForSelector(columnsMenu, { hidden: true });
   await page.evaluate(() => {
     window.tableTestScroller.scrollTop = 0;
   });
@@ -414,16 +426,17 @@ try {
     ),
     /Drag across cells/,
   );
+  const cellMenu = '.lunar-table-popover[role="menu"][aria-label="Merge and split cells"]';
   assert.equal(
-    await page.$eval(".lunar-table-cell-menu", (element) =>
+    await page.$eval(cellMenu, (element) =>
       [...element.querySelectorAll('[role="menuitem"]')]
         .find((item) => item.textContent === "Merge cells")
-        .getAttribute("aria-disabled"),
+        .disabled,
     ),
-    "true",
+    true,
   );
   await click("Merge and split cells");
-  await page.waitForSelector(".lunar-table-cell-menu", { hidden: true });
+  await page.waitForSelector(cellMenu, { hidden: true });
   await page.click(".ProseMirror #a p");
   if (process.env.TABLE_EDITOR_SCREENSHOT)
     await page.screenshot({
@@ -528,7 +541,7 @@ try {
   await page.waitForFunction(
     () =>
       document.querySelectorAll(
-        ".lunar-table-popover.ant-popover:not(.ant-popover-hidden)",
+        '.lunar-table-popover[role="dialog"]',
       ).length === 1,
   );
   await click("50%");

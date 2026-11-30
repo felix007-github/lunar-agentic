@@ -1,4 +1,4 @@
-"""SQLite-backed graph state, separate from business results and the outbox."""
+"""SQLite-backed graph state, separate from business result storage."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path

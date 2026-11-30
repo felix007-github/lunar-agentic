@@ -18,27 +18,21 @@ const vite = await createServer({
     VITE_API_URL: '/api', VITE_CORE_API_URL: '/api',
     VITE_AI_EDITOR_ENDPOINT: '/api/ai-editor/chat',
     VITE_AI_RETRIEVAL_ENDPOINT: '/api/ai-editor/retrieval',
-    VITE_LEGAL_API_URL: '/api/legal', VITE_RSI_API_URL: '/api/rsi',
+    VITE_LEGAL_API_URL: '/api/legal',
   }).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
 });
 const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [];
 const routes = [
   ['/files-center', '.files-center-container'], ['/search', '.search-page'],
-  ['/flows', '.flows-page'], ['/evaluations', '.evaluations-page'],
+  ['/flows', '.flows-page'],
 ];
-const catalog = {
-  schemaVersion: 'agent-evaluation/v1', datasets: [],
-  evaluator: { version: 'navigation-fixture', fingerprint: 'a'.repeat(64) },
-  executor: { online: false, error: '只读导航测试，未配置模型。' },
-  limits: { maxCalls: 160, maxRepetitions: 3, maxPromptChars: 1600 },
-  defaults: { datasetId: '', baseline: { modelId: '', prompt: '', strategyId: 'direct' }, candidate: { modelId: '', prompt: '', strategyId: 'direct' }, repetitions: 1 },
-};
 const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
+const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}</body></html>`;
 let browser, page;
 try {
   await vite.listen();
   const origin = new URL(vite.resolvedUrls.local[0]).origin;
-  browser = await puppeteer.launch({ headless: 'shell', timeout: 120_000 });
+  browser = await puppeteer.launch({ headless: 'shell', ignoreDefaultArgs: ['--hide-scrollbars'], timeout: 120_000 });
   page = await browser.newPage();
   page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(120_000);
@@ -61,12 +55,10 @@ try {
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
         ['/api/ai-editor/runs', { items: [] }],
         ['/api/legal/state', { configured: false, conversations: [], tasks: [] }],
-        ['/api/rsi/legal', { business: { online: true, conversations: [] }, runs: [], running: false }],
-        ['/api/rsi/review', { cases: [] }],
-        ['/api/rsi/evaluations/catalog', catalog],
-        ['/api/rsi/evaluations/runs', { items: [] }],
+        ['/api/flows/state', { business: { online: true, conversations: [] } }],
+        ['/api/flows/records', { cases: [] }],
       ]).get(url.pathname);
-      if (url.pathname === '/api/files/navigation-html/download') return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><html><body><p id="navigation-paragraph">Navigation preserves this editor.</p></body></html>' });
+      if (url.pathname === '/api/files/navigation-html/download') return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: sourceHtml });
       if (body !== undefined) return json(body);
       unexpected.push(requests.at(-1)); return json({ error: 'Unexpected navigation fixture request.' }, 500);
     }
@@ -105,8 +97,15 @@ try {
     }
   }
 
-  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  for (const removed of ['/memory', '/evolution', '/agent']) {
+    await page.goto(origin + removed, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.files-center-container');
+    assert.equal(new URL(page.url()).pathname, '/files-center');
+    assert.equal(await page.$eval('.app-navigation a[href="/flows"]', element => element.textContent.trim()), '对话流程');
+  }
+  await page.goto(origin + '/evaluations', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.files-center-container');
+  assert.equal(new URL(page.url()).pathname, '/files-center', 'The removed evaluation route falls back to the file center');
   await page.evaluate(() => { window.__platformNavigationMarker = 'same-react-document'; window.__navigationContent = document.querySelector('.files-center-container'); });
   await sidebarWidth(200);
   assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), routes.map(([href]) => href));
@@ -176,11 +175,11 @@ try {
   await drawerBelowNavigation();
   assert.equal(await page.$eval('.search-page textarea', element => element.value), '保留尚未发送的问题', 'Opening the mobile panel must retain the page state');
   await page.screenshot({ path: directory + 'navigation-mobile-open.png', fullPage: true, waitForFonts: false });
-  await page.focus('.app-navigation a[href="/flows"]'); await page.keyboard.press('Escape');
+  await page.focus('.app-navigation a[href="/search"]'); await page.keyboard.press('Escape');
   await page.waitForSelector(open, { visible: true }); await page.waitForSelector('#platform-navigation', { hidden: true });
   assert.equal(await page.$eval(open, element => element === document.activeElement), true, 'Escape returns focus to the navigation toggle');
   await page.click(open); await page.click(close); await page.waitForSelector('#platform-navigation', { hidden: true });
-  for (const [href, selector] of [routes[2], routes[3], routes[0]]) await navigate(href, selector, true);
+  for (const [href, selector] of [...routes.slice(1).reverse(), routes[0]]) await navigate(href, selector, true);
   await page.screenshot({ path: directory + 'navigation-mobile.png', fullPage: true, waitForFonts: false });
 
   const preferenceKey = 'lunar-agent-navigation-collapsed-v1';
@@ -236,6 +235,61 @@ try {
     await noOverflow(target);
   }
   await editorWithoutPlatformNavigation();
+  const changeEditorView = async (label, selector) => {
+    await page.evaluate(value => {
+      const tab = [...document.querySelectorAll('.wt-tab-bar-item')].find(item => item.textContent.trim() === value);
+      if (!tab) throw new Error(`Missing editor view: ${value}`);
+      tab.click();
+    }, label);
+    await page.waitForSelector(selector, { visible: true });
+    await page.waitForSelector('#document-editor-view-tabs[aria-busy="false"]');
+  };
+  const rawScroller = '.html-editor__code.html-editor__pane--active .cm-scroller';
+  await changeEditorView('Raw Editor', rawScroller);
+  await page.waitForFunction(selector => {
+    const scroller = document.querySelector(selector);
+    return scroller.scrollWidth > scroller.clientWidth + 200;
+  }, {}, rawScroller);
+  const scrollbar = await page.$eval(rawScroller, scroller => {
+    const { offsetHeight, clientHeight, clientWidth, scrollWidth } = scroller;
+    const box = scroller.getBoundingClientRect();
+    const height = offsetHeight - clientHeight;
+    return { height, x: box.left + clientWidth ** 2 / scrollWidth / 2, y: box.bottom - height / 2 };
+  });
+  assert.ok(scrollbar.height > 0, 'The wide source line needs a visible native horizontal scrollbar');
+  await page.mouse.move(scrollbar.x, scrollbar.y);
+  await page.mouse.down();
+  await page.mouse.move(scrollbar.x + 100, scrollbar.y, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(selector => document.querySelector(selector).scrollLeft > 50, {}, rawScroller);
+  const readLongSourceLine = () => page.$$eval(`${rawScroller} .cm-line`, lines => {
+    const line = lines.find(element => element.textContent.includes('long-value-'));
+    return line && { text: line.textContent, height: line.getBoundingClientRect().height };
+  });
+  const sourceLine = await readLongSourceLine();
+  assert.ok(sourceLine, 'The original long HTML line must be rendered');
+  await page.focus(`${rawScroller} .cm-content`);
+  const toggleWordWrap = async () => {
+    await page.keyboard.down('Alt');
+    await page.keyboard.press('z');
+    await page.keyboard.up('Alt');
+  };
+  await toggleWordWrap();
+  await page.waitForFunction(selector => {
+    const scroller = document.querySelector(selector);
+    return scroller.scrollWidth <= scroller.clientWidth + 1;
+  }, {}, rawScroller);
+  const wrappedSourceLine = await readLongSourceLine();
+  assert.ok(wrappedSourceLine.height > sourceLine.height * 2, 'Alt+Z wraps the long line visually');
+  assert.equal(wrappedSourceLine.text, sourceLine.text, 'Word wrap must not insert newlines in the HTML');
+  await toggleWordWrap();
+  await page.waitForFunction(selector => {
+    const scroller = document.querySelector(selector);
+    return scroller.scrollWidth > scroller.clientWidth + 200 && scroller.offsetHeight > scroller.clientHeight;
+  }, {}, rawScroller);
+  assert.deepEqual(await readLongSourceLine(), sourceLine, 'Alt+Z restores the single-line display and scrollbar');
+  await noOverflow();
+  await changeEditorView('Rich Text Editor', '.html-editor__lunar.html-editor__pane--active .ProseMirror.app-overlay-scrollbar-native-hidden');
   const assistantWidth = () => page.$eval('.document-assistant', element => element.getBoundingClientRect().width);
   async function rightAssistant() {
     const geometry = await page.evaluate(() => {
@@ -436,7 +490,7 @@ try {
   await storagePage.close();
   assert.deepEqual(writes, [], 'Pure navigation must not request models or mutate business data');
   assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
-  console.log(`App navigation passed: four SPA routes and navigation preferences, full-width editor without global desktop/mobile navigation, real script-opened editor Cancel/Close with parent tab and preference preserved, right-hand assistant drag/keyboard/width persistence and window clamp, mobile editor-first layout, zero model or write requests. Screenshots: ${directory}`);
+  console.log(`App navigation passed: three platform links, removed route fallback, navigation preferences, full-width editor, real editor Cancel/Close, responsive assistant layout, and zero model or write requests. Screenshots: ${directory}`);
 } catch (error) {
   if (page) await page.screenshot({ path: directory + 'failure.png', fullPage: true, waitForFonts: false }).catch(() => {});
   writeFileSync(directory + 'diagnostics.json', JSON.stringify({ errors, writes, unexpected, requests, requestFailures, assistantWidths, headerGeometries }, null, 2));

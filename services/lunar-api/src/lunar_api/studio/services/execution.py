@@ -1,13 +1,9 @@
 """Studio lifecycle tracking around the existing, real workflow."""
 
 import asyncio
-import json
-import logging
 
 from ..core.errors import ServiceError
 from .chat.workflow import run_chat
-
-logger = logging.getLogger(__name__)
 
 
 class StudioExecution:
@@ -59,16 +55,3 @@ class StudioExecution:
         if latest:
             result["runId"] = latest
         return result
-
-
-async def deliver_runs(store, snapshot_sink):
-    """One bounded delivery attempt; snapshots are durable until acknowledged."""
-    if snapshot_sink is None:
-        return
-    for item in store.pending():
-        try:
-            await snapshot_sink(json.loads(item["data"]))
-        except Exception:
-            logger.warning("Run snapshot projection is unavailable; retaining the durable outbox.")
-            return
-        store.delivered(item["run_id"], item["revision"])

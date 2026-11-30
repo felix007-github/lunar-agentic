@@ -1,3 +1,4 @@
+from tests.search import recorded_executions
 import copy
 import json
 import shutil
@@ -76,7 +77,7 @@ class RunStorageTests(unittest.TestCase):
         self.assertTrue(run['reason'])
         self.assertEqual(reopened.conversation(chat_id)['messages'][-1]['status'], 'interrupted')
         self.assertEqual(reopened.conversation(legacy_chat['id'])['messages'][-1]['status'], 'failed')
-        self.assertEqual(reopened.pending(), [])
+        self.assertEqual(recorded_executions(reopened), [])
         for identifier in (request_id, legacy_id):
             with self.subTest(identifier=identifier), self.assertRaises(ServiceError) as raised:
                 reopened.execution(identifier)
@@ -109,7 +110,7 @@ class RunStorageTests(unittest.TestCase):
         self.assertEqual(len(chat['messages']), 2)
         self.assertEqual(chat['messages'][-1]['id'], 'assistant:' + request_id)
         self.assertEqual(chat['messages'][-1]['status'], 'pending')
-        self.assertEqual(self.repository.pending(), [])
+        self.assertEqual(recorded_executions(self.repository), [])
 
     def test_changed_versions_and_later_messages_block_resume_without_mutating_run(self):
         chat_id, request_id, snapshot = self.prepare()
@@ -145,7 +146,7 @@ class RunStorageTests(unittest.TestCase):
             with self.subTest(failed=failed):
                 chat_id, request_id, snapshot = self.prepare()
                 result = self.result(request_id, snapshot, failed=failed)
-                pending_before = len(self.repository.pending())
+                pending_before = len(recorded_executions(self.repository))
                 committed = self.repository.finish_turn(chat_id, result, failed=failed)
                 expected = copy.deepcopy(self.repository.execution(request_id))
                 reloaded = Repository(self.repository.path)
@@ -153,7 +154,7 @@ class RunStorageTests(unittest.TestCase):
                 retry.pop('executionKind')
                 self.assertEqual(reloaded.finish_turn(chat_id, retry, failed=failed), committed)
                 self.assertEqual(reloaded.finish_turn(chat_id, copy.deepcopy(result), failed=failed), committed)
-                self.assertEqual(len(reloaded.pending()), pending_before + 1)
+                self.assertEqual(len(recorded_executions(reloaded)), pending_before + 1)
                 self.assertEqual(reloaded.run(request_id)['status'], 'failed' if failed else 'complete')
                 for changed, changed_failed in (({**result, 'text': '另一个结果。'}, failed), (result, not failed)):
                     with self.assertRaises(ServiceError) as raised:
@@ -161,26 +162,26 @@ class RunStorageTests(unittest.TestCase):
                     self.assertEqual(raised.exception.status, 409)
                 self.assertEqual(reloaded.execution(request_id), expected)
                 self.assertEqual(reloaded.conversation(chat_id), committed)
-                self.assertEqual(len(reloaded.pending()), pending_before + 1)
+                self.assertEqual(len(recorded_executions(reloaded)), pending_before + 1)
 
-    def test_failure_during_outbox_insert_rolls_back_every_part_of_terminal_commit(self):
+    def test_failure_during_execution_insert_rolls_back_every_part_of_terminal_commit(self):
         chat_id, request_id, snapshot = self.prepare()
         before = self.repository.run(request_id)
         with closing(sqlite3.connect(self.repository.path)) as db, db:
-            db.execute("CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'test interrupted commit'); END")
+            db.execute("CREATE TRIGGER reject_execution BEFORE INSERT ON executions BEGIN SELECT RAISE(ABORT, 'test interrupted commit'); END")
         with self.assertRaises(sqlite3.IntegrityError):
             self.repository.finish_turn(chat_id, self.result(request_id, snapshot))
         self.assertEqual(self.repository.run(request_id), before)
         self.assertEqual(self.repository.conversation(chat_id)['messages'][-1]['status'], 'pending')
-        self.assertEqual(self.repository.pending(), [])
+        self.assertEqual(recorded_executions(self.repository), [])
         with self.assertRaises(ServiceError) as raised:
             self.repository.execution(request_id)
         self.assertEqual(raised.exception.status, 404)
         with closing(sqlite3.connect(self.repository.path)) as db, db:
-            db.execute('DROP TRIGGER reject_outbox')
+            db.execute('DROP TRIGGER reject_execution')
         self.repository.finish_turn(chat_id, self.result(request_id, snapshot))
         self.assertEqual(self.repository.run(request_id)['status'], 'complete')
-        self.assertEqual(len(self.repository.pending()), 1)
+        self.assertEqual(len(recorded_executions(self.repository)), 1)
 
     def test_call_accounting_and_stage_updates_apply_only_to_running_run(self):
         chat_id, request_id, snapshot = self.prepare()
@@ -188,7 +189,7 @@ class RunStorageTests(unittest.TestCase):
         self.assertTrue(self.repository.save_run_stage(request_id, {'id': 'summary', 'text': '正在生成总结。'}))
         self.repository.interrupt_run(request_id, '结果提交中断，可手动继续。')
         self.assertEqual(self.repository.run(request_id)['snapshot']['calls'], 2)
-        self.assertEqual(self.repository.pending(), [])
+        self.assertEqual(recorded_executions(self.repository), [])
         self.assertFalse(self.repository.save_run_stage(request_id, {'id': 'late', 'text': '过期回调。'}))
         with self.assertRaises(ServiceError) as raised:
             self.repository.record_run_call(request_id)
@@ -215,4 +216,4 @@ class RunStorageTests(unittest.TestCase):
             self.claim(self.repository, request_id, snapshot)
         self.assertEqual(raised.exception.status, 409)
         self.repository.finish_turn(chat_id, copy.deepcopy(result), failed=True)
-        self.assertEqual(len(self.repository.pending()), 1)
+        self.assertEqual(len(recorded_executions(self.repository)), 1)

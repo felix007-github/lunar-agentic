@@ -1,4 +1,4 @@
-"""Search application entry point shared by chat, fixed tasks and replay."""
+"""Search application entry point shared by chat and fixed tasks."""
 
 import copy
 from pathlib import Path

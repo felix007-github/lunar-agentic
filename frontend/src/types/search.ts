@@ -7,6 +7,7 @@ export type ChatRun = {
 export type Message = {
   id?: string; role: string; content: string; status?: string; requestId?: string;
   kind?: string; stage?: string; skillId?: string;
+  citationDocumentId?: string; citationFilename?: string;
   run?: ChatRun;
   summary?: { conclusion: string; points: { text: string; citationIds: string[] }[]; limitations: string };
   sources?: { id: string; title: string; jurisdiction: string; year: number; text: string }[];
