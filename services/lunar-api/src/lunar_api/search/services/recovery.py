@@ -1,9 +1,11 @@
 """Read-only recovery views; resuming a task always requires an explicit command."""
 
+from lunar_api.common.blocking import run_blocking
+
 import copy
 
-from lunar_api.search.core.protocol import ServiceError
-from lunar_api.search.search.graph import GRAPH_VERSION
+from lunar_api.common.errors import ServiceError
+from lunar_api.search.services.graph import GRAPH_VERSION
 
 
 class ChatRecovery:
@@ -16,7 +18,7 @@ class ChatRecovery:
         self.tools_error = tools_error
 
     async def status(self, request_id):
-        run = self.repository.run(request_id)
+        run = await run_blocking(self.repository.run, request_id)
         snapshot = run["snapshot"]
         resumable = run["status"] == "interrupted"
         reason = run.get("reason")
@@ -28,7 +30,7 @@ class ChatRecovery:
             resumable, reason = False, self.tools_error
         if resumable and any(snapshot.get(key) != value for key, value in expected.items()):
             resumable, reason = False, "模型或执行版本已变化，请重新提问。"
-        chat = self.repository.conversation(run["conversationId"])
+        chat = await run_blocking(self.repository.conversation, run["conversationId"])
         if resumable and (not chat["messages"] or chat["messages"][-1].get("requestId") != request_id):
             resumable, reason = False, "会话已有后续消息，请重新提问。"
         if resumable and self.agent.checkpoint_path is None:

@@ -1,3 +1,1 @@
-from lunar_api.search.api.application import create_app
-
-__all__ = ['create_app']
+"""Search HTTP routes and streaming responses."""

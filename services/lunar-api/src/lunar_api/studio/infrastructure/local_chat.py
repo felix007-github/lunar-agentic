@@ -1,11 +1,10 @@
 """Async document-chat adapter; synchronous storage always runs off the event loop."""
 
-import asyncio
 import sqlite3
 
-import anyio
 from pydantic import ValidationError
 
+from ...common.blocking import run_blocking
 from ...documents.schemas.chat_messages import ChatMessageWrite
 from ...documents.storage import ReviewCaseNotFound
 from ..core.errors import ServiceError
@@ -17,15 +16,8 @@ class LocalChatStore:
         self.store = store
 
     async def call(self, operation, *args, **kwargs):
-        worker = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
         try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            # Cancelling to_thread cannot stop SQLite. Keep the caller's turn
-            # lock until its write actually exits, then preserve cancellation.
-            with anyio.CancelScope(shield=True):
-                await asyncio.gather(worker, return_exceptions=True)
-            raise
+            return await run_blocking(operation, *args, **kwargs)
         except ReviewCaseNotFound:
             raise ServiceError(404, "chat-storage-unavailable", "文档不存在。") from None
         except (sqlite3.Error, OSError, ValueError):

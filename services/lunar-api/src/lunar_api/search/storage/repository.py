@@ -1,10 +1,10 @@
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
-from lunar_api.search.core.protocol import ServiceError
-from lunar_api.search.search.tools import BASE_SKILL
+from lunar_api.common.errors import ServiceError
+from lunar_api.search.services.tools import BASE_SKILL
 
 
 def now():return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
@@ -26,6 +26,15 @@ class Repository:
             db.execute('INSERT OR IGNORE INTO skills VALUES (?,?)',(BASE_SKILL['id'],encode(BASE_SKILL)))
             db.execute('INSERT OR IGNORE INTO head VALUES (1,?,0)',(BASE_SKILL['id'],))
     def connect(self):return sqlite3.connect(self.path,timeout=5)
+
+    @contextmanager
+    def transaction(self, connection=None):
+        if connection is not None:
+            yield connection
+            return
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            yield db
     def head(self):
         with closing(self.connect()) as db:
             identifier,revision=db.execute('SELECT skill_id,revision FROM head WHERE id=1').fetchone()
@@ -52,7 +61,8 @@ class Repository:
         if not row:raise ServiceError(404,'会话不存在。')
         return json.loads(row[0])
 
-    def conversation(self,identifier):
+    def conversation(self,identifier,*,connection=None):
+        if connection is not None:return self._conversation(connection,identifier)
         with closing(self.connect()) as db:return self._conversation(db,identifier)
 
     def conversations(self):
@@ -72,11 +82,33 @@ class Repository:
             db.execute('INSERT INTO conversations VALUES (?,?,?,?)',(chat['id'],chat['createdAt'],chat['updatedAt'],encode(chat)))
         return chat
 
-    def attach_citation(self, chat_id, document_id, filename, instruction=''):
-        """Persist an HTML attachment and its result in ordinary chat history."""
-        from uuid import uuid4
+    def rename_conversation(self, identifier, title):
         with closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            chat = self._conversation(db, identifier)
+            chat.update(title=title, titleEdited=True, updatedAt=now())
+            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',
+                       (chat['updatedAt'], encode(chat), identifier))
+            return chat
+
+    def delete_conversation(self, identifier, *, connection=None):
+        with self.transaction(connection) as db:
+            self._conversation(db, identifier)
+            if db.execute("SELECT 1 FROM chat_turns t LEFT JOIN chat_runs r ON r.id=t.id "
+                          "WHERE t.conversation_id=? AND t.status='pending' "
+                          "AND (r.id IS NULL OR r.status!='interrupted')",
+                          (identifier,)).fetchone():
+                raise ServiceError(409, '请等待当前对话执行完成后再删除。')
+            # Remove saved results too, otherwise legacy migration recreates the chat.
+            db.execute('DELETE FROM executions WHERE id IN (SELECT id FROM chat_turns WHERE conversation_id=?)', (identifier,))
+            db.execute('DELETE FROM chat_runs WHERE conversation_id=?', (identifier,))
+            db.execute('DELETE FROM chat_turns WHERE conversation_id=?', (identifier,))
+            db.execute('DELETE FROM conversations WHERE id=?', (identifier,))
+
+    def attach_citation(self, chat_id, document_id, filename, instruction='', *, connection=None):
+        """Persist an HTML attachment and its result in ordinary chat history."""
+        from uuid import uuid4
+        with self.transaction(connection) as db:
             if chat_id:
                 chat = self._conversation(db, chat_id)
             else:
@@ -86,8 +118,6 @@ class Repository:
                 db.execute('INSERT INTO conversations VALUES (?,?,?,?)', (chat['id'], chat['createdAt'], chat['updatedAt'], encode(chat)))
             if any(m.get('citationDocumentId') == document_id for m in chat['messages']):
                 return chat
-            if len(chat['messages']) > 98:
-                raise ServiceError(400, '当前会话已达 100 条消息，请新建对话。')
             if any(m.get('status') in {'pending', 'interrupted'} and m.get('requestId') for m in chat['messages']):
                 raise ServiceError(409, '请先完成或继续当前搜索，再上传 HTML。')
             common = {'citationDocumentId': document_id, 'citationFilename': filename, 'status': 'complete', 'createdAt': now()}
@@ -97,15 +127,14 @@ class Repository:
                 {**common, 'id': 'citation-task:' + document_id, 'role': 'assistant', 'kind': 'citation_task',
                  'content': '已收到 HTML，等待识别引用。'},
             ])
-            if chat['title'] == '新的对话':
+            if chat['title'] == '新的对话' and not chat.get('titleEdited'):
                 chat['title'] = ('引用标注 · ' + filename)[:48]
             chat['updatedAt'] = now()
             db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat['id']))
             return chat
 
-    def sync_citation(self, chat_id, document_id, text, revision=None):
-        with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+    def sync_citation(self, chat_id, document_id, text, revision=None, *, connection=None):
+        with self.transaction(connection) as db:
             chat = self._conversation(db, chat_id)
             message = next((m for m in chat['messages'] if m.get('id') == 'citation-task:' + document_id), None)
             if message and revision is not None and message.get('citationRevision', 0) > revision:
@@ -117,33 +146,61 @@ class Repository:
                 chat['updatedAt'] = now()
                 db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat_id))
 
-    def cached_turn(self,chat_id,message,request_id):
+    def cached_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
         """Read an existing idempotent result without starting a new turn."""
         with closing(self.connect()) as db:
             chat=self._conversation(db,chat_id)
             old=db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?',(request_id,)).fetchone()
             if old:
                 user=next((m for m in chat['messages'] if m.get('id')=='user:'+request_id),None)
-                if old[0]!=chat_id or not user or user['content']!=message:raise ServiceError(409,'请求编号已用于其他消息。')
+                if (old[0]!=chat_id or not user or user['content']!=message or user.get('attachmentId')!=attachment_id
+                        or user.get('clarificationRequestId')!=clarification_request_id):
+                    raise ServiceError(409,'请求编号已用于其他消息。')
                 if old[1]=='complete':return chat,json.loads(db.execute('SELECT data FROM executions WHERE id=?',(request_id,)).fetchone()[0])
                 raise ServiceError(409,'这条消息正在处理或已失败，请查看会话后再发送新消息。')
             if db.execute('SELECT 1 FROM executions WHERE id=?',(request_id,)).fetchone():raise ServiceError(409,'请求编号已用于另一条业务记录。')
             return None
 
-    def begin_turn(self,chat_id,message,request_id):
+    def fail_unprepared_turn(self, chat_id, request_id):
+        """Close a cancelled initial reservation that never reached the agent body."""
+        with self.transaction() as db:
+            turn = db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?', (request_id,)).fetchone()
+            if turn != (chat_id, 'pending') or db.execute('SELECT 1 FROM chat_runs WHERE id=?', (request_id,)).fetchone():
+                return
+            chat = self._conversation(db, chat_id)
+            answer = next((item for item in chat['messages'] if item.get('id') == 'assistant:' + request_id), None)
+            if answer is None:
+                return
+            answer.update(status='failed', content='连接已断开，本轮回复尚未开始，请重新发送消息。')
+            chat['updatedAt'] = now()
+            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat_id))
+            db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
+
+    def begin_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
         with closing(self.connect()) as db,db:
             db.execute('BEGIN IMMEDIATE');chat=self._conversation(db,chat_id)
             old=db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?',(request_id,)).fetchone()
             if old:
                 user=next((m for m in chat['messages'] if m.get('id')=='user:'+request_id),None)
-                if old[0]!=chat_id or not user or user['content']!=message:raise ServiceError(409,'请求编号已用于其他消息。')
+                if (old[0]!=chat_id or not user or user['content']!=message or user.get('attachmentId')!=attachment_id
+                        or user.get('clarificationRequestId')!=clarification_request_id):
+                    raise ServiceError(409,'请求编号已用于其他消息。')
                 if old[1]=='complete':return chat,json.loads(db.execute('SELECT data FROM executions WHERE id=?',(request_id,)).fetchone()[0])
                 raise ServiceError(409,'这条消息正在处理或已失败，请查看会话后再发送新消息。')
             if db.execute('SELECT 1 FROM executions WHERE id=?',(request_id,)).fetchone():raise ServiceError(409,'请求编号已用于另一条业务记录。')
-            if len(chat['messages'])>=100:raise ServiceError(400,'当前会话已达 100 条消息，请新建对话。')
-            chat['messages'].extend([{'id':'user:'+request_id,'role':'user','content':message,'status':'complete','createdAt':now()},
+            if clarification_request_id:
+                last=chat['messages'][-1] if chat['messages'] else {}
+                if (last.get('requestId')!=clarification_request_id or last.get('status')!='complete'
+                        or not last.get('attachmentClarification')):
+                    raise ServiceError(409,'这组选项已失效，请从最新回复中选择文件。')
+            user={'id':'user:'+request_id,'role':'user','content':message,'status':'complete','createdAt':now()}
+            if attachment_id:
+                user['attachmentId']=attachment_id
+            if clarification_request_id:
+                user['clarificationRequestId']=clarification_request_id
+            chat['messages'].extend([user,
                                      {'id':'assistant:'+request_id,'role':'assistant','content':'','status':'pending','createdAt':now(),'requestId':request_id}])
-            if chat['title']=='新的对话':chat['title']=message[:32]
+            if chat['title']=='新的对话' and not chat.get('titleEdited'):chat['title']=message[:32]
             chat['updatedAt']=now();db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',(chat['updatedAt'],encode(chat),chat_id))
             db.execute("INSERT INTO chat_turns VALUES (?,?,'pending')",(request_id,chat_id))
             return chat,None
@@ -266,7 +323,7 @@ class Repository:
             self._update_run(db, run)
             return run
 
-    def finish_turn(self,chat_id,result,failed=False):
+    def finish_turn(self,chat_id,result,failed=False,*,memory=None):
         status = 'failed' if failed else 'complete'
         run_status = 'cancelled' if failed and result.get('cancelled') is True else status
         # Keep the existing public-result normalization, including callers that
@@ -292,6 +349,11 @@ class Repository:
             if answer is None:
                 raise ServiceError(409, '此请求没有对应的助手消息。')
             answer.update(content=result['text'],status=status,summary=result['summary'],sources=result['sources'],skillId=result['skillId'],kind=result.get('kind','search'))
+            for key in ('attachmentContext','attachmentClarification'):
+                if result.get(key):
+                    answer[key]=result[key]
+            if not failed and memory is not None:
+                chat['memory']=memory
             chat['updatedAt']=now();db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',(chat['updatedAt'],encode(chat),chat_id))
             db.execute('UPDATE chat_turns SET status=? WHERE id=?',(status,result['id']))
             if run is not None:

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .studio.api.limits import RequestSizeLimit
+from .common.limits import RequestSizeLimit
 
 
 def configure_http(

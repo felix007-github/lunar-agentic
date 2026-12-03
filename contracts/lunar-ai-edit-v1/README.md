@@ -49,7 +49,7 @@
 前端 protocol/validator/compiler 现位于 `frontend/src/modules/studio/editor/plugins/ai/`，
 不再由通用 lunar-editor-core 包承载。基础 Source、版本与历史由 core 保证，App 编译器
 通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
-在仓库根目录可运行 `pnpm --dir frontend test:editor --runTestsByPath src/modules/studio/editor/__tests__/ai/protocol.spec.ts src/modules/studio/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
+在仓库根目录可运行 `pnpm test editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。
 
 ## 通用节点操作
 

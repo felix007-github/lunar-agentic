@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
 import { errorText } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
 import { SearchMessageCard } from '../components/chat/SearchMessageCard';
 import { SearchCitationMessage } from '../components/chat/SearchCitationMessage';
+import { ConversationList } from '../components/chat/ConversationList';
+import { MessageNavigator } from '../components/chat/MessageNavigator';
+import { chatBookmarksKey, messageNavigationEntries } from '../models/message-navigation';
 import { UiButton } from '../components/common/UiButton';
 import { citationsApi } from '../services/citations-api';
 import { streamChat } from '../services/search-stream.mjs';
 import type { ChatState, Conversation, Message } from '../types/search';
+
+type FilePreview = { id: string; open: boolean };
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
@@ -20,15 +25,43 @@ export function SearchPage() {
   const [status, setStatus] = useState('正在加载会话…');
   const [sidebar, setSidebar] = useState(false);
   const [uploading, setUploading] = useState<string>();
-  const [viewing, setViewing] = useState<string>();
+  const [preview, setPreview] = useState<FilePreview>();
+  const [previewSlot, setPreviewSlot] = useState<HTMLElement | null>(null);
   const [historyRead, setHistoryRead] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const viewFile = useCallback((id: string) => setViewing(id), []);
+  const workspace = useRef<HTMLDivElement>(null);
+  const previewTrigger = useRef<HTMLElement | null>(null);
+  const previewOpen = preview?.open ?? false;
+  const viewFile = useCallback((id: string) => {
+    if (document.activeElement instanceof HTMLElement) previewTrigger.current = document.activeElement;
+    setPreview({ id, open: true });
+  }, []);
+  const closePreview = useCallback(() => {
+    setPreview(current => current?.open ? { ...current, open: false } : current);
+    previewTrigger.current?.focus({ preventScroll: true });
+    previewTrigger.current = null;
+  }, []);
   const busyRef = useRef(true);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
+  const navigationEntries = useMemo(() => messageNavigationEntries(conversation?.messages ?? []), [conversation?.messages]);
+  const navigationKeys = new Map(navigationEntries.map(entry => [entry.messageIndex, entry.key]));
+
+  useLayoutEffect(() => {
+    previewSlot?.toggleAttribute('inert', !previewOpen);
+  }, [previewOpen, previewSlot]);
+
+  useEffect(() => {
+    if (!preview || preview.open) return;
+    const animations = workspace.current?.getAnimations() ?? [];
+    let cancelled = false;
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setPreview(current => current === preview ? undefined : current);
+    });
+    return () => { cancelled = true; };
+  }, [preview]);
 
   function remember(id: string | null) {
     setCurrentId(id);
@@ -40,7 +73,8 @@ export function SearchPage() {
     const chat = await searchApi.conversation(id, lifetime.current?.signal);
     if (lifetime.current?.signal.aborted) return;
     follow.current = true;
-    setConversation(chat); remember(chat.id); setSidebar(false); setViewing(undefined); setHistoryRead(value => value + 1);
+    setConversation(chat); remember(chat.id); setSidebar(false); setPreview(undefined); setHistoryRead(value => value + 1);
+    previewTrigger.current = null;
   }
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller;
@@ -90,17 +124,24 @@ export function SearchPage() {
 
   useEffect(() => { if (!busy) textarea.current?.focus(); }, [busy]);
 
-  async function action(work: () => Promise<void>) {
-    if (busyRef.current) return;
+  async function action(work: () => Promise<void>, propagateError = false) {
+    if (busyRef.current) {
+      if (propagateError) throw new Error('正在处理对话，请稍后重试。');
+      return;
+    }
     busyRef.current = true; setBusy(true);
     try { await work(); }
-    catch (error) { if (!lifetime.current?.signal.aborted) setStatus(errorText(error)); }
+    catch (error) {
+      if (!lifetime.current?.signal.aborted) setStatus(errorText(error));
+      if (propagateError) throw error;
+    }
     finally { if (!lifetime.current?.signal.aborted) { busyRef.current = false; setBusy(false); } }
   }
   function newChat() {
     if (busyRef.current) return;
     setConversation(undefined); remember(null); setInput(''); setSidebar(false);
-    setViewing(undefined);
+    setPreview(undefined);
+    previewTrigger.current = null;
     setStatus('直接输入问题，开始新的对话。'); textarea.current?.focus();
   }
   async function streamReply(chat: Conversation, requestId: string, endpoint: string, payload: unknown, instruction?: string) {
@@ -143,8 +184,11 @@ export function SearchPage() {
       await streamReply(conversation, run.requestId, searchApi.resumeEndpoint(run.requestId), {});
     });
   }
-  async function send() {
-    const text = input.trim();
+  async function send(choice?: { message: Message; index: number }) {
+    const clarificationRequestId = choice?.message.requestId;
+    if (choice && (!clarificationRequestId || choice.message !== conversation?.messages.at(-1) ||
+      !choice.message.attachmentClarification?.options[choice.index])) return;
+    const text = choice ? '第' + (choice.index + 1) + '份' : input.trim();
     if (busyRef.current || !text || !state?.configured) return;
     await action(async () => {
       const requestId = crypto.randomUUID();
@@ -152,8 +196,13 @@ export function SearchPage() {
       let chat = conversation;
       if (!currentId) { chat = await searchApi.createConversation(lifetime.current?.signal); remember(chat.id); }
       if (lifetime.current?.signal.aborted || !chat) return;
-      setInput('');
-      await streamReply(chat, requestId, searchApi.chatEndpoint, { conversationId: chat.id, message: text, requestId }, text);
+      if (!choice) setInput('');
+      await streamReply(chat, requestId, searchApi.chatEndpoint, {
+        conversationId: chat.id,
+        message: text,
+        requestId,
+        ...(clarificationRequestId ? { clarificationRequestId } : preview?.open ? { attachmentId: preview.id } : {}),
+      }, text);
     });
   }
 
@@ -184,36 +233,79 @@ export function SearchPage() {
     });
   }
 
-  return <div className="search-page">
+  return <div
+    ref={workspace}
+    className={previewOpen ? "search-page search-page--with-preview" : "search-page"}
+    onKeyDown={event => {
+      if (previewOpen && event.key === 'Escape' && !event.defaultPrevented) closePreview();
+    }}
+  >
     <aside className={'sidebar' + (sidebar ? ' open' : '')} id="sidebar">
-      <Link className="brand" to="/search">↻ Loop <span>法律资料对话</span></Link>
       <UiButton plain id="new-chat" className="new-chat" disabled={busy} onPress={newChat}><WtIcon slot="before" name="add" size="16px" aria-hidden="true" />新建对话</UiButton>
       <p className="sidebar-label">最近对话</p>
-      <nav id="conversations" aria-label="会话列表">{state?.conversations.map(chat =>
-        <Link className={'conversation' + (chat.id === currentId ? ' selected' : '')} to={'/search?conversation=' + encodeURIComponent(chat.id)} aria-current={chat.id === currentId ? 'page' : undefined} aria-disabled={busy} tabIndex={busy ? -1 : undefined} data-conversation={chat.id} title={chat.title} key={chat.id} onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          void action(async () => { await select(chat.id); setStatus('已载入会话，历史回复不会重新生成。'); });
-        }}>{chat.title}</Link>
-      )}</nav>
-      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '● 法律搜索服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link to="/flows">对话流程 →</Link></div>
+      <ConversationList
+        conversations={state?.conversations ?? []}
+        currentId={currentId}
+        busy={busy}
+        onSelect={id => void action(async () => { await select(id); setStatus('已载入会话，历史回复不会重新生成。'); })}
+        onRename={(id, title) => action(async () => {
+          const renamed = await searchApi.renameConversation(id, title, lifetime.current?.signal);
+          if (lifetime.current?.signal.aborted) return;
+          setConversation(current => current?.id === id ? { ...current, title: renamed.title } : current);
+          setState(current => current ? { ...current, conversations: current.conversations.map(chat => chat.id === id ? { ...chat, title } : chat) } : current);
+          setStatus('对话已重命名。');
+        }, true)}
+        onDelete={id => action(async () => {
+          await searchApi.deleteConversation(id, lifetime.current?.signal);
+          if (lifetime.current?.signal.aborted) return;
+          try { localStorage.removeItem(chatBookmarksKey(id)); } catch { /* Optional local navigation state. */ }
+          setState(current => current ? { ...current, conversations: current.conversations.filter(chat => chat.id !== id) } : current);
+          if (currentId === id) {
+            setConversation(undefined); remember(null); setInput(''); setSidebar(false);
+            setPreview(undefined); previewTrigger.current = null;
+          }
+          setStatus('对话已删除。');
+        }, true)}
+      />
+      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link to="/flows">对话流程 →</Link></div>
     </aside>
-    <main>
-      <header className="chat-header"><div><h1>法律资料搜索</h1><span>对话、检索、总结与引用</span></div><nav>
-        <UiButton plain id="history-toggle" className="mobile-only" aria-label="打开会话列表" aria-expanded={sidebar} aria-controls="conversations" onPress={() => setSidebar(!sidebar)}>会话</UiButton>
-        <UiButton plain id="new-chat-mobile" className="mobile-only" disabled={busy} onPress={newChat}>新建</UiButton>
-        <UiButton plain id="refresh" disabled={busy} onPress={() => void action(async () => { setState(await searchApi.state(lifetime.current?.signal)); if (currentId) await select(currentId); setStatus('已刷新会话，不会重新调用模型。'); })}>刷新</UiButton>
-      </nav></header>
+    <main aria-label="法律资料搜索">
+      <div className="chat-body">
+      <MessageNavigator key={conversation?.id || 'new'} conversationId={conversation?.id} entries={navigationEntries} scrollRef={scroll} onNavigate={() => { follow.current = false; }} />
       <div className="chat-scroll" id="chat-scroll" ref={scroll} onScroll={() => { const element = scroll.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }}>
-        <div id="messages">{conversation?.messages.length ? conversation.messages.map((message, index) => message.kind === 'citation_task' && message.citationDocumentId
-          ? <SearchCitationMessage key={`${message.id}-${historyRead}`} id={message.citationDocumentId} filename={message.citationFilename || 'document.html'} uploading={uploading === message.citationDocumentId} viewing={viewing === message.citationDocumentId} onView={viewFile} onClose={() => setViewing(undefined)} />
-          : <SearchMessageCard key={message.id || `${index}-${message.role}`} message={message} resumeDisabled={busy || !state?.configured} onResume={message => void resume(message)} onViewFile={viewFile} />) :
+        <div id="messages">{conversation?.messages.length ? conversation.messages.map((message, index) => <div key={message.id || `${index}-${message.role}`} id={'chat-message-' + index} data-message-index={index} data-navigation-key={navigationKeys.get(index)}>{message.kind === 'citation_task' && message.citationDocumentId
+          ? <SearchCitationMessage
+              key={`${message.id}-${historyRead}`}
+              id={message.citationDocumentId}
+              filename={message.citationFilename || 'document.html'}
+              uploading={uploading === message.citationDocumentId}
+              previewSlot={preview?.id === message.citationDocumentId ? previewSlot : null}
+              previewOpen={preview?.id === message.citationDocumentId && previewOpen}
+              onView={viewFile}
+              onClose={closePreview}
+            />
+          : <SearchMessageCard
+              key={message.id || `${index}-${message.role}`}
+              message={message}
+              actionsDisabled={busy || !state?.configured}
+              onResume={message => void resume(message)}
+              onViewFile={viewFile}
+              onSelectAttachment={index === conversation.messages.length - 1 ? option => void send({ message, index: option }) : undefined}
+            />}</div>) :
           <section className="welcome"><p className="eyebrow">LEGAL SEARCH</p><h2>有什么法律检索问题？</h2><p>直接提问，也可以上传 HTML 识别并标记引用。<br />文件、候选引用和最终结果都会保留在对话中。</p>
             <div className="suggestions">{state?.tasks.slice(0, 3).map(task => <UiButton plain key={task.id} disabled={busy} data-prompt={task.question} onPress={() => { setInput(task.question); textarea.current?.focus(); }}>{task.question}</UiButton>)}</div>
           </section>}
         </div>
       </div>
-      <div className="composer-wrap"><p id="status" role="status" aria-live="polite">{status}</p>
+      </div>
+      <div className="composer-wrap">
+        <div className="composer-status">
+          <p id="status" role="status" aria-live="polite">{status}</p>
+          <nav className="composer-navigation mobile-only" aria-label="会话操作">
+            <UiButton plain id="history-toggle" aria-label="打开会话列表" aria-expanded={sidebar} aria-controls="conversations" onPress={() => setSidebar(!sidebar)}>会话</UiButton>
+            <UiButton plain id="new-chat-mobile" disabled={busy} onPress={newChat}>新建</UiButton>
+          </nav>
+        </div>
         <form id="chat-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           <label className="sr-only" htmlFor="message">输入你的问题</label>
           <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入你的法律检索问题，也可以继续追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
@@ -223,5 +315,12 @@ export function SearchPage() {
         <p className="composer-note">当前使用合成演示资料库；回答会说明依据与资料限制。</p>
       </div>
     </main>
+    <aside
+      ref={setPreviewSlot}
+      id="citation-file-panel"
+      className="citation-file-panel"
+      aria-label="文件预览"
+      aria-hidden={!previewOpen}
+    />
   </div>;
 }

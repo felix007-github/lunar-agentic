@@ -8,7 +8,7 @@
 
 ```powershell
 cd frontend
-pnpm --filter lunar-studio test:editor
+pnpm test editor
 ```
 
 2026-11-14 起，lunar-agent 测试直接使用固定版本的 npm 编辑器产物，不再映射本地 core。
@@ -80,7 +80,7 @@ SourceMap subtree overlay            O(受影响 SourceUnit)
 新增回归入口为 `src/__tests__/source/source-incremental-projection.spec.ts`：
 
 ```powershell
-pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/source/source-incremental-projection.spec.ts
+pnpm test editor --runTestsByPath src/editor/__tests__/source/source-incremental-projection.spec.ts
 ```
 
 | 场景 | 固定规模 | 当前结构断言 |
@@ -120,7 +120,7 @@ TypeScript、完整 html-editor 包构建（含现有 React/Vue 输出）及 pre
 新增回归为 `src/__tests__/review/review-incremental-projection.spec.ts`：
 
 ```powershell
-pnpm --filter lunar-studio test:editor --runTestsByPath src/editor/__tests__/review/review-incremental-projection.spec.ts
+pnpm test editor --runTestsByPath src/editor/__tests__/review/review-incremental-projection.spec.ts
 ```
 
 | 场景 | 固定规模 | 当前结构断言 |

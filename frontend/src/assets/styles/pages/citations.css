@@ -1,4 +1,4 @@
-/* Citation actions use WT UI; these rules only arrange the chat layout. */
+/* Layout for the citation card and document reader. */
 .citations-workspace {
   box-sizing: border-box;
   color: #26334d;
@@ -9,10 +9,6 @@
 }
 .citations-workspace p {
   margin: 0;
-}
-.citation-file-drawer wt-button:focus-visible {
-  outline: 2px solid var(--wt-color-primary);
-  outline-offset: 3px;
 }
 .citation-chat-workspace {
   display: flex;
@@ -27,8 +23,7 @@
   width: 100%;
   min-width: 0;
 }
-.citation-chat-actions,
-.citation-file-actions {
+.citation-chat-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -85,29 +80,176 @@
 .search-page .chat-file-hint {
   margin-left: auto;
 }
-.citation-file-drawer .ant-drawer-body {
+.search-page .attachment-choice-list {
+  display: grid;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+}
+.search-page .attachment-choice-list .chat-file-card {
+  margin-bottom: 0;
+}
+.citation-file-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 130ms ease-out, visibility 0s var(--citation-preview-duration);
 }
-.citation-file-drawer iframe {
-  flex: 1;
-  width: 100%;
-  min-height: 200px;
-  border: 1px solid #e4e8f1;
+.citation-file-panel::before {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+  content: "";
+}
+.search-page--with-preview > .citation-file-panel {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 65ms, 0s;
+}
+.citation-file-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding-inline: 18px;
+  border-bottom: 1px solid #e8edf4;
+  background: #f8fafc;
+}
+.citation-file-icon {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
   border-radius: 8px;
-  background: white;
+  background: #eaf0f9;
+  color: #4b638b;
 }
-.citation-preview-caption {
+.citation-file-header .citation-file-name {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  color: #78869e;
-  font-size: 12px;
+  overflow: hidden;
+  color: #263650;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.citation-file-actions {
-  justify-content: flex-end;
+.citation-file-header .citation-file-close.wt-button.plain {
+  flex: none;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  color: #5d6f88;
+  box-shadow: none;
+}
+.citation-file-header .citation-file-close.wt-button.plain:hover {
+  background: #eaf0f7;
+  color: #233653;
+  transform: none;
+}
+.citation-file-notice {
+  margin: 0;
+  padding: 14px 18px;
+  font-size: 13px;
+}
+.citation-file-preview {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.citation-file-preview .lunar-editor__document {
+  padding-block: clamp(18px, 2.5vw, 32px) 36px;
+  padding-inline: clamp(16px, 2vw, 28px);
+  color: #344257;
+  font-family: Lato, "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.85;
+  scrollbar-gutter: stable;
+}
+.citation-file-preview .lunar-editor__document :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.5em 0.6em;
+  color: #192b45;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.citation-file-preview .lunar-editor__document h1 {
+  margin-bottom: 0.8em;
+  font-size: clamp(24px, 2.1vw, 29px);
+  letter-spacing: -0.02em;
+}
+.citation-file-preview .lunar-editor__document h2 {
+  font-size: 22px;
+}
+.citation-file-preview .lunar-editor__document p {
+  margin-block: 0 1em;
+}
+.citation-file-preview .lunar-editor__document > :first-child {
+  margin-top: 0;
+}
+.citation-file-preview .lunar-editor__document [data-citation-id] {
+  border-radius: 2px;
+  cursor: pointer;
+  box-decoration-break: clone;
+}
+.citation-file-preview .lunar-editor__document :is([data-citation-status="accepted"], [data-type="citation"]) {
+  background-color: #eef5f2;
+  color: #31584f;
+  text-decoration: none;
+  box-shadow: inset 0 -1px #a9cbbf;
+}
+.citation-file-preview .lunar-editor__document [data-citation-status="pending"] {
+  background-color: #fff4d8;
+  box-shadow: inset 0 -1px #dbbb65;
+}
+.citation-file-preview .lunar-editor__document [data-citation-id][data-citation-focus] {
+  background-color: #e8efff;
+  color: #294c80;
+  box-shadow: inset 0 -1px #87a4d4;
+}
+.citation-file-preview .lunar-editor__document [data-type="citation"][data-citation-tooltip]:not([data-citation-tooltip=""]):hover::after {
+  border: 1px solid #e3e9f1;
+  border-radius: 6px;
+  background: #fff;
+  color: #48586d;
+  box-shadow: 0 4px 14px rgb(35 53 82 / 12%);
+  font-weight: 600;
+}
+@media (max-width: 1100px) {
+  .citation-file-panel {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .citation-file-panel::before {
+    inset-block: 0 auto;
+    inset-inline: 0;
+    width: auto;
+    height: 1px;
+  }
 }
 @media (max-width: 760px) {
+  .citation-file-panel {
+    grid-column: 1;
+  }
+  .citation-file-header {
+    min-height: 48px;
+    padding-inline: 12px;
+  }
   .citation-chat-workspace {
     padding: 12px;
   }
@@ -116,5 +258,10 @@
   }
   .search-page .chat-file-card .btn-text {
     flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .citation-file-panel {
+    transition: none;
   }
 }

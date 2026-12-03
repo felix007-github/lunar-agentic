@@ -5,10 +5,10 @@ import unittest
 from uuid import uuid4
 
 from lunar_api.search.api.chat_stream import chat_response
-from lunar_api.search.search.agent import SearchAgent
-from lunar_api.search.search.chat import ChatAgent
-from lunar_api.search.search.projection import AnswerProjection
-from lunar_api.search.search.tools import BASE_SKILL
+from lunar_api.search.services.agent import SearchAgent
+from lunar_api.search.services.chat import ChatAgent
+from lunar_api.search.services.projection import AnswerProjection
+from lunar_api.search.services.tools import BASE_SKILL
 from tests.search import test_agent as fixtures
 
 

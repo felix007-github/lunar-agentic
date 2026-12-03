@@ -10,8 +10,8 @@ from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
-from lunar_api.search.core.protocol import ServiceError
-from lunar_api.search.search.tools import BASE_SKILL, task_for
+from lunar_api.common.errors import ServiceError
+from lunar_api.search.services.tools import BASE_SKILL, task_for
 from lunar_api.search.storage.repository import Repository, now
 
 

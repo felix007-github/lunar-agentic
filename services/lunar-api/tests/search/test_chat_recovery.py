@@ -7,11 +7,11 @@ from uuid import uuid4
 
 import httpx
 
-from lunar_api.search.api import create_app
+from lunar_api.search.app import create_app
 from lunar_api.search.infrastructure.tools_client import ToolsClient
-from lunar_api.search.search.agent import SearchAgent
-from lunar_api.search.search.chat import context_for, plan_messages
-from lunar_api.search.search.tools import LegalTools, task_for
+from lunar_api.search.services.agent import SearchAgent
+from lunar_api.search.services.chat import context_for, plan_messages
+from lunar_api.search.services.tools import LegalTools, task_for
 from lunar_api.search.storage.repository import Repository, now
 from tests.search import test_agent as fixtures
 

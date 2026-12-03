@@ -35,7 +35,7 @@
 1. 阅读数据流和性能文档，确认当前已解决项、设计保留与未解决问题。
 2. `docs/archive/lunar-editor-source-unit-migration/task-board.xlsx` 只作为原阶段辅助记录。
 3. 检查 `git status --short`，保护无关修改。
-4. 在本仓库 `frontend` 运行 `pnpm --filter lunar-studio test:editor`；core 包内测试在
+4. 在本仓库 `frontend` 运行 `pnpm test editor`；core 包内测试在
    web-components 仓库运行。类型/构建入口见[文档导航](README.md)。
 5. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
    `frontend/src/editor/runtime/source/`，业务集成回归在 `frontend/src/editor/__tests__/`。

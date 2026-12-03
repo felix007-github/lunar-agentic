@@ -3,10 +3,10 @@ from unittest.mock import patch
 from uuid import uuid4
 import httpx
 import lunar_gateway
-from lunar_api.search.api import create_app
-from lunar_api.search.core import protocol as protocol_module
-from lunar_api.search.search import chat as chat_module
-from lunar_api.search.search import graph as graph_module
+from lunar_api.search.app import create_app
+from lunar_api.common import protocol as protocol_module
+from lunar_api.search.services import chat as chat_module
+from lunar_api.search.services import graph as graph_module
 from tests.search import test_agent as fixtures
 
 class RuntimeVersionTests(unittest.IsolatedAsyncioTestCase):

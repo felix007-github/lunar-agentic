@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Request
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 from .legal import legal_snapshot
 from .records import record, summary

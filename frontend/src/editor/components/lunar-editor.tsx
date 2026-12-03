@@ -70,14 +70,16 @@ export const LunarEditor = forwardRef<LunarEditorApi, LunarEditorProps>(
           ref={mount}
           className="lunar-editor__mount"
           onClick={(event) => controller.handleEditorClick(event.nativeEvent)}
-          onKeyUp={controller.selectionMenuController.onEditorKeyUp}
-          onMouseDown={controller.selectionMenuController.onEditorMouseDown}
-          onMouseUp={controller.selectionMenuController.onEditorMouseUp}
+          onKeyUp={readonly ? undefined : controller.selectionMenuController.onEditorKeyUp}
+          onMouseDown={readonly ? undefined : controller.selectionMenuController.onEditorMouseDown}
+          onMouseUp={readonly ? undefined : controller.selectionMenuController.onEditorMouseUp}
         />
-        <SelectionMenu
-          state={controller.selectionToolbar}
-          onAction={(action) => controller.handleSelectionMenuAction(action)}
-        />
+        {!readonly && (
+          <SelectionMenu
+            state={controller.selectionToolbar}
+            onAction={(action) => controller.handleSelectionMenuAction(action)}
+          />
+        )}
       </div>
     );
   }

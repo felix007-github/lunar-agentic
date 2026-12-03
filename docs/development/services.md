@@ -1,6 +1,8 @@
 # 后端开发
 
-当前主线由一个 React 前端、一个 [Lunar API](../../services/lunar-api/README.md) 和一个独立 [Tools](../../services/tools/README.md) 服务组成。业务 API 内部包含 documents、studio、search 三个模块。模型客户端 [lunar-gateway](../../services/lunar-gateway/README.md) 是库，无需启动。
+当前后端保持**两个服务和一个进程内共享库**：[Lunar API](../../services/lunar-api/README.md) 为业务服务，[Tools](../../services/tools/README.md) 为独立 MCP 能力服务，[Lunar Gateway](../../services/lunar-gateway/README.md) 为无独立端口的模型传输库。配合 React 前端，默认开发组合共三个进程。
+
+业务 API 采用模块化单体，包含 documents、studio、search、citations 四个业务模块和 Flows 只读查询层。模块职责与保留当前划分的依据见[架构说明](../ARCHITECTURE.md)。
 
 ## 统一开发启动
 
@@ -17,6 +19,8 @@ pnpm dev:platform
 | 法律搜索 | `pnpm dev:platform --profile loop` | Tools、Lunar API、前端 |
 
 启动器复用已有虚拟环境，不安装依赖；后端默认关闭自动重载，Vite 保留 HMR。先并行启动后端，健康检查通过后再启动前端，整个启动过程共用一次超时预算。`--no-web` 省略前端，`--check` 只检查环境与端口，`--smoke` 等待就绪后清理本次进程并退出。端口被占用时不会结束已有进程；退出与子进程失败均只回收本次启动的进程树。
+
+默认组合下修改 Python 源码后需重启开发启动器加载改动。单独运行 API 时可使用 `--reload`；Tools 的资料与实现身份在创建服务时冻结，修改后同样需要重启。
 
 默认地址为前端 `127.0.0.1:5100`、API `127.0.0.1:8000`、Tools `127.0.0.1:4322/mcp`。可用 `--web-port`、`--api-port`、`--tools-port` 覆盖，启动器同步子进程的公开地址和来源配置，不改 `.env`。
 
@@ -42,7 +46,9 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 
 业务配置统一读取 `services/lunar-api/.env`，模板为同目录 `.env.example`。公共 `AI_*` 提供默认值，`STUDIO_`、`SEARCH_` 前缀覆盖各角色；Studio 模型执行需启用 `STUDIO_AI_PROVIDER=gateway`。客户端不能提交任意 Gateway 地址或密钥。
 
-`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 总是经 MCP 访问 Tools；未启动 Tools 时历史仍可读，需要检索的新任务会返回工具不可用。其余模块可在未连接 Tools 时运行。
+`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 的资料检索经 MCP 访问 Tools；未启动 Tools 时历史仍可读，需要检索的新任务会返回工具不可用。文档编辑、HTML 自动引用标注和附件问答可以在未连接 Tools 时运行。Tools 当前只提供十条固定合成资料，不调用模型。
+
+`SEARCH_MODEL_CONCURRENCY` 控制 Search 与 Citations 共享的模型调用容量，默认 `2`，范围 `1`—`64`。同会话互斥与模型容量分别控制，不同会话可以独立操作；当前仍按单个 API 进程管理锁和任务。
 
 源码仓库默认数据位置为根 `data/{documents,studio,search}`，由 Git 忽略。显式 `DATA_DIR`（或 CLI `--data-dir`）强制使用所选根下的三个模块目录，角色路径和旧配置不能覆盖该隔离根。相对路径仍以 API 项目目录解析，故 `services/lunar-api/.env` 模板使用 `DATA_DIR=../../data`；已安装包无源码仓库时，默认使用工作目录下的 `data/`。
 
@@ -63,8 +69,10 @@ uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply -
 | documents | `lunar-agent.db` 与 `files/` |
 | studio | `runs.sqlite3`、可选 `retrieval.db` |
 | search | `search.sqlite3`、`checkpoints.sqlite3` |
+| citations | Search 数据根内的 `citations.sqlite3`，保存 HTML 与自动标注结果 |
+| flows | 不建立独立数据库，通过模块方法读取执行记录 |
 
-进程内调用替代原四个业务服务间的 HTTP。Studio 聊天通过本地异步适配器访问 documents。文档运行日志和搜索记录留在各自模块，不再转发给 RSI。当前仅支持单实例操作同一数据目录。
+四个业务模块在同一 API 进程内协作。Studio 聊天通过本地异步适配器访问 documents；应用层协调 Search 与 Citations 的跨库事务；附件问答通过只读接口取得 Citations 文本快照。文档运行日志和搜索记录留在各自模块，由 `/api/flows` 查询。当前仅支持单实例操作同一数据目录，三个数据分区与业务模块数量分别定义。
 
 ## 验证
 
@@ -72,6 +80,7 @@ uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply -
 uv run --directory services/lunar-api pytest -q
 uv run --directory services/lunar-api pytest tests/documents tests/studio -q
 uv run --directory services/lunar-api pytest tests/search -q
+uv run --directory services/lunar-api pytest tests/citations -q
 uv run --directory services/lunar-api ruff check .
 uv run --directory services/lunar-api ruff format --check .
 uv run --directory services/lunar-api python scripts/sync_public_contracts.py --check

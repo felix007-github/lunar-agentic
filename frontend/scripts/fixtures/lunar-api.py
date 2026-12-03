@@ -14,7 +14,7 @@ import httpx
 import uvicorn
 from lunar_api.app import create_app
 from lunar_api.config import Settings
-from lunar_api.search.core.protocol import ServiceError as SearchError
+from lunar_api.common.errors import ServiceError as SearchError
 from lunar_api.studio.core.errors import ServiceError as StudioError
 from lunar_api.studio.schemas.contracts import validate
 from lunar_api.studio.services.chat.service import ChatService

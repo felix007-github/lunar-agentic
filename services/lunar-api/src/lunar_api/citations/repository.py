@@ -7,46 +7,81 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 
 def now():
     return datetime.now(UTC).isoformat()
 
 
+def document_table(schema):
+    if schema not in {"main", "citations"}:
+        raise ValueError("Invalid citation storage schema")
+    return schema + ".citation_documents"
+
+
 class CitationRepository:
     def __init__(self, path: Path):
         self.path = Path(path)
 
+    def detach_conversation(self, conversation_id, *, connection=None, schema="main"):
+        """Keep uploaded documents available after their chat history is deleted."""
+        with self.transaction(connection) as db:
+            for (raw,) in db.execute(f"SELECT data FROM {document_table(schema)}").fetchall():
+                value = json.loads(raw)
+                if value.get("conversationId") == conversation_id:
+                    value.update(conversationId=None, updatedAt=now())
+                    self.save(db, value, schema=schema)
+
+    @staticmethod
+    def ensure_schema(db, *, schema="main"):
+        db.execute(
+            f"CREATE TABLE IF NOT EXISTS {document_table(schema)}"
+            "(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
+        )
+
     @contextmanager
-    def transaction(self):
+    def transaction(self, connection=None):
+        if connection is not None:
+            yield connection
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS citation_documents"
-                "(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
-            )
+            self.ensure_schema(db)
             db.execute("BEGIN IMMEDIATE")
             yield db
 
     @staticmethod
-    def load(db, identifier):
-        row = db.execute("SELECT data FROM citation_documents WHERE id=?", (identifier,)).fetchone()
+    def load(db, identifier, *, schema="main"):
+        row = db.execute(
+            f"SELECT data FROM {document_table(schema)} WHERE id=?", (identifier,)
+        ).fetchone()
         if not row:
             raise ServiceError(404, "引用标注文档不存在。")
         return json.loads(row[0])
 
     @staticmethod
-    def save(db, value):
+    def save(db, value, *, schema="main"):
         db.execute(
-            "INSERT INTO citation_documents VALUES (?,?) "
+            f"INSERT INTO {document_table(schema)} VALUES (?,?) "
             "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             (value["id"], json.dumps(value, ensure_ascii=False, allow_nan=False)),
         )
 
-    def create(self, filename, source, characters, existing, conversation_id=None, instruction=""):
-        with self.transaction() as db:
-            if db.execute("SELECT COUNT(*) FROM citation_documents").fetchone()[0] >= 200:
+    def create(
+        self,
+        filename,
+        source,
+        characters,
+        existing,
+        conversation_id=None,
+        instruction="",
+        *,
+        connection=None,
+        schema="main",
+    ):
+        with self.transaction(connection) as db:
+            if db.execute(f"SELECT COUNT(*) FROM {document_table(schema)}").fetchone()[0] >= 200:
                 raise ServiceError(400, "当前最多保存 200 份标注文档。")
             value = {
                 "id": uuid4().hex,
@@ -65,7 +100,7 @@ class CitationRepository:
                 "progress": {"completed": 0, "total": 0},
                 "analysisMessage": "尚未识别引用。",
             }
-            self.save(db, value)
+            self.save(db, value, schema=schema)
             return value
 
     def get(self, identifier):

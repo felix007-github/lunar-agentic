@@ -74,6 +74,9 @@ class Settings:
         self.tools_mcp_url = tools_mcp_url or values.get(
             "TOOLS_MCP_URL", "http://127.0.0.1:4322/mcp"
         )
+        self.search_model_concurrency = int(values.get("SEARCH_MODEL_CONCURRENCY", 2))
+        if not 1 <= self.search_model_concurrency <= 64:
+            raise ValueError("SEARCH_MODEL_CONCURRENCY must be between 1 and 64.")
         explicit_data = data_dir if data_dir is not None else values.get("DATA_DIR")
         detected_repository = repository_root()
         default_data = (detected_repository or PROJECT_ROOT) / "data"

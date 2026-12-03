@@ -69,8 +69,8 @@ try {
   assert.equal(await page.$eval('[data-saved-stage]', element => element.textContent), '已保存进度：' + run.stage.text);
   assert.doesNotMatch(await page.$eval('#messages', element => element.textContent), /重启前的临时预览/);
   assert.equal(await page.$$('.message').then(elements => elements.length), 2);
-  await page.click('#refresh'); await page.waitForFunction(() => document.querySelector('#refresh')?.disabled === false);
-  assert.deepEqual(calls(), ['understand', 'summary']); assert.deepEqual(resumes, [], 'reload, GET run and refresh never resume automatically');
+  assert.equal(await page.$('#refresh'), null);
+  assert.deepEqual(calls(), ['understand', 'summary']); assert.deepEqual(resumes, [], 'reload and GET run never resume automatically');
   await page.setViewport({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: join(directory, 'search-recovery-mobile.png'), fullPage: true, waitForFonts: false });
@@ -129,7 +129,7 @@ try {
     if (status === 'interrupted') assert.match(await page.$eval('.run-recovery', element => element.textContent), /模型或执行版本已变化/);
   }
   assert.deepEqual(errors, []); assert.deepEqual(calls(), ['understand', 'summary', 'summary']); assert.equal(resumes.length, 2);
-  console.log('PASS: hard restart, saved progress, read-only reload/status/refresh, explicit resume, 409 refresh, same request and two messages, checkpoint reuse, terminal/legacy compatibility and mobile. No real AI calls.');
+  console.log('PASS: hard restart, saved progress, read-only reload/status, explicit resume, 409 recovery, same request and two messages, checkpoint reuse, terminal/legacy compatibility and mobile. No real AI calls.');
   console.log('Artifacts: ' + directory);
 } catch (error) {
   if (browser) for (const page of await browser.pages()) console.error('PAGE', page.url(), await page.evaluate(() => document.body.innerText.slice(0, 2500)).catch(() => ''));

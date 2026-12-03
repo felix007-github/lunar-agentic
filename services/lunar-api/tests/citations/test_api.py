@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lunar_api.app import create_app
+from lunar_api.common.errors import ServiceError
 from lunar_api.config import Settings
-from lunar_api.search.core.protocol import ServiceError
 
 CASE = "Example v. Sample, 123 Test 456 (2026)"
 STATUTE = "《示例法》第十二条"
@@ -69,6 +69,30 @@ def analyze(client, value):
         json={"revision": value["revision"]},
         headers=ORIGIN,
     )
+
+
+def test_deleting_chat_preserves_uploaded_file_and_allows_new_conversation(tmp_path):
+    with TestClient(application(tmp_path, Model()), base_url="http://127.0.0.1:8000") as client:
+        chat = client.post("/api/legal/conversations", json={}, headers=ORIGIN).json()
+        uploaded = client.post(
+            "/api/citations/documents",
+            files={"file": ("sample.html", SOURCE.encode(), "text/html")},
+            data={"conversationId": chat["id"]},
+            headers=ORIGIN,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        identifier = uploaded.json()["id"]
+        deleted = client.delete("/api/legal/conversations/" + chat["id"], headers=ORIGIN)
+        assert deleted.status_code == 200, deleted.text
+        assert client.get("/api/legal/conversations/" + chat["id"]).status_code == 404
+        assert client.get(f"/api/citations/documents/{identifier}").status_code == 200
+        assert "Normal text." in client.get(f"/api/citations/documents/{identifier}/export").text
+        reopened = client.post(
+            f"/api/citations/documents/{identifier}/conversation", json={}, headers=ORIGIN
+        )
+        assert reopened.status_code == 200, reopened.text
+        assert reopened.json()["id"] != chat["id"]
+        assert reopened.json()["messages"][0]["citationDocumentId"] == identifier
 
 
 def test_real_upload_auto_annotation_export_and_restart(tmp_path):
@@ -147,7 +171,7 @@ def test_legacy_document_opens_in_one_chat_without_reanalysis(tmp_path):
         assert len(model.calls) == 1
 
 
-def test_upload_rejects_missing_or_full_chat_without_orphan_document(tmp_path):
+def test_upload_rejects_missing_chat_and_accepts_long_history(tmp_path):
     with TestClient(application(tmp_path, Model()), base_url="http://127.0.0.1:8000") as client:
         response = client.post(
             "/api/citations/documents",
@@ -167,8 +191,11 @@ def test_upload_rejects_missing_or_full_chat_without_orphan_document(tmp_path):
             data={"conversationId": chat["id"]},
             headers=ORIGIN,
         )
-        assert response.status_code == 400
-        assert client.get("/api/citations/documents").json()["items"] == []
+        assert response.status_code == 201
+        assert response.json()["conversationId"] == chat["id"]
+        saved = repository.conversation(chat["id"])
+        assert len(saved["messages"]) == 102
+        assert saved["messages"][-1]["citationDocumentId"] == response.json()["id"]
 
 
 def test_stale_analysis_revision_does_not_run_model(tmp_path):

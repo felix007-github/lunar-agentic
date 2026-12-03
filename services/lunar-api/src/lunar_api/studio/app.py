@@ -6,9 +6,9 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from ..common.limits import RequestSizeLimit
 from ..documents.module import resources as document_resources
 from .api.handlers import register_exception_handlers
-from .api.limits import RequestSizeLimit
 from .api.routes import health
 from .core.config import Settings
 from .module import install, resources

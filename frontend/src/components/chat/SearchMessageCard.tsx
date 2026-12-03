@@ -4,10 +4,33 @@ import { SearchAnswer } from './SearchAnswer';
 import type { Message } from '../../types/search';
 import { UiButton } from '../common/UiButton';
 
-export function SearchMessageCard({ message, resumeDisabled, onResume, onViewFile }: { message: Message; resumeDisabled: boolean; onResume: (message: Message) => void; onViewFile?: (id: string) => void }) {
+type SearchMessageCardProps = {
+  message: Message;
+  actionsDisabled: boolean;
+  onResume: (message: Message) => void;
+  onViewFile?: (id: string) => void;
+  onSelectAttachment?: (index: number) => void;
+};
+
+export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFile, onSelectAttachment }: SearchMessageCardProps) {
   const user = message.role === 'user';
   const pending = message.status === 'pending' || message.status === 'streaming';
   const sources = message.sources || [];
+  const attachment = message.attachmentContext;
+  const options = message.attachmentClarification?.options;
+  const attachmentChoices = onSelectAttachment && options?.length ? (
+    <div role="group" aria-label="选择 HTML 文件">
+      <p>选择一份 HTML，继续回答刚才的问题。</p>
+      <div className="attachment-choice-list">
+        {options.map((option, index) => (
+          <UiButton plain key={option.id} className="chat-file-card" disabled={actionsDisabled} onPress={() => onSelectAttachment(index)}>
+            <span className="chat-file-type" aria-hidden="true">{index + 1}</span>
+            <strong>{option.filename}</strong>
+          </UiButton>
+        ))}
+      </div>
+    </div>
+  ) : undefined;
   return <article data-message-request={message.requestId || ''} className={`message ${user ? 'user' : 'assistant'} ${message.status || 'complete'}`}>
     <div className="avatar" aria-hidden="true">{user ? '你' : '↻'}</div>
     <div className="message-main">
@@ -21,12 +44,15 @@ export function SearchMessageCard({ message, resumeDisabled, onResume, onViewFil
           <span className="chat-file-type" aria-hidden="true">HTML</span><strong>{message.citationFilename}</strong><span className="chat-file-hint">查看文件 →</span>
         </UiButton>}
         {pending && !message.content ? <div className="waiting">{message.stage || '正在回复…'}</div> :
-          pending || user ? <Markdown text={message.content} /> : <SearchAnswer message={message} />}
+          pending || user ? <Markdown text={message.content} /> : attachmentChoices || <SearchAnswer message={message} />}
+        {attachment && <UiButton plain className="chat-file-card" onPress={() => onViewFile?.(attachment.id)}>
+          <span className="chat-file-type" aria-hidden="true">HTML</span><strong>{attachment.filename}</strong><span className="chat-file-hint">查看原文 →</span>
+        </UiButton>}
       </div>
       {!user && !pending && message.run?.status === 'interrupted' && <section className="run-recovery" data-run-status={message.run.status}>
         <p data-saved-stage={message.run.stage.id}>已保存进度：{message.run.stage.text}</p>
         {message.run.reason && <p className="run-reason">{message.run.reason}</p>}
-        {message.run.resumable && <UiButton plain data-resume-request={message.requestId} disabled={resumeDisabled} onPress={() => onResume(message)}>继续执行</UiButton>}
+        {message.run.resumable && <UiButton plain data-resume-request={message.requestId} disabled={actionsDisabled} onPress={() => onResume(message)}>继续执行</UiButton>}
       </section>}
       {!user && !pending && message.requestId && <details className="turn-info">
         <summary>{sources.length ? `引用资料 ${sources.length} 条 · ` : ''}查看依据与请求信息</summary>

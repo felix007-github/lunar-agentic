@@ -1,13 +1,4 @@
-import {
-  ApartmentOutlined,
-  AppstoreOutlined,
-  CloseOutlined,
-  FileTextOutlined,
-  MenuFoldOutlined,
-  MenuOutlined,
-  MenuUnfoldOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { WtIcon } from "@mache-hangar/components/react";
 import type { RefObject } from "react";
 import { Link } from "react-router-dom";
 
@@ -22,25 +13,26 @@ type PlatformSidebarProps = Readonly<{
 }>;
 
 export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileToggle, onCloseMenu, onToggleMenu, onToggleCollapsed }: PlatformSidebarProps) {
+  const collapseLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const navigation = [
     {
       to: "/files-center",
-      label: "文档工作台",
-      icon: <FileTextOutlined />,
+      label: "Workstation",
+      icon: "article",
       active:
         pathname === "/files-center" ||
         pathname.startsWith("/human-loop/"),
     },
     {
       to: "/search",
-      label: "法律搜索",
-      icon: <SearchOutlined />,
+      label: "Assistant",
+      icon: "tips",
       active: pathname === "/search",
     },
     {
       to: "/flows",
-      label: "对话流程",
-      icon: <ApartmentOutlined />,
+      label: "Process Monitor",
+      icon: "mindmap",
       active: pathname === "/flows",
     },
   ];
@@ -62,7 +54,7 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
             aria-label="Lunar Agent 首页"
             onClick={() => onCloseMenu()}
           >
-            <AppstoreOutlined aria-hidden="true" />
+            <WtIcon name="dashboard" size="22px" aria-hidden="true" />
             <span className="app-brand-name">Lunar Agent</span>
           </Link>
           <button
@@ -74,7 +66,7 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
             aria-controls="platform-navigation"
             onClick={() => onToggleMenu()}
           >
-            {navigationOpen ? <CloseOutlined /> : <MenuOutlined />}
+            <WtIcon name={navigationOpen ? "clear" : "burgermenu"} size="18px" aria-hidden="true" />
           </button>
         </div>
         <nav id="platform-navigation" className="app-navigation" aria-label="工作台导航">
@@ -89,7 +81,7 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
               onClick={() => onCloseMenu()}
             >
               <span className="app-navigation-icon" aria-hidden="true">
-                {item.icon}
+                <WtIcon name={item.icon} size="18px" />
               </span>
               <span className="app-navigation-label">{item.label}</span>
             </Link>
@@ -99,16 +91,16 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
           <button
             type="button"
             className="app-navigation-collapse"
-            aria-label={collapsed ? "展开导航" : "收起导航"}
-            title={collapsed ? "展开导航" : "收起导航"}
+            aria-label={collapseLabel}
+            title={collapseLabel}
             aria-expanded={!collapsed}
             aria-controls="platform-navigation"
             onClick={onToggleCollapsed}
           >
             <span className="app-navigation-icon" aria-hidden="true">
-              {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              <WtIcon name={collapsed ? "left_panel_open" : "left_panel_close"} size="18px" />
             </span>
-            <span className="app-navigation-label">收起导航</span>
+            <span className="app-navigation-label">{collapseLabel}</span>
           </button>
         </div>
       </aside>

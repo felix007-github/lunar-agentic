@@ -80,7 +80,7 @@ selections continue to advertise `replace_text`. P3 supports continuous sibling
 through `multi_block_text + replace_block_range`; nested-list boundaries,
 tables, different parents and model-generated block structure remain rejected.
 
-The `pnpm --dir frontend test:e2e:ai` harness uses product HTTP transport and test-only
+The `pnpm test:browser studio-ai` harness uses product HTTP transport and test-only
 static responses, without a real LLM. Its scenarios cover bounded context/history,
 preview, accept/reject, SourceDocument export, Undo/Redo, stale protection and
 sibling-list replacement. It opens the current `/human-loop/:id` page with

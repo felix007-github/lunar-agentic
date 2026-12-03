@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -85,6 +84,14 @@ try {
   async function sidebarWidth(width) {
     await page.waitForFunction(expected => Math.abs(document.querySelector('.app-sidebar').getBoundingClientRect().width - expected) < 2, {}, width);
   }
+  async function assertFooterAlignment() {
+    const aligned = await page.evaluate(() => {
+      const sidebar = document.querySelector('.app-sidebar-footer').getBoundingClientRect();
+      const pagination = document.querySelector('.pagination-container').getBoundingClientRect();
+      return Math.abs(sidebar.top - pagination.top) < 1 && Math.abs(sidebar.bottom - pagination.bottom) < 1;
+    });
+    assert.ok(aligned, 'The sidebar and Workstation pagination footers must align');
+  }
   async function navigate(href, selector, mobile = false) {
     if (mobile) await page.click('[aria-label="打开导航"]');
     await page.click(`.app-navigation a[href="${href}"]`);
@@ -101,11 +108,27 @@ try {
     await page.goto(origin + removed, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.files-center-container');
     assert.equal(new URL(page.url()).pathname, '/files-center');
-    assert.equal(await page.$eval('.app-navigation a[href="/flows"]', element => element.textContent.trim()), '对话流程');
+    assert.equal(await page.$eval('.app-navigation a[href="/flows"]', element => element.textContent.trim()), 'Process Monitor');
   }
   await page.goto(origin + '/evaluations', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.files-center-container');
   assert.equal(new URL(page.url()).pathname, '/files-center', 'The removed evaluation route falls back to the file center');
+  assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', link => link.getAttribute('aria-label')), 'Workstation');
+  assert.equal(await page.$eval('.app-navigation a[href="/search"]', link => link.getAttribute('aria-label')), 'Assistant');
+  await Promise.all([
+    page.waitForSelector('.app-brand wt-icon-dashboard svg'),
+    page.waitForSelector('.app-navigation a[href="/files-center"] wt-icon-article svg'),
+    page.waitForSelector('.app-navigation a[href="/search"] wt-icon-tips svg'),
+    page.waitForSelector('.app-navigation a[href="/flows"] wt-icon-mindmap svg'),
+    page.waitForSelector('.app-navigation-collapse wt-icon-left_panel_close svg'),
+  ]);
+  const iconSizes = await page.$$eval('.app-navigation .app-navigation-icon wt-icon svg', icons =>
+    icons.map(icon => {
+      const { width, height } = icon.getBoundingClientRect();
+      return [width, height];
+    }),
+  );
+  assert.deepEqual(iconSizes, [[18, 18], [18, 18], [18, 18]]);
   await page.evaluate(() => { window.__platformNavigationMarker = 'same-react-document'; window.__navigationContent = document.querySelector('.files-center-container'); });
   await sidebarWidth(200);
   assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), routes.map(([href]) => href));
@@ -119,15 +142,25 @@ try {
   assert.ok(Math.abs(desktop.height - desktop.viewportHeight) < 2);
   assert.ok(desktop.contentLeft >= desktop.sidebarRight - 1); assert.equal(desktop.vertical, true);
   await active('/files-center'); await noOverflow();
+  await assertFooterAlignment();
   await page.screenshot({ path: directory + 'navigation-desktop.png', fullPage: true, waitForFonts: false });
-  const collapse = '[aria-label="收起导航"]', expand = '[aria-label="展开导航"]';
+  const collapse = '[aria-label="Collapse sidebar"]', expand = '[aria-label="Expand sidebar"]';
   assert.equal(await page.$eval(collapse, element => element.getAttribute('aria-controls')), 'platform-navigation');
   assert.equal(await page.$eval(collapse, element => element.getAttribute('aria-expanded')), 'true');
+  const footerIconLeft = () => page.$eval('.app-navigation-collapse .app-navigation-icon', icon => icon.getBoundingClientRect().left);
+  const expandedIconLeft = await footerIconLeft();
+  assert.match(await page.$eval('.app-sidebar', element => getComputedStyle(element).transitionProperty), /flex-basis/);
   await page.click(collapse); await sidebarWidth(72);
+  await page.waitForSelector(expand + ' wt-icon-left_panel_open svg');
+  await assertFooterAlignment();
+  assert.equal(await footerIconLeft(), expandedIconLeft);
   assert.equal(await page.$eval(expand, element => element.getAttribute('aria-expanded')), 'false');
   assert.equal(await page.evaluate(() => window.__navigationContent === document.querySelector('.files-center-container')), true, 'Collapsing must retain the mounted business page');
   await page.click(expand); await sidebarWidth(200);
   assert.equal(await page.evaluate(() => window.__navigationContent === document.querySelector('.files-center-container')), true);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  assert.equal(await page.$eval('.app-sidebar', element => getComputedStyle(element).transitionDuration), '0s');
+  await page.emulateMediaFeatures([]);
   for (const [href, selector] of routes.slice(1)) await navigate(href, selector);
   await navigate('/search', '.search-page');
   await page.waitForSelector('.search-page textarea:not(:disabled)');
@@ -143,6 +176,7 @@ try {
   await page.setViewport({ width: 390, height: 844 });
   const open = '[aria-label="打开导航"]', close = '[aria-label="关闭导航"]';
   await page.waitForSelector(open, { visible: true });
+  await page.waitForSelector(open + ' wt-icon-burgermenu svg');
   await page.waitForSelector('#platform-navigation', { hidden: true });
   await noOverflow();
   assert.equal(await page.$eval(open, element => element.getAttribute('aria-controls')), 'platform-navigation');
@@ -164,6 +198,7 @@ try {
   await drawerBelowNavigation();
   await page.click(open);
   await page.waitForSelector('#platform-navigation', { visible: true });
+  await page.waitForSelector(close + ' wt-icon-clear svg');
   assert.equal(await page.$eval(close, element => element.getAttribute('aria-expanded')), 'true');
   const panel = await page.evaluate(() => {
     const nav = document.querySelector('#platform-navigation'), box = nav.getBoundingClientRect();
@@ -431,7 +466,7 @@ try {
   await editorTab.click('[aria-label="Close document"]');
   await editorTab.waitForSelector('.ant-modal-footer button:first-child', { visible: true });
   assert.equal(await editorTab.$eval('.ant-modal-footer button:first-child', element => element.textContent.trim()), 'Cancel');
-  await editorTab.click('.ant-modal-footer button:first-child');
+  await editorTab.locator('.ant-modal-footer button:first-child').click();
   await editorTab.waitForSelector('.ant-modal-content', { hidden: true });
   assert.equal(editorTab.isClosed(), false, 'Cancelling Close must keep the original editor tab open');
   assert.equal(closeEvents, 0);
@@ -439,9 +474,11 @@ try {
   await editorTab.click('[aria-label="Close document"]');
   await editorTab.waitForSelector('.ant-modal-footer button:last-child', { visible: true });
   assert.equal(await editorTab.$eval('.ant-modal-footer button:last-child', element => element.textContent.trim()), 'Close');
-  const editorClosed = once(editorTab, 'close', { signal: AbortSignal.timeout(30_000) });
-  await editorTab.click('.ant-modal-footer button:last-child');
-  await editorClosed;
+  const editorClosed = new Promise((resolve, reject) => {
+    editorTab.once('close', resolve);
+    AbortSignal.timeout(30_000).addEventListener('abort', () => reject(new Error('The editor tab did not close after confirmation')), { once: true });
+  });
+  await Promise.all([editorTab.locator('.ant-modal-footer button:last-child').click(), editorClosed]);
   assert.equal(editorTab.isClosed(), true, 'Confirming Close must really close the script-opened editor tab');
   assert.equal(closeEvents, 1);
   assert.equal(page.isClosed(), false, 'Closing the editor must leave its parent file-list tab open');

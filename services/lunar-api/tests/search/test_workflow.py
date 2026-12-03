@@ -7,10 +7,10 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from lunar_api.search.api.chat_stream import chat_response
-from lunar_api.search.core.protocol import ServiceError
-from lunar_api.search.search.agent import SearchAgent
-from lunar_api.search.search.chat import ChatAgent
-from lunar_api.search.search.tools import BASE_SKILL, task_for
+from lunar_api.common.errors import ServiceError
+from lunar_api.search.services.agent import SearchAgent
+from lunar_api.search.services.chat import ChatAgent
+from lunar_api.search.services.tools import BASE_SKILL, task_for
 from tests.search import test_agent as fixtures
 
 

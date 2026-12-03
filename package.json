@@ -15,17 +15,10 @@
     "build:dex-lab": "pnpm --filter dex-lab build",
     "dev:lunar-loop": "pnpm --filter lunar-agentic-web dev",
     "build:lunar-loop": "pnpm --filter lunar-agentic-web build",
-    "test:lunar-loop": "pnpm --filter lunar-agentic-web test:loop",
-    "test:browser:lunar-loop": "pnpm --filter lunar-agentic-web test:browser:loop",
-    "test:browser:lunar-studio": "pnpm --filter lunar-agentic-web test:browser:studio",
     "dev": "pnpm --filter lunar-agentic-web dev",
     "dev:platform": "uv run --no-sync scripts/dev.py",
     "build": "pnpm --filter lunar-agentic-web build",
     "test:unit": "pnpm --filter lunar-agentic-web test:unit",
-    "test:editor": "pnpm --filter lunar-agentic-web test:editor",
-    "test:loop": "pnpm --filter lunar-agentic-web test:loop",
-    "test:browser": "pnpm --filter lunar-agentic-web test:browser",
-    "test:browser:studio": "pnpm --filter lunar-agentic-web test:browser:studio",
-    "test:browser:loop": "pnpm --filter lunar-agentic-web test:browser:loop"
+    "test:browser": "pnpm --filter lunar-agentic-web test:browser"
   }
 }

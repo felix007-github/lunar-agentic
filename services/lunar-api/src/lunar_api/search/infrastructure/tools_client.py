@@ -13,7 +13,7 @@ import httpx2
 from mcp import Client
 from mcp.shared.exceptions import MCPError
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 MANIFEST_URI = "legal://catalog/manifest"
 METADATA_KEYS = {"id", "title", "jurisdiction", "year", "topic", "synthetic"}

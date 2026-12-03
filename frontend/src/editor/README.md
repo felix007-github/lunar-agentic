@@ -32,7 +32,7 @@ MathLive 也由共享公式扩展管理，App 只选择是否启用该扩展。
 在 frontend 目录运行：
 
 - pnpm test:unit：传输、聊天状态、Markdown 等应用单测。
-- pnpm test:editor：修订、AI、源码编译、历史、性能合同与 React 产品界面的集成回归。
+- pnpm test editor：修订、AI、源码编译、历史、性能合同与 React 产品界面的集成回归。
 - pnpm build：严格类型检查和生产构建。
 
 历史测试迁移到 __tests__，仍覆盖大文档的局部投影与基础数组复用；

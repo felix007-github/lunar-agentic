@@ -1,6 +1,8 @@
 # Lunar API
 
-唯一业务 FastAPI 应用：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。内部包含 documents、studio、search 与 citations；引用标注沿用 Search 的配置和数据根。Tools 保持独立 MCP 服务，`lunar_gateway` 是模型传输库。
+Lunar API 是项目两个后端服务中的业务服务，采用模块化单体：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。documents、studio、search、citations 四个业务模块和 Flows 只读查询层在同一进程内协作，引用标注沿用 Search 的配置和数据根。
+
+另一后端服务是独立 [MCP Tools](../tools/README.md)，默认端口 **4322**；[Lunar Gateway](../lunar-gateway/README.md) 是进程内模型传输库，无独立进程或端口。当前划分保持不变，依据见[架构说明](../../docs/ARCHITECTURE.md)。
 
 ## 启动
 
@@ -11,7 +13,7 @@ pnpm dev:platform
 uv run --directory services/lunar-api lunar-api
 ```
 
-两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`；`GET /health` 返回应用与模块状态，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5100`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。
+两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`；`GET /health` 返回应用状态及模块列表，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5100`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。使用默认开发启动器时，修改后端代码需重启对应开发进程后生效。
 
 ## 模块与 API
 
@@ -21,8 +23,11 @@ uv run --directory services/lunar-api lunar-api
 | [studio](src/lunar_api/studio/README.md) | 文档 Agent、提案、摘要、人工处理、检索与 Run | `/api/ai-editor` |
 | [search](src/lunar_api/search/README.md) | 法律搜索会话、skill、LangGraph 和恢复 | `/api/legal` |
 | [citations](src/lunar_api/citations/README.md) | HTML 引用识别、自动标注和结果导出，复用 Search 配置 | `/api/citations` |
+| `flows` 查询层 | 会话流程与跨应用运行记录的只读查询，无独立存储 | `/api/flows` |
 
 业务路由及只读 `/api/flows` 查询路由直接注册到同一个应用，没有嵌套旧服务。Studio 使用本地 ChatStore。RSI 改进、发布与记忆模块已移除；对话流程与任务运行查看通过 `/api/flows` 保留，没有事件转发或投递 worker。模块私有存储保持独立，不直接读取另一模块数据库。生产仅启动根 CLI；模块 `create_app` 工厂用于隔离测试。
+
+根 `app.py` 负责跨模块依赖装配。Documents、Studio、Search 通过各自的 `module.py` 提供资源与路由；Search 的 `api/routes.py`、`services/`、`runtime.py` 分别维护 HTTP 契约、业务流程和执行身份，隔离测试工厂位于 `search/app.py`。
 
 ## 配置与数据
 
@@ -44,7 +49,7 @@ SEARCH_AI_MODEL=approved-search-model
 data/
 ├── documents/  lunar-agent.db、files/
 ├── studio/     runs.sqlite3、可选 retrieval.db
-└── search/     search.sqlite3、checkpoints.sqlite3
+└── search/     search.sqlite3、checkpoints.sqlite3、citations.sqlite3
 ```
 
 显式 `DATA_DIR` 或 CLI `--data-dir` 强制使用所选根下的三个子目录，角色路径和旧配置不能覆盖该隔离根。相对值以 API 项目目录 `services/lunar-api` 解析，而非仓库根或启动命令的工作目录；模板 `DATA_DIR=../../data` 因此指向仓库根 `data/`。启动器 `--data-root` 要求绝对路径，并将其传入 `DATA_DIR`。
@@ -71,6 +76,16 @@ uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply -
 
 ## 执行语义
 
+跨模块会话操作由 `application/conversations.py` 统一编排。上传 HTML 并关联会话、从文件建立会话、删除会话并解除文件关联，都使用同一个 SQLite 附加数据库事务；失败时两份存储一起回滚。模块仓储继续维护各自的数据表，服务划分和数据文件位置保持不变。该事务要求磁盘数据库及默认回滚日志模式，检测到 WAL 等不支持跨文件原子提交的模式时会在业务写入前拒绝操作。
+
+根应用创建该协调器和共享会话锁，再注入 Search 与 Citations 所需的接口。Search 附件问答仅依赖 `DocumentReader` 契约；Citations 的只读适配器负责文件归属检查、存储读取与 HTML 解析，返回不可变文本快照。解析实现指纹也参与 Search 执行身份，避免实现变化后继续不兼容的旧进度。
+
+Search 使用会话级锁：同一会话的发送、恢复、重命名、删除和文件关联互斥，不同会话可以独立操作。任务结束或 SSE 取消并完成收尾时释放会话锁；同步存储操作即使收到取消，也会先完成提交或回滚，再释放所有权。取消发生在建立消息、恢复认领或最终提交期间时，分别关闭尚未开始的回复、恢复中断状态或保留已完成结果。
+
+`SEARCH_MODEL_CONCURRENCY` 控制 Search 与 Citations 共享的模型调用并发，默认 `2`，允许 `1`—`64`。等待模型容量不占用事件循环，也不会锁住其他会话的元数据操作。它是单进程并发限制，现有单实例要求不变。
+
+通用错误、JSON/SSE 协议、请求体限制、并发控制和线程卸载位于 `common/`。Search、Citations 和 Studio 文档聊天适配器复用 `run_blocking`；SQLite 工作及 HTML 解析在线程中执行，普通同步路由继续由 FastAPI 的线程池处理。源码、测试与浏览器夹具直接导入公共实现，已移除旧业务模块内的转发层，HTTP 响应格式不变。
+
 Studio 的 `agent-run/v1` 日志记录并行摘要分块、提案和人工处理；接受表示编辑器已应用，保存 HTML 是独立动作。服务重启将未完成 Studio Run 标记中断；当前不提供浏览器工作流 checkpoint 续跑。
 
 Search 的已准备聊天搜索使用 SQLite LangGraph checkpoint，可显式恢复。模型或 Tools 身份不兼容时拒绝沿用旧进度。
@@ -87,7 +102,7 @@ uv run --directory services/lunar-api python scripts/sync_public_contracts.py --
 uv build --project services/lunar-api
 ```
 
-测试按 `tests/documents`、`tests/studio`、`tests/search` 分组，使用 importlib 收集避免重名冲突。模型测试使用替身，MCP 测试使用隔离的真实 Tools 进程。实际模型 smoke 需单独显式执行，会产生模型调用。
+业务测试按 `tests/documents`、`tests/studio`、`tests/search`、`tests/citations` 分组，跨模块事务、并发、Flows 与平台入口测试位于 `tests/` 根层，使用 importlib 收集避免重名冲突。模型测试使用替身，MCP 测试使用隔离的真实 Tools 进程。实际模型 smoke 需单独显式执行，会产生模型调用。
 
 公共编辑 Schema 维护入口为[契约目录](../../contracts/lunar-ai-edit-v1/README.md)，包内副本位于 `studio/schemas/contracts`；运行时只读包内资源，不依赖仓库相对路径。wheel/sdist 包含模块资源，发行安装需同时提供声明版本的 `lunar-gateway` 包。
 

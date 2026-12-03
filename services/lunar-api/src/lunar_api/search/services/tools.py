@@ -2,7 +2,7 @@ import copy
 import json
 from time import monotonic
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 LABELS = {"search_documents": "检索法律资料", "open_documents": "读取资料原文", "check_scope": "核对地区与年份", "compose_summary": "生成引用总结"}
 BASE_SKILL = {"id": "legal-skill-v1", "name": "基础法律搜索", "reason": "初始流程仅按主题检索，未传递结构化地区与年份约束。", "steps": [

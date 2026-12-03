@@ -4,12 +4,13 @@ export const FLOWS_API = resolveApiEndpoint(API_BASE_URL, 'flows');
 
 export const LEGAL_API = resolveApiEndpoint(API_BASE_URL, 'legal', import.meta.env.VITE_LEGAL_API_URL);
 
-export async function request<T>(base: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function request<T>(base: string, path: string, body?: unknown, signal?: AbortSignal, method?: 'PATCH' | 'DELETE'): Promise<T> {
   let response: Response;
   try {
     response = await fetch(base + path, {
       signal,
       ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(method ? { method } : {}),
     });
   } catch (error) {
     if (signal?.aborted) throw error;

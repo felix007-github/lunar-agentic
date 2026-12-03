@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 from lunar_api.search.ai import provider as provider_module
 from lunar_api.search.ai.provider import Provider
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 CONFIG = {'AI_BASE_URL': 'https://gateway.example/v1', 'AI_MODEL': 'controlled-model', 'AI_API_KEY': 'test-secret'}
 

@@ -4,7 +4,7 @@ import pytest
 
 from lunar_api.citations.html import index_html, preview_html, render, sanitize
 from lunar_api.citations.service import validate_candidates
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 
 class Text(HTMLParser):

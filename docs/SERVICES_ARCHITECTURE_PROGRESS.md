@@ -1,8 +1,10 @@
 # 服务架构实施进度
 
+> **历史阶段记录。** 本文保留 2026 年 10—11 月的拆分过程、旧端口和当时测试证据。当前后端为两个服务（Lunar API、MCP Tools）及一个进程内共享库（Lunar Gateway）；运行方式以[架构说明](ARCHITECTURE.md)、[服务总览](../services/README.md)和[开发说明](development/services.md)为准。
+
 > 2026-10-31 更新：Node AI Service 的全部 HTTP 能力已迁入独立 uv 项目
 > [`services/orchestrator`](../services/lunar-api/src/lunar_api/studio/README.md)，默认复用 8001 端口。
-> 原 Node 目录现已删除。迁移实现、当前配置及资源限制见新服务 README。
+> 原 Node 目录现已删除。下文描述该阶段的迁移实现、配置和资源限制。
 > 下文的 14 个服务拆分任务和旧测试数字是阶段历史，不表示仍存在 Node 运行时。
 
 ## 前端集成现状（2026-11-14）
@@ -13,7 +15,7 @@ AI 协议、上下文、预览和 Review 编译在 App，
 不会由服务端或基础包另行维护 SourceDocument。当前数据流和验证入口见
 [数据流说明](lunar-studio/EDITOR_DATA_FLOW.md)、[文档索引](README.md)。
 
-## 当前运行基线（2026-10-31）
+## 阶段运行基线（2026-10-31）
 
 - Core：`services/core-service`，Python / FastAPI / uv，端口 8000；保存文件、审核案例与聊天记录。
 - Orchestrator：`services/orchestrator`，Python / FastAPI / uv，端口 8001；全部 13 个原服务 HTTP 接口已迁入，运行时不依赖 Node。

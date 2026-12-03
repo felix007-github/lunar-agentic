@@ -28,7 +28,7 @@ pnpm --filter @mache-hangar/lunar-editor-react pack --pack-destination $packDir
 pnpm install
 pnpm build:lunar-studio
 pnpm test
-pnpm test:browser:lunar-studio
+pnpm test:browser studio
 ```
 
 ## 验证后发布 npm

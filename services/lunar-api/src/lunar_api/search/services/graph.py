@@ -10,8 +10,8 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
-from lunar_api.search.core.protocol import parse_object
-from lunar_api.search.search.tools import (
+from lunar_api.common.protocol import parse_object
+from lunar_api.search.services.tools import (
     LABELS,
     LegalTools,
     evaluate,

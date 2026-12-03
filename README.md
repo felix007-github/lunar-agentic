@@ -2,7 +2,9 @@
 
 以统一 Agent 工作平台为方向的个人学习项目。Studio 提供文档审阅与 AI 编辑，法律搜索提供资料检索与会话恢复，法律对话内支持上传 HTML、AI 引用识别、自动标注与导出；各业务共用一个 React 前端。
 
-业务后端是一个模块化 FastAPI 应用：[Lunar API](services/lunar-api/README.md)。文件与聊天、文档 Agent、搜索 Agent 在同一项目、Python 环境和进程内协作。默认主线只有三个进程：前端 **5100**、业务 API **8000**、独立 MCP Tools **4322**。[Lunar Gateway](services/lunar-gateway/README.md) 是进程内模型客户端库，无需启动。DEX 留在独立实验区。
+后端保持**两个服务和一个进程内共享库**：业务服务 [Lunar API](services/lunar-api/README.md)、能力服务 [MCP Tools](services/tools/README.md)，以及模型传输库 [Lunar Gateway](services/lunar-gateway/README.md)。Lunar API 采用模块化单体，documents、studio、search、citations 四个业务模块和 Flows 只读查询层在同一 Python 环境和进程内协作。
+
+默认开发组合共三个进程：前端 **5100**、Lunar API **8000**、MCP Tools **4322**。Gateway 库由 API 导入，无需启动。Tools 当前提供十条固定合成法律资料，保留独立边界用于 MCP 接入、独立发行和其他客户端复用。DEX 留在独立实验区。
 
 ## 应用入口
 
@@ -46,10 +48,14 @@ lunar-agentic/
 │   │   └── src/lunar_api/
 │   │       ├── documents/            文件、审阅案例与聊天持久化
 │   │       ├── studio/               文档 AI、提案、检索和运行记录
-│   │       └── search/               法律搜索 Agent、LangGraph 与 checkpoint
+│   │       ├── search/               法律搜索 Agent、LangGraph 与 checkpoint
+│   │       ├── citations/            HTML 引用识别、自动标注和只读正文接口
+│   │       ├── flows/                读取已保存运行记录，无独立存储
+│   │       ├── application/          跨模块会话与文件关联事务
+│   │       └── common/               协议、并发、线程卸载与共享契约
 │   ├── tools/                        独立 MCP 服务，内部包含能力实现
 │   └── lunar-gateway/                Python 模型 HTTP/SSE 库，无端口
-├── data/                             本机业务数据，Git 忽略，按三个模块分目录
+├── data/                             三个数据分区；Citations 使用 search 分区
 ├── contracts/                        编辑与运行契约
 ├── docs/                             当前说明、研究与历史归档
 ├── scripts/                          安装、开发启动与全仓检查

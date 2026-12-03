@@ -10,11 +10,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-from lunar_api.search.api import create_app
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.search.app import create_app
+from lunar_api.common.errors import ServiceError
 from lunar_api.search.infrastructure.tools_client import ToolsClient
-from lunar_api.search.search.agent import SearchAgent
-from lunar_api.search.search.tools import BASE_SKILL, task_for
+from lunar_api.search.services.agent import SearchAgent
+from lunar_api.search.services.tools import BASE_SKILL, task_for
 
 from tests.search import test_agent as fixtures
 from tests.search.test_workflow import summary_for

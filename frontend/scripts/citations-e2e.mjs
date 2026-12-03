@@ -103,9 +103,9 @@ try {
   await page.goto(ui + "/search", { waitUntil: "domcontentloaded" });
   await page.waitForSelector('#upload-html[aria-disabled="false"]');
   assert.equal(
-    await page.$(".search-page button"),
+    await page.$(".composer-wrap button, .suggestions button"),
     null,
-    "All legal-search buttons use WT UI"
+    "Composer and suggestions use WT UI"
   );
   const composer = await page.evaluate(() => {
     const upload = document.querySelector("#upload-html");
@@ -133,7 +133,7 @@ try {
   );
   assert.equal(await page.$('.app-navigation a[href="/citations"]'), null);
   await page.type("#message", "请识别这份材料中的判例与法条引用。");
-  const source = `<!doctype html><html><head><style>@import url('${trapUrl}/style');p{line-height:1.9}h1{color:#243d66}</style></head><body><h1>示例引用审核材料</h1><p>以下均为虚构的格式演示引用。</p><p>See <em>Example v. Sample</em>, 123 Test 456 (2026).</p><p>另参见《示例法》第十二条。</p><p>Article 14 of the Sample Act sets out a fictional rule.</p><img src="${trapUrl}/leak" onerror="top.__citationInjected=true"><script>top.__citationInjected=true</script></body></html>`;
+  const source = `<!doctype html><html><head><title>仅用于浏览器页签的标题</title><style>@import url('${trapUrl}/style');p{line-height:1.9}h1{color:#243d66}</style></head><body><h1>示例引用审核材料</h1><p style="background-image:url('${trapUrl}/background')">以下均为虚构的格式演示引用。</p><p>See <em>Example v. Sample</em>, 123 Test 456 (2026).</p><p>另参见《示例法》第十二条。</p><p>Article 14 of the Sample Act sets out a fictional rule.</p><p><del>原文删除线</del> <a href="${trapUrl}/link">外部链接示例</a></p><img src="${trapUrl}/leak" onerror="top.__citationInjected=true"><script>top.__citationInjected=true</script></body></html>`;
   const upload = directory + "sample.html";
   writeFileSync(upload, source);
   const chooser = page.waitForFileChooser();
@@ -226,40 +226,113 @@ try {
     fullPage: true,
     waitForFonts: false,
   });
-  async function openPreview() {
-    await page.focus(".citation-chat-actions wt-button:first-child");
-    await page.keyboard.press("Space");
-    await page.waitForSelector(".citation-file-drawer iframe");
-    await page.waitForFunction(() => {
-      const box = document
-        .querySelector(".citation-file-drawer")
-        .closest(".ant-drawer-content-wrapper")
-        .getBoundingClientRect();
-      return Math.abs(box.left - Math.max(0, innerWidth - 720)) < 1;
+  const previewPanel = "#citation-file-panel";
+  const previewEditor = previewPanel + ' .lunar-editor-host .ProseMirror[contenteditable="false"]';
+  const previewClose = previewPanel + ' [aria-label="关闭文件预览"]';
+  async function watchPreviewMotion() {
+    await page.evaluate(() => {
+      const workspace = document.querySelector(".search-page");
+      const chat = workspace.querySelector("main");
+      const stacked = matchMedia("(max-width: 1100px)").matches;
+      const track = stacked ? "grid-template-rows" : "grid-template-columns";
+      const size = () => chat.getBoundingClientRect()[stacked ? "height" : "width"];
+      const motion = { sizes: [size()], finished: false };
+      window.citationPreviewMotion = motion;
+      const observer = new ResizeObserver(() => motion.sizes.push(size()));
+      observer.observe(chat);
+      function complete(event) {
+        if (event.target !== workspace || event.propertyName !== track) return;
+        observer.disconnect();
+        workspace.removeEventListener("transitionend", complete);
+        motion.sizes.push(size());
+        motion.finished = true;
+      }
+      workspace.addEventListener("transitionend", complete);
     });
   }
-  async function closePreview() {
-    await page.click('.citation-file-drawer [aria-label="关闭文件预览"]');
-    await page.waitForSelector(".citation-file-drawer", { hidden: true });
+  async function assertPreviewMotion(opening) {
+    await page.waitForFunction(() => window.citationPreviewMotion.finished);
+    const sizes = await page.evaluate(() => window.citationPreviewMotion.sizes);
+    const [start] = sizes;
+    const end = sizes.at(-1);
+    const [min, max] = opening ? [end, start] : [start, end];
+    assert.ok(max - min > 20, "Opening shrinks the chat and closing restores its size");
+    assert.ok(sizes.some(size => size > min + 2 && size < max - 2), "The chat passes through intermediate sizes");
+  }
+  async function openPreview() {
+    const before = await page.$eval(".search-page > main", chat => {
+      const { width, height } = chat.getBoundingClientRect();
+      return { width, height };
+    });
+    await watchPreviewMotion();
+    await page.focus(".citation-chat-actions wt-button:first-child");
+    await page.keyboard.press("Space");
+    await page.waitForSelector(previewEditor);
+    await page.waitForFunction((original) => {
+      const chat = document.querySelector(".search-page > main").getBoundingClientRect();
+      const panel = document.querySelector(".search-page > #citation-file-panel").getBoundingClientRect();
+      if (innerWidth <= 1100) return panel.top >= chat.bottom - 1 && chat.height < original.height;
+      return panel.left >= chat.right - 1 && chat.width < original.width;
+    }, {}, before);
+    await assertPreviewMotion(true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  }
+  async function waitForPreviewClosed() {
+    await assertPreviewMotion(false);
+    await page.waitForSelector(previewPanel, { hidden: true });
+    await page.waitForFunction(() => document.querySelector("#citation-file-panel").inert &&
+      !document.querySelector("#citation-file-panel .lunar-editor-host"));
+    assert.equal(
+      await page.evaluate(() => document.activeElement.matches('.citation-chat-actions [aria-expanded="false"]')),
+      true,
+      "Close restores focus to the preview trigger",
+    );
   }
   await openPreview();
-  const preview = await (await page.$("iframe")).contentFrame();
-  await preview.click(`[data-citation-id="${value.candidates[0].id}"]`);
+  await page.waitForSelector(previewClose + " wt-icon-clear svg", { visible: true });
+  assert.equal(await page.$(".search-page .chat-header, .search-page #refresh, .search-page .sidebar .brand"), null);
+  assert.equal(await page.$(previewPanel + " [data-download-citations]"), null);
+  assert.doesNotMatch(
+    await page.$eval(previewEditor, element => element.textContent),
+    /仅用于浏览器页签的标题/,
+  );
+  await page.hover(previewEditor + " del");
+  await page.waitForSelector(previewEditor + " .review-change-actions", { hidden: true });
+  assert.equal(
+    await page.$eval(previewEditor + " em", element => element.innerText),
+    "Example v. Sample",
+  );
+  assert.equal(
+    await page.$(previewEditor + " a[href], " + previewEditor + " img[src^='http']"),
+    null,
+  );
+  const citationMark = `${previewEditor} [data-citation-id="${value.candidates[0].id}"]`;
+  const originalHighlight = await page.$eval(citationMark, mark => getComputedStyle(mark).backgroundColor);
+  await page.click(citationMark);
   await page.waitForFunction(
-    (id) =>
-      document
-        .querySelector("iframe")
-        ?.contentDocument?.querySelector("[data-citation-focus]")
-        ?.getAttribute("data-citation-id") === id,
+    (selector, id) => {
+      const marks = [...document.querySelectorAll(selector + " [data-citation-id]")]
+        .filter(mark => mark.getAttribute("data-citation-id") === id);
+      return marks.length > 0 && marks.every(mark => mark.hasAttribute("data-citation-focus"));
+    },
     {},
+    previewEditor,
     value.candidates[0].id
+  );
+  assert.notEqual(
+    await page.$eval(citationMark, mark => getComputedStyle(mark).backgroundColor),
+    originalHighlight,
+    "Focused references have a visible highlight",
   );
   await page.screenshot({
     path: directory + "citations-desktop-preview.png",
     fullPage: true,
     waitForFonts: false,
   });
-  await closePreview();
+  await page.focus(previewClose);
+  await watchPreviewMotion();
+  await page.keyboard.press("Enter");
+  await waitForPreviewClosed();
   assert.equal(trapRequests, 0);
   assert.equal(
     await page.evaluate(() => Boolean(window.__citationInjected)),
@@ -315,12 +388,14 @@ try {
     fullPage: true,
     waitForFonts: false,
   });
-  await closePreview();
+  await watchPreviewMotion();
+  await page.click(previewClose);
+  await waitForPreviewClosed();
   assert.equal((await get("/_test/citation-model")).calls, 0);
   assert.equal(trapRequests, 0);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: automatic in-chat HTML annotation, WT UI buttons with keyboard upload/preview and actual download, no confirmation, persisted restart, source formatting and mobile layout. No real model calls."
+    "PASS: in-chat citation annotation, read-only editor preview with focus, blocked external content, WT UI keyboard actions, actual download, persisted restart and mobile layout. No real model calls."
   );
   console.log("Artifacts: " + directory);
 } catch (error) {

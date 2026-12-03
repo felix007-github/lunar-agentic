@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .config import default_data_dir
-from .routers import chat_messages, files, review_cases
+from .module import install
 from .storage import Store
 
 
@@ -35,8 +35,6 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    app.include_router(files.router)
-    app.include_router(review_cases.router)
-    app.include_router(chat_messages.router)
+    install(app)
 
     return app

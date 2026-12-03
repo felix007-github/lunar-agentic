@@ -4,10 +4,10 @@ import copy
 from pathlib import Path
 from uuid import uuid4
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 from lunar_api.search.infrastructure.tools_client import ToolsClient
-from lunar_api.search.search.graph import SearchContext, build_workflow, execution_info
-from lunar_api.search.search.tools import LegalTools, summary_markdown, validate_skill
+from lunar_api.search.services.graph import SearchContext, build_workflow, execution_info
+from lunar_api.search.services.tools import LegalTools, summary_markdown, validate_skill
 from lunar_api.search.storage.checkpoints import open_checkpoints
 
 

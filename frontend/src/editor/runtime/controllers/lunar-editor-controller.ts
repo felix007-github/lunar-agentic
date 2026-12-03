@@ -199,7 +199,7 @@ export class LunarEditorController extends EditorController {
     this.publishSourceStatus();
     this.publishSelectionFormattingState();
     this.publishHistoryState();
-    this.selectionMenuController.connect();
+    if (!this.readonly) this.selectionMenuController.connect();
     this.updateActivePageMarker(false);
     this.scrollToUrlSelectionTarget();
   }
@@ -224,7 +224,14 @@ export class LunarEditorController extends EditorController {
   }
 
   onReadonlyChange() {
-    this.view?.setProps({ editable: () => !this.readonly });
+    if (!this.view) return;
+    this.view.setProps({ editable: () => !this.readonly });
+    if (this.readonly) {
+      this.selectionMenuController.disconnect();
+      this.selectionMenuController.hide();
+    } else {
+      this.selectionMenuController.connect();
+    }
     this.publishHistoryState();
     this.view?.dom
       .querySelectorAll<HTMLElement>('math-field.lunar-math-field')
@@ -702,6 +709,7 @@ export class LunarEditorController extends EditorController {
       '[data-review-action]'
     );
     if (actionElement) {
+      if (this.readonly) return;
       const target = resolveLunarReviewClickTarget(
         actionElement,
         this.view.state.doc

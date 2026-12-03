@@ -63,24 +63,32 @@ frontend/
 ```powershell
 pnpm typecheck
 pnpm build
-pnpm --dir frontend test:unit
-pnpm --dir frontend test:editor
-pnpm --dir frontend test:e2e:app-navigation
-pnpm --dir frontend test:browser:studio
-pnpm --dir frontend test:e2e:runs
-pnpm --dir frontend test:browser:search
-pnpm --dir frontend test:browser:flows
-pnpm --dir frontend test:e2e:citations
+pnpm test
+pnpm test:unit
+pnpm test:browser
 ```
 
-`test:browser:studio` 顺序运行编辑器表格、AI 编辑、SSE、节点定位与Studio 本地运行详情 共五组浏览器回归。`test:e2e:runs` 可单独验证真实统一 Lunar API 的 Studio RunStore、documents 聊天存储与本地运行 API：摘要 Map/Reduce 同一根运行、生成中只读查看、人工接受／拒绝／预览失效、历史重载定位，以及 本地记录的整个 API 重启恢复。模型使用受控替身，不请求外部模型。测试服务使用独立数据目录；Windows 受限沙箱需要允许启动本地浏览器和子进程。
+前端和根目录的 `package.json` 都只提供三个测试入口：`test` 运行应用单测与编辑器集成测试；`test:unit` 运行应用单测，也继续作为 pre-commit 的快速检查；`test:browser` 运行浏览器回归。具体范围通过参数选择：
 
-`test:e2e:tables` 先检查单元格空白处的真实点击，再运行完整表格编辑回归。`lunar-editor-react@0.0.4` 已包含单元格定位修复，使用正式发布包即可。
+```powershell
+pnpm test:unit search
+pnpm test editor
+pnpm test:browser studio
+pnpm test:browser search
+pnpm test:browser studio-runs
+pnpm test:browser --list
+```
 
-`test:e2e:app-navigation` 单独验证公共侧栏：桌面折叠与展开、四个侧栏入口无整页重载、移动端菜单和 Escape 焦点返回，以及横向布局与编辑器挂载保持。业务 API 使用只读本地替身，并断言导航不发送模型或写入请求。
+所有入口都可加 `--list` 预览选中的命令。单测模块为 `studio`、`search`、`flows`；浏览器模块为 `studio`、`search`、`flows`、`citations`、`navigation`，也可使用列表中的单个用例名称。编辑器参数直接传给 Jest，例如 `pnpm test editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts`。
+
+集合统一在 [scripts/test.mjs](scripts/test.mjs) 管理。应用单测自动发现对应目录中的 `.test.mjs`，搜索与流程浏览器测试自动发现 `.browser.mjs`；新增这些用例无需增加 npm 脚本。浏览器测试顺序执行，任一组失败即停止并返回失败状态。
+
+`pnpm test:browser studio` 运行表格、AI 编辑、SSE、节点定位和本地运行详情。`studio-tables` 保留单元格空白处点击与完整表格两次验证；`studio-runs` 覆盖 RunStore、文档聊天存储、生成中只读查看、人工接受／拒绝、历史定位及 API 重启恢复。`app-navigation` 覆盖公共侧栏、移动端菜单、Escape 焦点返回及无整页重载的导航，并包含在完整浏览器回归中。
+
+模型使用受控替身，不请求外部模型。测试服务使用独立数据目录；Windows 受限沙箱需要允许启动本地浏览器和子进程。
 
 页面入口见 [pages](src/pages/README.md)，业务背景见 [Studio 集成](../docs/lunar-studio/ASSISTANT_INTEGRATION.md) 与 [搜索与历史资料](../docs/lunar-loop/README.md)，包联调方式见[本地组件包](../docs/lunar-studio/LOCAL_PACKAGES.md)。单一工作区锁文件在仓库根目录，勿在本目录生成第二份锁文件。
 
 `pnpm --dir frontend lint` 保留原有检查基线；迁入的 Search/Flows/Runs 页面继续由类型检查、单测和浏览器回归验证，具体 ESLint 范围以配置为准。
 
-`test:browser:search` 验证法律聊天、真实执行记录的流程查看与中断恢复；`test:browser:flows` 验证会话切换、节点输入输出、缺失轨迹、只读刷新与移动端。
+`pnpm test:browser search` 验证法律聊天、中断恢复、会话管理及消息刻度导航；`pnpm test:browser flows` 验证会话切换、节点输入输出、缺失轨迹、只读刷新与移动端。

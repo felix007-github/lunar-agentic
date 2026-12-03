@@ -32,7 +32,7 @@ try{
  assert.equal((await fetch(api+'/api/rsi/state')).status,404);
 
  assert.ok(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--wt-color-primary').trim()),'npm component theme is loaded');
- assert.equal(await page.$('.search-page button'),null,'Legal search uses WT UI buttons throughout');
+ assert.equal(await page.$('.composer-wrap button, .suggestions button'),null,'Composer and suggestions use WT UI buttons');
  const suggestion=await page.$('.suggestions wt-button');
  if(suggestion){
    const prompt=await suggestion.evaluate(element=>element.dataset.prompt);
@@ -59,7 +59,7 @@ try{
  const requestId=await page.$eval('[data-request-id]',node=>node.textContent);
  await page.goto(ui+'/flows?request='+encodeURIComponent(requestId),{waitUntil:'domcontentloaded'});
  await page.waitForSelector('.flow-node');
- assert.equal(await page.$eval('.app-navigation a[href="/flows"]',node=>node.textContent.trim()),'对话流程');
+ assert.equal(await page.$eval('.app-navigation a[href="/flows"]',node=>node.textContent.trim()),'Process Monitor');
  assert.equal(await page.$('#improve-request'),null);
  const record=await(await fetch(api+'/api/flows/records/'+encodeURIComponent(requestId))).json();
  assert.equal(record.turns[0].requestId,requestId);

@@ -13,8 +13,8 @@ from lunar_gateway import (
     parse_content,
 )
 
-from lunar_api.search.core.paths import SERVICE_ROOT
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.config import PROJECT_ROOT as SERVICE_ROOT
+from lunar_api.common.errors import ServiceError
 
 POLICY = ResponsePolicy(
     max_characters=100_000, length_unit="codepoints", allow_empty=False,
@@ -62,13 +62,6 @@ class Provider:
         return {"url": self.endpoint + "/chat/completions",
                 "headers": {"Authorization": f"Bearer {self.key}"} if self.key else {},
                 "json": {"model": self.model, "messages": messages, "stream": stream}}
-
-    @staticmethod
-    def check_status(response):
-        try:
-            OpenAICompatibleClient.check_status(response)
-        except GatewayError as error:
-            raise failure(error) from error
 
     @staticmethod
     def content(data):

@@ -3,9 +3,9 @@
 import importlib.util
 import unittest
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 from lunar_api.search.infrastructure.tools_client import ToolsClient
-from lunar_api.search.search.tools import BASE_SKILL, LegalTools, task_for
+from lunar_api.search.services.tools import BASE_SKILL, LegalTools, task_for
 
 from tests.search.tools_service import ToolsServer, ensure_tools
 

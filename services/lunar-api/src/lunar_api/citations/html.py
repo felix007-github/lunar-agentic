@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from lunar_api.search.core.protocol import ServiceError
+from lunar_api.common.errors import ServiceError
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_TEXT = 120_000
@@ -170,6 +170,7 @@ class TextBlock:
     id: str
     text: str
     spans: list[tuple[int, int] | None] = field(repr=False)
+    heading: bool = False
 
     def parts(self, start, end):
         if not 0 <= start < end <= len(self.text):
@@ -194,7 +195,7 @@ class TextBlock:
 
 
 class TextIndex(HTMLParser):
-    def __init__(self, source):
+    def __init__(self, source, *, include_citations=False):
         super().__init__(convert_charrefs=False)
         self.source = source
         self.lines = [0] + [match.end() for match in re.finditer("\n", source)]
@@ -204,6 +205,8 @@ class TextIndex(HTMLParser):
         self.character_count = 0
         self.stack = []
         self.skipped = 0
+        self.include_citations = include_citations
+        self.heading = False
         self.existing = 0
         self.existing_ids = set()
         self.feed(source)
@@ -221,11 +224,18 @@ class TextIndex(HTMLParser):
             self.character_count -= 1
         if self.characters:
             self.blocks.append(
-                TextBlock(f"b{len(self.blocks) + 1:06}", "".join(self.characters), self.spans)
+                TextBlock(
+                    f"b{len(self.blocks) + 1:06}",
+                    "".join(self.characters),
+                    self.spans,
+                    self.heading,
+                )
             )
         self.characters, self.spans = [], []
 
     def append(self, value, span):
+        if not self.characters:
+            self.heading = any(tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, _ in self.stack)
         for char in value:
             if char.isspace():
                 if not self.characters or self.characters[-1] == " ":
@@ -244,7 +254,7 @@ class TextIndex(HTMLParser):
         existing = (attributes.get("data-type") or "").strip().lower() == "citation"
         skip = (
             tag in {"head", "script", "style", "title", "template", "svg", "math"}
-            or existing
+            or (existing and not self.include_citations)
             or "hidden" in attributes
             or attributes.get("aria-hidden") == "true"
             or bool(
@@ -261,7 +271,7 @@ class TextIndex(HTMLParser):
                 self.existing += 1
             if cid:
                 self.existing_ids.add(cid)
-            if not self.skipped:
+            if not self.skipped and not self.include_citations:
                 self.flush()
         if tag not in VOID:
             self.stack.append((tag, skip))
@@ -311,8 +321,8 @@ class TextIndex(HTMLParser):
         self.entity("&#", name)
 
 
-def index_html(source):
-    index = TextIndex(source)
+def index_html(source, *, include_citations=False):
+    index = TextIndex(source, include_citations=include_citations)
     length = sum(len(block.text) for block in index.blocks)
     if length > MAX_TEXT or len(index.blocks) > 6000:
         raise ServiceError(413, "正文过长，当前最多支持 120000 字符，请拆分文档后上传。")

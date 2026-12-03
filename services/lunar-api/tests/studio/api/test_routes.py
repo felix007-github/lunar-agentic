@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from lunar_api.studio.api.limits import RequestSizeLimit
+from lunar_api.common.limits import RequestSizeLimit
 from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
 from tests.studio.unit.test_retrieval import service

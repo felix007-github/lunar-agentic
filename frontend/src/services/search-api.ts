@@ -6,6 +6,8 @@ export const searchApi = {
   conversation: (id: string, signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/conversations/' + encodeURIComponent(id), undefined, signal),
   forRequest: (id: string, signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/chat/requests/' + encodeURIComponent(id), undefined, signal),
   createConversation: (signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/conversations', {}, signal),
+  renameConversation: (id: string, title: string, signal?: AbortSignal) => request<Conversation>(LEGAL_API, '/conversations/' + encodeURIComponent(id), { title }, signal, 'PATCH'),
+  deleteConversation: (id: string, signal?: AbortSignal) => request<{ deleted: string }>(LEGAL_API, '/conversations/' + encodeURIComponent(id), undefined, signal, 'DELETE'),
   chatEndpoint: LEGAL_API + '/chat',
   resumeEndpoint: (id: string) => LEGAL_API + '/chat/requests/' + encodeURIComponent(id) + '/resume',
 };

@@ -88,6 +88,10 @@
     transform: translateY(0);
   }
 
+  &[contenteditable='false'] .review-change-actions {
+    display: none;
+  }
+
   .review-change-actions__button {
     display: inline-flex;
     min-width: 0;

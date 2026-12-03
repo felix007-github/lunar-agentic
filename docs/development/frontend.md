@@ -51,12 +51,15 @@ src/
 | --- | --- |
 | 类型与生产构建 | `pnpm typecheck`、`pnpm build` |
 | ESLint | `pnpm --dir frontend lint` |
-| 应用单测 | `pnpm --dir frontend test:unit` |
-| 编辑器集成 | `pnpm --dir frontend test:editor` |
-| 平台导航 | `pnpm --dir frontend test:e2e:app-navigation` |
-| 文档浏览器回归 | `pnpm --dir frontend test:browser:studio` |
-| 搜索与恢复浏览器回归 | `pnpm --dir frontend test:browser:search` |
-| 对话流程只读回归 | `pnpm --dir frontend test:browser:flows` |
+| 应用单测与编辑器集成 | `pnpm test` |
+| 应用单测 | `pnpm test:unit`，可附加 `studio`、`search`、`flows` |
+| 编辑器集成 | `pnpm test editor` |
+| 全部浏览器回归 | `pnpm test:browser` |
+| 平台导航 | `pnpm test:browser app-navigation` |
+| 文档浏览器回归 | `pnpm test:browser studio` |
+| 搜索与恢复浏览器回归 | `pnpm test:browser search` |
+| 对话流程只读回归 | `pnpm test:browser flows` |
+| 列出浏览器测试命令 | `pnpm test:browser --list` |
 | DEX 类型检查 | `pnpm --filter dex-lab typecheck` |
 
 ESLint 保留既有基线；迁入的 Search/Flows/Runs 页面仍由类型、单测与浏览器验证，具体范围以 `frontend/eslint.config.js` 为准。测试命令中的 Studio／Search 名称用于区分验证集合，不表示源码目录按业务拆分。

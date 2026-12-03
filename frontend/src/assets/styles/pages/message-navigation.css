@@ -1,0 +1,22 @@
+.chat-message-navigator{position:absolute;z-index:3;left:4px;top:50%;width:26px;max-height:calc(100% - 40px);transform:translateY(-50%)}
+.chat-message-navigator ol{display:flex;flex-direction:column;height:100%;list-style:none;padding:0;margin:0}
+.chat-message-navigator li{flex:1;min-height:0}
+.chat-message-navigator .chat-navigation-tick{display:flex;align-items:center;justify-content:flex-start;width:26px;height:100%;padding:0 3px;border:0;border-radius:4px;background:transparent;cursor:pointer;outline-offset:1px}
+.chat-navigation-line{display:block;width:8px;height:2px;flex:none;border-radius:2px;background:#cdd2da;transition:width .15s ease,background .15s ease}
+.chat-navigation-line.is-major{width:14px}
+.chat-navigation-tick:hover .chat-navigation-line,.chat-navigation-tick:focus-visible .chat-navigation-line{width:21px;background:#818b9d}
+.chat-navigation-tick[data-bookmarked] .chat-navigation-line{width:17px;background:#7c86cd}
+.chat-navigation-tick[aria-current] .chat-navigation-line{width:22px;background:#425ef2}
+.chat-navigation-tick:focus-visible{outline:2px solid #aeb9fb;background:#f0f3ff}
+.chat-navigation-preview{max-width:calc(100vw - 48px)}
+.chat-navigation-preview .ant-popover-inner{padding:14px 16px;border:1px solid #e8ebf1;border-radius:13px;box-shadow:0 8px 28px #24304416,0 2px 6px #24304408}
+.chat-navigation-preview-card{width:300px;max-width:calc(100vw - 84px)}
+.chat-navigation-preview-heading{display:flex;align-items:flex-start;gap:10px;margin-bottom:7px}
+.chat-navigation-preview-heading .chat-navigation-preview-title{display:block;flex:1;min-width:0;height:auto;margin:-4px 0 -4px -6px;padding:4px 6px;text-align:left;white-space:normal;color:#263348;font-size:13px;font-weight:550;line-height:1.65}
+.chat-navigation-preview-title>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chat-navigation-preview-heading .chat-navigation-bookmark{flex:none;width:25px;height:25px;margin:-1px -4px 0 0;color:#8f98a6}
+.chat-navigation-preview-heading .chat-navigation-bookmark.is-bookmarked{color:#5267df}
+.chat-navigation-preview-excerpt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin:0;color:#8a93a2;font-size:12px;line-height:1.8}
+.chat-navigation-preview-meta{display:block;margin-top:9px;color:#a3aab6;font-size:10px}
+@media(max-width:760px){.chat-message-navigator{left:2px;width:24px}.chat-message-navigator .chat-navigation-tick{width:24px;padding-left:2px}}
+@media(prefers-reduced-motion:reduce){.chat-navigation-line{transition:none}}

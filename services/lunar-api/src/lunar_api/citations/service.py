@@ -5,7 +5,9 @@ import json
 import re
 from uuid import uuid4
 
-from lunar_api.search.core.protocol import ServiceError, parse_object
+from lunar_api.common.blocking import run_blocking
+from lunar_api.common.errors import ServiceError
+from lunar_api.common.protocol import parse_object
 
 from .html import KINDS, TextBlock, index_html
 from .repository import require_revision, result_message
@@ -124,9 +126,9 @@ class CitationService:
     async def analyze(self, identifier, revision):
         if not self.provider.public().get("configured"):
             raise ServiceError(503, "请先配置搜索模型，再进行 AI 引用识别。")
-        original = self.repository.get(identifier)
-        index = index_html(original["html"])
-        chunks, lookup = batches(index.blocks)
+        original = await run_blocking(self.repository.get, identifier)
+        index = await run_blocking(index_html, original["html"])
+        chunks, lookup = await run_blocking(batches, index.blocks)
         token = uuid4().hex
 
         def start(value):
@@ -140,7 +142,7 @@ class CitationService:
                 progress={"completed": 0, "total": len(chunks)},
             )
 
-        self.repository.update(identifier, start)
+        (await run_blocking(self.repository.update, identifier, start))
         try:
             async with self.capacity:
                 found = []
@@ -163,7 +165,11 @@ class CitationService:
                         ),
                         timeout=125,
                     )
-                    found.extend(validate_candidates(raw, lookup, {item["id"] for item in chunk}))
+                    found.extend(
+                        await run_blocking(
+                            validate_candidates, raw, lookup, {item["id"] for item in chunk}
+                        )
+                    )
                     if len(found) > 1000:
                         raise ServiceError(413, "候选引用超过 1000 条，请拆分文档后识别。")
 
@@ -172,7 +178,7 @@ class CitationService:
                             raise ServiceError(409, "此识别任务已失效。")
                         value["progress"] = {"completed": completed, "total": len(chunks)}
 
-                    self.repository.update(identifier, progress)
+                    await run_blocking(self.repository.update, identifier, progress)
 
                 def finish(value):
                     if value.get("analysisToken") != token:
@@ -185,7 +191,7 @@ class CitationService:
                     value["analysisMessage"] = result_message(value)
                     value.pop("analysisToken", None)
 
-                return self.repository.update(identifier, finish)
+                return await run_blocking(self.repository.update, identifier, finish)
         except (Exception, asyncio.CancelledError) as error:
             failure_message = (
                 error.message
@@ -198,7 +204,7 @@ class CitationService:
                     value.update(analysisStatus="failed", analysisMessage=failure_message)
                     value.pop("analysisToken", None)
 
-            self.repository.update(identifier, fail)
+            (await run_blocking(self.repository.update, identifier, fail))
             if isinstance(error, (ServiceError, asyncio.CancelledError)):
                 raise
             raise ServiceError(502, "引用识别暂未完成，请重试。") from error

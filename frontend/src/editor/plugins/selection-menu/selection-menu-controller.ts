@@ -33,6 +33,7 @@ export class SelectionMenuController {
   }
   disconnect() {
     this.clearTimers();
+    this.isMouseSelecting = false;
     this.setScrollTargets([]);
     this.scrollContainer = undefined;
     this.teardownListeners?.();

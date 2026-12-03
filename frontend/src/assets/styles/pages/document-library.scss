@@ -89,8 +89,8 @@
       }
 
       .pagination-container {
-        flex: 0 0 55px;
-        height: 55px;
+        box-sizing: border-box;
+        flex: 0 0 var(--app-footer-height);
         border-top: 2px solid #f0f0f0;
       }
     }

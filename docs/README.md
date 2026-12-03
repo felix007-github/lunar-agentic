@@ -8,11 +8,12 @@
 | --- | --- |
 | 仓库、安装、应用入口 | [根 README](../README.md) |
 | 模块化业务后端与外部能力边界 | [架构说明](ARCHITECTURE.md) |
-| 默认三个进程、端口与验证 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
+| 两个后端服务、一个共享库及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
 | 唯一业务 API、配置与数据位置 | [Lunar API](../services/lunar-api/README.md) |
 | 文件、案例与聊天存储 | [documents](../services/lunar-api/src/lunar_api/documents/README.md) |
 | 文档模型、提案、人工处理与检索 | [studio](../services/lunar-api/src/lunar_api/studio/README.md) |
 | 搜索 Agent、MCP 与 checkpoint | [search](../services/lunar-api/src/lunar_api/search/README.md) |
+| HTML 自动引用标注、预览与导出 | [citations](../services/lunar-api/src/lunar_api/citations/README.md) |
 | 独立 MCP 服务及发行验收 | [Tools](../services/tools/README.md) |
 | 进程内模型 HTTP/SSE 库 | [Lunar Gateway](../services/lunar-gateway/README.md) |
 | 统一前端命令与检查 | [前端开发](development/frontend.md) |

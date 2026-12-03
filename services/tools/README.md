@@ -1,6 +1,10 @@
 # Tools 能力服务
 
-一个独立运行的能力服务，发行名称 `lunar-tools-service`，Python 包名 `lunar_tools`。服务内部区分 MCP 协议入口与具体能力模块，当前提供合成法律资料检索。业务 Agent 通过 MCP Client 访问本服务，运行依赖为 MCP SDK 和 Pydantic，不依赖业务 Agent、LangGraph、会话存储或 RSI。
+项目后端保持两个服务和一个进程内共享库：[Lunar API](../lunar-api/README.md) 提供业务 HTTP API，默认端口 8000；本 Tools 服务提供 MCP 能力，默认端口 4322；[lunar-gateway](../lunar-gateway/README.md) 由业务进程导入，负责访问外部模型 Gateway，没有独立启动命令或端口。
+
+Tools 的发行名称为 `lunar-tools-service`，Python 包名为 `lunar_tools`。服务内部区分 MCP 协议入口与具体能力模块，当前提供十条固定合成法律资料的检索和读取。业务 Agent 通过 MCP Client 访问本服务，运行依赖为 MCP SDK 和 Pydantic，不依赖业务 Agent、LangGraph 或会话存储。
+
+当前保留独立进程，主要用于明确 MCP 协议边界、验证独立发行，以及供平台以外的 MCP 客户端复用。现阶段的十条演示资料没有独立扩缩的实际需要，后续能力仍在这一服务内扩展。
 
 ## 启动
 
@@ -90,4 +94,4 @@ uv run --directory services/tools python scripts/check_distribution.py
 
 分别验证能力模块、MCP 协议与真实 stdio／HTTP 进程，以及构建产物的独立安装。产物验证从本服务的 wheel 和 sdist 创建新的非 editable 环境，在无业务 Agent 的环境中调用工具，不通过修改 `PYTHONPATH` 寻找仓库源码。
 
-此前的 `services/legal-tools` 已迁移至 `services/tools`，共享检索包已收回服务内部。外部客户端需更新启动目录，stdio 配置要显式传入 `--transport stdio`；聊天服务的 `uv run legal` 和业务 HTTP 接口保留。
+此前的 `services/legal-tools` 已迁移至 `services/tools`，共享检索包已收回服务内部。外部客户端需更新启动目录，stdio 配置要显式传入 `--transport stdio`。平台聊天和业务 HTTP 接口统一由 Lunar API 提供，仓库根目录启动命令为 `uv run --directory services/lunar-api lunar-api`；本服务仅提供 MCP 能力。
