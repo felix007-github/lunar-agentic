@@ -9,14 +9,14 @@
 首次在仓库根目录运行 `uv run --locked scripts/setup.py`，随后：
 
 ```powershell
-pnpm dev:platform
+uv run lunar-dev
 ```
 
 | 组合 | 命令 | 启动进程 |
 | --- | --- | --- |
-| 全平台 | `pnpm dev:platform` | Tools、Lunar API、前端 |
-| 文档与运行观察 | `pnpm dev:platform --profile studio` | Lunar API、前端 |
-| 法律搜索 | `pnpm dev:platform --profile loop` | Tools、Lunar API、前端 |
+| 全平台 | `uv run lunar-dev` | Tools、Lunar API、前端 |
+| 文档与运行观察 | `uv run lunar-dev --profile studio` | Lunar API、前端 |
+| 法律搜索 | `uv run lunar-dev --profile loop` | Tools、Lunar API、前端 |
 
 启动器复用已有虚拟环境，不安装依赖；后端默认关闭自动重载，Vite 保留 HMR。先并行启动后端，健康检查通过后再启动前端，整个启动过程共用一次超时预算。`--no-web` 省略前端，`--check` 只检查环境与端口，`--smoke` 等待就绪后清理本次进程并退出。端口被占用时不会结束已有进程；退出与子进程失败均只回收本次启动的进程树。
 
@@ -25,7 +25,7 @@ pnpm dev:platform
 默认地址为前端 `127.0.0.1:5100`、API `127.0.0.1:8000`、Tools `127.0.0.1:4322/mcp`。可用 `--web-port`、`--api-port`、`--tools-port` 覆盖，启动器同步子进程的公开地址和来源配置，不改 `.env`。
 
 ```powershell
-pnpm dev:platform --profile studio --web-port 5100 --api-port 8100 --data-root C:/temp/lunar-studio
+uv run lunar-dev --profile studio --web-port 5100 --api-port 8100 --data-root C:/temp/lunar-studio
 ```
 
 `--data-root` 必须是绝对路径；业务数据写入它的三个模块子目录。没有该参数时，由统一 Settings 解析配置，源码仓库默认根 `data/`。健康检查不调用模型；Tools 的 TCP 就绪检查不代替真实 MCP 协议验证。DEX 不进入这些组合。

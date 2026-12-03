@@ -28,4 +28,4 @@ Search 通过 MCP Client 使用 Tools，不导入 Tools 能力源码。Tools 当
 
 Documents、Studio、Search、Citations 的数据与会话协作保留在同一业务进程。当前按单实例运行；后续出现明确的独立资源、权限隔离或发布需求时，再评估新的服务边界。完整依据见[架构说明](../docs/ARCHITECTURE.md)。
 
-统一开发入口为根目录 `pnpm dev:platform`，默认启动前端 5100、API 8000、Tools 4322。业务数据默认位于仓库根 Git 忽略的 `data/{documents,studio,search}`，显式数据根可强隔离。本机数据已集中，旧业务服务目录已清理，原始数据与配置另存已验证压缩备份于 `data/backups/`；清理独立于保留源文件的迁移器。配置、数据迁移、测试和独立启动见[服务开发说明](../docs/development/services.md)。DEX API 位于[实验区](../experiments/dex/api/README.md)，不进入主线启动组合。
+统一开发入口为根目录 `uv run lunar-dev`，默认启动前端 5100、API 8000、Tools 4322。业务数据默认位于仓库根 Git 忽略的 `data/{documents,studio,search}`，显式数据根可强隔离。本机数据已集中，旧业务服务目录已清理，原始数据与配置另存已验证压缩备份于 `data/backups/`；清理独立于保留源文件的迁移器。配置、数据迁移、测试和独立启动见[服务开发说明](../docs/development/services.md)。DEX API 位于[实验区](../experiments/dex/api/README.md)，不进入主线启动组合。

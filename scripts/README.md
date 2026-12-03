@@ -1,6 +1,6 @@
 # 本地平台启动器
 
-安装锁定依赖后，从仓库根目录运行 `pnpm dev:platform`，等价于 `uv run --no-sync scripts/dev.py`。启动器只使用 Python 标准库，不安装依赖、不修改锁文件、不重装 editor 包。原 `pnpm dev` 仍只启动前端。
+安装锁定依赖后，从仓库根目录运行 `uv run lunar-dev`。它是平台启动器的正式入口，最终执行 `scripts/dev.py`；`uv run --no-sync scripts/dev.py` 和 `pnpm dev:platform` 是等价入口，后者保留给前端优先的工作流。启动器只使用 Python 标准库，不安装依赖、不修改锁文件、不重装 editor 包。原 `pnpm dev` 仍只启动前端。
 
 | profile | 进程 |
 | --- | --- |
@@ -8,7 +8,7 @@
 | `studio` | Lunar API、Web |
 | `loop` | Lunar API、Tools、Web |
 
-例如 `pnpm dev:platform --profile studio`。`--no-web` 只启动所选后端。后端保持两个服务和一个进程内共享库：Lunar API 是一个 Python 项目、虚拟环境和进程，内部包含 documents、studio、search、citations 四个业务模块及 Flows 只读查询层；Tools 是独立 MCP 服务；Lunar Gateway 由 API 导入，无需单独启动。默认组合再加 Web，共三个进程。DEX 仍为独立实验。
+例如 `uv run lunar-dev --profile studio`。`--no-web` 只启动所选后端。后端保持两个服务和一个进程内共享库：Lunar API 是一个 Python 项目、虚拟环境和进程，内部包含 documents、studio、search、citations 四个业务模块及 Flows 只读查询层；Tools 是独立 MCP 服务；Lunar Gateway 由 API 导入，无需单独启动。默认组合再加 Web，共三个进程。DEX 仍为独立实验。
 
 | 参数 | 默认值 |
 | --- | --- |
@@ -23,7 +23,7 @@
 Lunar API 源码 checkout 默认使用仓库根 Git 忽略的 `data/`；API `.env` 模板中的 `DATA_DIR=../../data` 指向该位置。需要独立验收时给出绝对目录：
 
 ```powershell
-pnpm dev:platform --data-root C:/work/lunar-private-data --api-port 8100 --web-port 5100
+uv run lunar-dev --data-root C:/work/lunar-private-data --api-port 8100 --web-port 5100
 ```
 
 `--data-root` 映射为 API 的 `DATA_DIR`，强制使用所选根的 documents、studio、search 三个数据子目录，Citations 的数据库位于 search 子目录，Flows 无独立数据库。角色路径和旧配置不能覆盖该隔离根。API 自身的相对 `DATA_DIR`／`--data-dir` 以 API 项目目录解析；安装包找不到源码仓库时，默认数据根为工作目录下的 `data/`。
@@ -39,3 +39,17 @@ pnpm dev:platform --data-root C:/work/lunar-private-data --api-port 8100 --web-p
 ```powershell
 python -m unittest discover -s scripts/tests -v
 ```
+
+## 清理依赖与缓存
+
+`scripts/clean.py` 只删除可重建的依赖、缓存和构建产物。默认是 dry run，传 `--apply` 才执行；`data/`、`.git/`、`outputs/` 和 `.env` 永远不会被触碰。
+
+```powershell
+uv run lunar-clean                         # 预览 caches + build
+uv run lunar-clean --apply                 # 删除 caches + build
+uv run lunar-clean --deps --apply          # 加 node_modules 和 .venv
+uv run lunar-clean --all --apply           # deps + caches + build
+uv run lunar-clean --global --apply --yes  # 另清 pnpm store、uv cache 和浏览器下载
+```
+
+删除依赖前先停止平台；脚本检测到 8000/5100/4322 有监听时会拒绝 `--deps`，`--force` 可跳过。等价的直接入口是 `uv run --no-sync scripts/clean.py`。

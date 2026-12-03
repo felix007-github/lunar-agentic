@@ -6,7 +6,7 @@
 流程查看改为只读 `/api/flows`，直接查询 Search 和 Studio 已保存的执行记录，不调用模型。
 
 ```powershell
-pnpm dev:platform --profile loop
+uv run lunar-dev --profile loop
 ```
 
 - [前端与测试](../../frontend/README.md)

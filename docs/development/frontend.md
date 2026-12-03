@@ -4,7 +4,7 @@
 
 ## 安装与启动
 
-首次在仓库根目录运行 `uv run --locked scripts/setup.py`。以后可用 `pnpm dev:platform` 启动平台，或分别运行：
+首次在仓库根目录运行 `uv run --locked scripts/setup.py`。以后可用 `uv run lunar-dev` 启动平台，或分别运行：
 
 ```powershell
 pnpm dev

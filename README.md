@@ -23,8 +23,10 @@ Studio 与法律搜索的 [Agent Run v1](contracts/agent-run-v1/README.md) 执�
 
 ```powershell
 uv run --locked scripts/setup.py
-pnpm dev:platform
+uv run lunar-dev
 ```
+
+`uv run lunar-dev` 是平台启动器的正式入口；`pnpm dev:platform` 保留为等价别名，供前端优先的工作流使用。二者最终都运行 `scripts/dev.py`。
 
 安装命令同步前后端锁定依赖，并在本仓 Git 工作副本的非 CI/production 环境安装本地 pre-commit；CI、production 或没有 Git 工作副本时跳过钩子安装。安装不创建 `.env` 或模型凭据，新安装需参考 [API 配置模板](services/lunar-api/.env.example) 创建本地配置。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的进程。
 
@@ -36,7 +38,19 @@ uv run --directory services/lunar-api lunar-api
 uv run --directory services/tools tools
 ```
 
-只用 Studio 时可通过 `pnpm dev:platform --profile studio` 省略 Tools。`--profile loop` 与全平台均启动 Tools。检查端口、隔离数据和自定义端口见[服务开发说明](docs/development/services.md)。
+只用 Studio 时可通过 `uv run lunar-dev --profile studio` 省略 Tools。`--profile loop` 与全平台均启动 Tools。检查端口、隔离数据和自定义端口见[服务开发说明](docs/development/services.md)。
+
+## 清理依赖与缓存
+
+```powershell
+uv run lunar-clean                         # 预览缓存和构建产物
+uv run lunar-clean --apply                 # 删除缓存和构建产物
+uv run lunar-clean --deps --apply          # 同时删除 node_modules 和 .venv
+uv run lunar-clean --all --apply           # 依赖 + 缓存 + 构建产物
+uv run lunar-clean --global --apply --yes  # 另清 pnpm store、uv cache 和浏览器下载
+```
+
+`data/`、`.git/`、`outputs/` 和 `.env` 永远不会被删除。删除依赖前请先停止平台；检测到 8000/5100/4322 被占用时脚本会拒绝 `--deps`（可用 `--force` 跳过）。等价入口是 `uv run --no-sync scripts/clean.py`。
 
 ## 代码地图
 

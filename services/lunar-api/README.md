@@ -9,7 +9,7 @@ Lunar API 是项目两个后端服务中的业务服务，采用模块化单体�
 先在仓库根目录运行 `uv run --locked scripts/setup.py`，然后选择统一启动器或单独后端：
 
 ```powershell
-pnpm dev:platform
+uv run lunar-dev
 uv run --directory services/lunar-api lunar-api
 ```
 

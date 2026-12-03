@@ -12,7 +12,7 @@ Studio、法律搜索与对话流程共用一个 React + TypeScript 项目、一
 pnpm dev
 ```
 
-同时启动本地平台可用根命令 `pnpm dev:platform`；启动器的 profiles、端口和私有数据目录参数见[启动器说明](../scripts/README.md)。它不重装前端依赖，也不修改本地配置文件。前端通过 `VITE_API_URL` 指定公共 API 基址，默认 `/api`；可按需覆盖 Core 或 AI 的单个 endpoint。
+同时启动本地平台可用根命令 `uv run lunar-dev`；启动器的 profiles、端口和私有数据目录参数见[启动器说明](../scripts/README.md)。它不重装前端依赖，也不修改本地配置文件。前端通过 `VITE_API_URL` 指定公共 API 基址，默认 `/api`；可按需覆盖 Core 或 AI 的单个 endpoint。
 
 | 路由 | 模块 | 用途 |
 | --- | --- | --- |
