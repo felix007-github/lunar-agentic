@@ -2,7 +2,7 @@
 
 Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料搜索模块，与 Documents、Studio、Citations 共用生产入口和端口，不单独部署。公开入口为 `/api/legal`，前端为 `/search`，负责法律会话、流式回复、引用、受控工具调用、SQLite 执行日志和 LangGraph 中断恢复。当前资料为合成演示数据，不连接真实法律数据库。
 
-会话操作使用按会话编号隔离的锁，不同会话可以独立执行；模型调用通过 `SEARCH_MODEL_CONCURRENCY` 限流，默认并发为 2，并与 Citations 共享容量。SQLite 调用在线程中执行，取消会等待当前事务结束后释放会话锁。
+会话操作使用按会话编号隔离的锁，不同会话可以独立执行；模型调用通过 `SEARCH_MODEL_CONCURRENCY` 限流，允许 1–64、默认并发为 2，并与 Citations 共享容量。SQLite 调用在线程中执行，取消会等待当前事务结束后释放会话锁。
 
 跨库删除、HTML 上传关联及从文件建立会话由应用层 `ConversationService` 统一编排，使用一个事务提交或回滚。公共错误与协议直接使用 `lunar_api.common.errors`、`lunar_api.common.protocol`；项目路径使用根配置 `lunar_api.config`。
 
@@ -26,6 +26,10 @@ Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料�
 
 独立 MCP Tools 提供只读检索能力，Search 通过 MCP Client 调用，不导入其实现。`lunar_gateway` 是进程内无端口的共享传输库；Search 的提示词、输出校验与搜索策略留在本模块。Flows 是同进程的只读查询层，通过本模块仓储读取已保存步骤和结果，不创建投影数据库、不调用模型或触发新执行。
 
+新一轮聊天生成须配置模型。无附件的新聊天会先取得 Tools manifest，因此即使只是问候，也需要 Tools 在线；已有附件时，文档问答可在 Tools 离线时执行，转为法律资料检索仍需 Tools。已完成请求可按原 requestId 和输入重放缓存，不重新调用模型或 Tools；会话读取、重命名和删除不调用模型。状态查询和含中断任务的历史读取会尝试获取 Tools 身份，离线时仍可读取历史及不可恢复原因，显式续跑将失败。
+
+删除会话会删除本模块业务库内的消息、关联执行和恢复元数据，并解除引用文档关联，正在执行的会话返回 409。该操作不物理清理 `checkpoints.sqlite3` 中的图检查点，也不删除 `citations.sqlite3` 中已上传的 HTML。
+
 ## 接口
 
 | API | 用途 |
@@ -42,7 +46,7 @@ Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料�
 | `POST /api/legal/search` | 执行固定演示任务 |
 | `GET /api/legal/searches/{id}` | 读取已保存结果 |
 
-执行绑定模型、读取适配器、工具实现和资料身份；身份变化后拒绝直接续跑旧快照。已有会话、搜索结果和 skill 数据继续读取，历史执行保留原身份，不按当前实现改写。
+只有已准备持久搜索快照、状态为 interrupted 且仍是会话最后一轮的任务才能显式恢复；理解问题、普通回复和附件问答不提供 checkpoint 续跑。执行绑定模型、读取适配器、工具实现和资料身份；身份变化后拒绝直接续跑旧快照。已有会话、搜索结果和 skill 数据继续读取，历史执行保留原身份，不按当前实现改写。
 
 启动、统一配置与已有数据路径选择见 [Lunar API](../../../README.md#配置与数据)。以下命令从仓库根目录执行：
 

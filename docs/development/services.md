@@ -46,7 +46,7 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 
 业务配置统一读取 `services/lunar-api/.env`，模板为同目录 `.env.example`。公共 `AI_*` 提供默认值，`STUDIO_`、`SEARCH_` 前缀覆盖各角色；Studio 模型执行需启用 `STUDIO_AI_PROVIDER=gateway`。客户端不能提交任意 Gateway 地址或密钥。
 
-`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 的资料检索经 MCP 访问 Tools；未启动 Tools 时历史仍可读，需要检索的新任务会返回工具不可用。文档编辑、HTML 自动引用标注和附件问答可以在未连接 Tools 时运行。Tools 当前只提供十条固定合成资料，不调用模型。
+`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 的资料检索经 MCP 访问 Tools；无附件的新聊天在进入意图判断前也需要工具 manifest，包括问候消息。未启动 Tools 时历史仍可读，已完成请求可命中缓存；文档编辑、HTML 引用识别和有附件的文档问答可以在 Tools 离线时运行。Tools 当前只提供十条固定合成资料，不调用模型。
 
 `SEARCH_MODEL_CONCURRENCY` 控制 Search 与 Citations 共享的模型调用容量，默认 `2`，范围 `1`—`64`。同会话互斥与模型容量分别控制，不同会话可以独立操作；当前仍按单个 API 进程管理锁和任务。
 
@@ -58,7 +58,7 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply --include-archives
 ```
 
-迁移器复制数据并保留源，应用阶段将 API `.env` 的 `DATA_DIR` 固定为 `../../data`。它不自动删除旧目录或生成压缩备份；备份验证和旧布局清理需单独执行。本机数据已集中，旧业务服务目录和重复缓存已清理，原始数据和配置的已验证压缩备份保存在 Git 忽略的 `data/backups/`。
+迁移器默认仅输出计划，添加 `--apply` 才复制、校验并切换配置。已有非空目标会被拒绝覆盖；来源已与目标一致时返回 `already-configured`。默认目标下 API `.env` 的 `DATA_DIR` 写为 `../../data`，自定义 `--target` 会写入对应路径；切换前另存已有 `.env` 原文备份。源目录保留，数据压缩备份与旧布局清理需单独执行。本机数据已集中，迁移时的旧业务服务目录已清理，原始数据和配置的已验证压缩备份保存在 Git 忽略的 `data/backups/`。
 
 独有演示数据归档到 `data/demos/from-review/search`，旧浏览器评测证据归档到 `data/reports/browser-evaluations`。纯测试缓存不迁移。普通启动和启动器不会自动复制或清理旧数据。完整规则及本机备份文件名见 [Lunar API README](../../services/lunar-api/README.md#配置与数据)。
 

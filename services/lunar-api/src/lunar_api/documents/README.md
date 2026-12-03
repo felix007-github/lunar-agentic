@@ -14,15 +14,15 @@ Documents 是 [Lunar API](../../../README.md) 同一业务进程内的文档持�
 | GET | `/api/review-cases/{id}/chat-messages` | 分页聊天记录 |
 | GET / PUT | `/api/review-cases/{id}/chat-messages/{message_id}` | 稳定 ID 读取与更新消息 |
 
-数据目录由 `lunar_api.config.Settings` 的 documents 路径提供，默认是仓库根 `data/documents/`，包含 `lunar-agent.db` 与 `files/<sha256>`。Store 每次操作使用独立 SQLite 连接。文件内容按哈希去重；更新 HTML 或删除案例后，只清理不再被其他案例引用的内容。新上传文件有待配对租约，显式清理工具默认只预览。
+数据目录由 `lunar_api.config.Settings` 的 documents 路径提供，默认是仓库根 `data/documents/`，包含 `lunar-agent.db` 与 `files/<sha256>`。Store 每次操作使用独立 SQLite 连接。文件内容按哈希去重；更新 HTML 或删除案例后，只清理不再被其他案例引用且没有有效待配对租约的内容。新上传文件的租约为 24 小时，重复上传会续期；显式清理工具默认只预览。
 
-允许 `.pdf`、`.html`、`.htm`。不支持的扩展名进入上传结果的 `skipped`；HTML 上传与保存移除 script/style 和审阅导航 UI，未闭合的相关标签会拒绝。文件与案例引用关系校验继续保留。
+允许 `.pdf`、`.html`、`.htm`。不支持的扩展名进入上传结果的 `skipped`；HTML 上传与保存移除 script/style 和审阅导航 UI，未闭合的相关标签会使该文件进入 `skipped` 或使保存返回 400，不会把整个上传批次都视为失败。文件与案例引用关系校验继续保留。案例列表默认每页 10 条，最多 100 条；删除案例同时级联删除其文档聊天，不自动删除 Studio 的运行日志。
 
 ## 聊天与编辑边界
 
 每个案例有一组按 sequence 排序的聊天消息。稳定 ID 重复保存只更新正文、状态与 metadata，不改变原 sequence/创建时间；分页默认 100 条、最多 200 条，可用 before 读取更早记录。
 
-状态包括 complete、error、stopped、pending、accepted、rejected、obsolete。只保存最终消息与有界历史摘要，SSE 片段不落为完整回复。Studio 通过本地异步 ChatStore 访问本模块；同步 SQLite/文件操作在线程中运行，取消时等待已开始操作退出后释放轮次锁。
+状态包括 complete、error、stopped、pending、accepted、rejected、obsolete。文档聊天由客户端先通过 Studio 的轮次接口创建 pending 用户消息，再关联轮次发起模型请求，随后保存最终回复、提案说明或失败/停止状态；未关联轮次的独立 AI 请求不自动写入本模块，SSE 预览片段也不作为完整回复落库。消息写入接口允许正文最多 200000 字符、序列化 metadata 最多 100000 字符；用于模型上下文的有界历史由 Studio 另外构建。Studio 通过本地异步 ChatStore 访问本模块；该适配器在线程中运行同步存储，取消时等待已开始操作退出后释放轮次锁。
 
 接受 AI 提案表示编辑器已应用修改，不是保存 HTML。用户保存操作才调用 HTML 写入接口；历史消息和 Run 不具有再次执行编辑操作的权限。
 

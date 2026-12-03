@@ -73,7 +73,7 @@ flowchart LR
     Gateway -->|"HTTP/SSE"| Model["外部模型 Gateway"]
 ```
 
-模块协作使用注入的对象和方法。Studio 通过本地 ChatStore 访问文档聊天；它与 Search、Citations 复用公共 `run_blocking` 卸载同步存储工作，HTML 解析也在线程中执行。取消时等待已开始的数据库操作退出，保留会话或轮次锁的有效范围。搜索执行继续校验版本与幂等身份。
+模块协作使用注入的对象和方法。Studio 的文档聊天适配器与 Search、Citations 复用公共 `run_blocking`，卸载各自链路中的同步存储工作；Search/Citations 的 HTML 解析也在线程中执行。Studio Run 日志仍有同步调用，不能将该封装理解为覆盖所有持久化路径。取消时等待已开始的数据库操作退出，保留会话或轮次锁的有效范围。搜索执行继续校验版本与幂等身份。
 
 根应用创建跨模块 `ConversationService`，将它与同一组会话锁注入 Search，并供 Citations 使用；Search 不创建应用层协调器。Citations 的 `CitationDocumentReader` 在模块内部读取所属会话的文档并解析 HTML，对外只返回文件信息、版本和不可变文本块。Search 通过 `DocumentReader` 接口消费该快照，不导入 Citations 的仓储或 HTML 解析实现。只读适配器的实现指纹参与执行身份，解析方式变化后不会沿用不兼容的旧进度。
 
@@ -97,9 +97,11 @@ Search 按会话互斥；模型调用容量由 `SEARCH_MODEL_CONCURRENCY` 单独
 
 四个业务模块使用 `documents/`、`studio/`、`search/` 三个数据分区；Citations 数据库的物理位置在 Search 分区，数据仍归 Citations 模块管理。数据分区、业务模块与部署进程分别定义。
 
-上传 HTML 后，Citations 自动识别并写入引用标记，聊天提供查看和下载入口，无需人工确认。上传并关联会话、从文件建立会话、删除会话并解除文件关联，由应用层使用同一个 SQLite 附加数据库事务提交或回滚。各模块通过自己的仓储方法读写所属表，服务和数据文件位置不变。
+法律对话页面先上传 HTML，再显式调用分析接口；后端校验引用位置后一次性接受并保存标注，聊天提供查看和下载入口，无需人工确认。单独调用上传 API 只保存文档，不会启动后台分析。上传并关联会话、从文件建立会话、删除会话并解除文件关联，由应用层使用同一个 SQLite 附加数据库事务提交或回滚。各模块通过自己的仓储方法读写所属表，服务和数据文件位置不变。
 
-Studio 和 Search 分别保存业务结果，不再建立 RSI outbox 或后台投递任务。对话流程与任务运行继续提供 `/api/flows`，通过模块方法读取 Search 和 Studio 已保存的步骤与日志，不调用模型、不建立新的投影数据库。原 RSI 数据与备份保留但不会随启动加载。
+删除法律会话清理 `search.sqlite3` 中的会话、消息、执行和恢复元数据，解除附件关联；已上传 HTML 及 `checkpoints.sqlite3` 中的图进度保留。删除文档审阅案例会级联删除 Documents 聊天，但不会自动删除独立的 Studio Run 历史。
+
+Studio 和 Search 分别保存业务结果，不再建立 RSI outbox 或后台投递任务。Search 会话仍保留上下文和已确认用户要求的记忆，属于会话数据；已移除的 RSI 记忆治理、学习和发布是另一套历史流程。对话流程与任务运行继续提供 `/api/flows`，通过模块方法读取 Search 和 Studio 已保存的步骤与日志，不调用模型、不建立新的投影数据库。原 RSI 数据与备份保留但不会随启动加载。
 
 根生命周期统一启动和关闭后台任务、共享 HTTP client 与检索上传任务。当前按单实例运行；内存锁和后台 worker 不支持多个 uvicorn worker 同时操作一份数据。
 

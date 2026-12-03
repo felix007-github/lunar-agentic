@@ -20,7 +20,7 @@ Lunar API 的业务模块位于同一个 `src/lunar_api` 命名空间：
 
 只读 `/api/flows` 查询层保留对话流程及跨应用运行查看，通过模块方法读取已保存的记录，不拥有独立存储。Studio 直接调用异步文档聊天适配器。Studio 与 Search 保存各自的执行日志，不再向 RSI 投递快照或事件；模块不互相打开对方数据库。
 
-`application/` 负责跨模块会话与引用关联的事务编排；`common/` 提供公共错误、HTTP 协议、请求限制、会话锁、模型并发限制及线程卸载。Search 与 Citations 的跨库修改统一提交或回滚，会话级互斥与模型调用总并发分别控制。同步 SQLite 工作从异步请求链路卸载到线程，保持流式接口可响应。
+`application/` 负责跨模块会话与引用关联的事务编排；`common/` 提供公共错误、HTTP 协议、请求限制、会话锁、模型并发限制及线程卸载。Search 与 Citations 的跨库修改统一提交或回滚，会话级互斥与模型调用总并发分别控制。Search/Citations 的同步存储操作和 Studio 文档聊天适配器使用公共线程封装，同步路由由 FastAPI 线程池处理。
 
 跨模块协调器由根应用创建并注入，业务模块不负责装配应用层。Documents、Studio 和 Search 使用各自的 `module.py` 作为装配入口；Search 将 HTTP 路由放在 `api/`，业务逻辑放在 `services/`。附件问答通过只读 `DocumentReader` 接口取得文本快照，HTML 解析和文件归属校验留在 Citations 内部。
 

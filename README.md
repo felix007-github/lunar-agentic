@@ -15,7 +15,7 @@
 | 对话流程 | 会话流程图、节点输入输出与跨应用运行记录 | [流程](http://127.0.0.1:5100/flows) |
 | [引用标注](services/lunar-api/src/lunar_api/citations/README.md) | 上传 HTML、AI 识别引用、自动标注并导出 | [法律对话](http://127.0.0.1:5100/search) |
 
-Studio 与法律搜索的 [Agent Run v1](contracts/agent-run-v1/README.md) 执行详情位于 `/flows?view=runs`，直接读取源模块已保存的日志；保留对话流程，移除 RSI 改进与记忆功能。接受文档提案表示已应用到编辑器，文件保存另行记录。
+Studio 与法律搜索的 [Agent Run v1](contracts/agent-run-v1/README.md) 执行详情位于 `/flows?view=runs`，直接读取源模块已保存的日志。Search 仍保留会话内上下文和已确认用户要求的记忆；已移除的是早期 RSI 的改进、学习、记忆治理与发布流程。接受文档提案表示已应用到编辑器，文件保存另行记录。
 
 ## 安装与启动
 
@@ -26,7 +26,7 @@ uv run --locked scripts/setup.py
 pnpm dev:platform
 ```
 
-安装命令同步锁定依赖并设置本地 pre-commit；启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的进程。模型凭证需自行配置，不随安装生成。
+安装命令同步前后端锁定依赖，并在本仓 Git 工作副本的非 CI/production 环境安装本地 pre-commit；CI、production 或没有 Git 工作副本时跳过钩子安装。安装不创建 `.env` 或模型凭据，新安装需参考 [API 配置模板](services/lunar-api/.env.example) 创建本地配置。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的进程。
 
 也可分别启动，每条命令使用独立终端：
 
