@@ -1,22 +1,22 @@
 .execution-runs-page {
   min-height: calc(100dvh - 56px);
   .runs-workspace { display: grid; grid-template-columns: 250px minmax(250px, .8fr) minmax(320px, 1.2fr); gap: 20px; padding: 20px; max-width: 1800px; margin: auto; align-items: start; }
-  .run-index, .run-execution { background: white; border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; }
+  .run-index, .run-execution { background: var(--flow-surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; }
   .run-index { display: grid; gap: 13px; max-height: calc(100dvh - 166px); }
   .run-index label { font-size: 12px; }
   .run-index select { max-width: 100%; width: 100%; }
   .run-list { display: grid; gap: 8px; overflow: auto; min-height: 0; }
   .run-list button, .run-steps button { text-align: left; display: grid; gap: 8px; padding: 13px; width: 100%; overflow-wrap: anywhere; }
-  .run-list button[aria-pressed=true], .run-steps button[aria-pressed=true] { border-color: var(--primary); background: #f0f3ff; }
+  .run-list button[aria-pressed=true], .run-steps button[aria-pressed=true] { border-color: var(--primary); background: var(--flow-sage); }
   .run-list strong { font-size: 13px; line-height: 1.7; }
-  .run-list span, .run-list small, .run-steps span, .run-steps small { font-size: 11px; color: #7b88a0; line-height: 1.7; }
+  .run-list span, .run-list small, .run-steps span, .run-steps small { font-size: 11px; color: var(--muted); line-height: 1.7; }
   .run-execution h2 { font-size: 18px; margin: 0 0 14px; overflow-wrap: anywhere; }
-  .run-execution p { font-size: 12px; line-height: 1.9; color: #7b88a0; }
+  .run-execution p { font-size: 12px; line-height: 1.9; color: var(--muted); }
   .run-steps { padding-left: 22px; display: grid; gap: 12px; }
-  .run-steps li::marker { color: #8190a8; font-size: 12px; }
+  .run-steps li::marker { color: var(--muted); font-size: 12px; }
   .run-artifacts article { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 14px; }
   .run-artifacts h4 { margin: 4px 0; font-size: 12px; }
-  .run-readonly-note { font-size: 11px; color: #8190a8; line-height: 1.8; }
+  .run-readonly-note { font-size: 11px; color: var(--muted); line-height: 1.8; }
   .run-detail { max-height: calc(100dvh - 166px); }
   @media (max-width: 1100px) { .runs-workspace { grid-template-columns: 220px minmax(0, 1fr); } .run-detail { grid-column: 2; max-height: none; } .run-index { grid-row: 1 / 3; } }
   @media (max-width: 650px) { .runs-workspace { display: flex; flex-direction: column; padding: 14px; gap: 14px; } .run-index, .run-execution, .run-detail { width: 100%; } .run-index { max-height: 350px; } }

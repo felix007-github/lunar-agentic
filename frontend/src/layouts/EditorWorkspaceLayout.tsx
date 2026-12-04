@@ -1,5 +1,7 @@
 import { PanelResizer } from "@/components/common/panel-resizer";
 import PageLoading from "@/components/common/loading/PageLoading";
+import { ConfigProvider } from "antd";
+import { workspaceSurfaceTheme } from "../assets/styles/workspace-theme";
 import type {
   ComponentProps,
   CSSProperties,
@@ -34,6 +36,7 @@ export function EditorWorkspaceLayout({
   workspaceHeader,
 }: EditorWorkspaceLayoutProps) {
   return (
+    <ConfigProvider theme={workspaceSurfaceTheme}>
     <div className="document-page">
       {validationStyles ? <style>{validationStyles}</style> : null}
       {loadError ? (
@@ -60,5 +63,6 @@ export function EditorWorkspaceLayout({
         {assistant}
       </main>
     </div>
+    </ConfigProvider>
   );
 }

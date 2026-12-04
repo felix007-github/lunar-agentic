@@ -1,110 +1,222 @@
+.files-center-container,
+.library-upload-modal {
+  --library-paper: #faf9f5;
+  --library-surface: #fffefa;
+  --library-sage: #e9eee8;
+  --library-ink: #293e38;
+  --library-muted: #64756f;
+  --library-line: #dce2da;
+  --library-accent: #31584f;
+  --wt-button-height-sm: 34px;
+}
+
 .files-center-container {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  .right-side {
-    flex: 1;
-    height: 100%;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    .top-header {
-      flex: 0 0 60px;
-      height: 60px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 0 20px;
-      border-bottom: 2px solid #f0f0f0;
-      .header-title {
-        font-size: 20px;
-        font-weight: 500;
-      }
-    }
-    .content {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      .table-area {
-        padding: 20px;
-        flex: 1;
-        min-height: 0;
-        overflow: auto;
-        box-sizing: border-box;
-        .ant-table-thead {
-          .ant-table-cell {
-            background-color: inherit;
-            font-size: 16px;
-            font-weight: 700;
-            border-bottom: 2px solid #607d8b;
-            padding: 10px 5px;
-            background-color: #fff;
-          }
-        }
-        .ant-table-cell {
-          font-size: 16px;
-          padding: 10px 5px;
-        }
-        .table-row-even {
-          .ant-table-cell {
-            background-color: #f4f7ff;
-          }
-        }
-        .task-id {
-          font-weight: 500;
-          color: var(--wt-text-link);
-          text-decoration: underline;
-          cursor: pointer;
-          display: block;
-          width: 100%;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .action-icons {
-          cursor: pointer;
-          align-items: center;
-          gap: 12px;
-          justify-content: center;
-        }
-        .action-icon-delete {
-          display: inline-flex;
-          color: #d92d20;
-        }
-        .time-show {
-          font-size: 16px;
-          line-height: 18px;
-        }
-        .custom-text{
-          width: 100%;
-          max-width: 480px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-      }
+  background: var(--library-paper);
+  color: var(--library-ink);
 
-      .pagination-container {
-        box-sizing: border-box;
-        flex: 0 0 var(--app-footer-height);
-        border-top: 2px solid #f0f0f0;
-      }
+  .right-side {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .top-header {
+    box-sizing: border-box;
+    display: flex;
+    flex: 0 0 60px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    height: 60px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--library-line);
+
+    .library-page-heading > p {
+      margin: 0 0 3px;
+      color: var(--library-muted);
+      font-size: 9px;
+      line-height: 1.5;
+      letter-spacing: .17em;
+    }
+
+    .header-title {
+      margin: 0;
+      color: var(--library-ink);
+      // The Studio shell forces sans-serif on descendants; keep serif local to this heading.
+      font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif !important;
+      font-size: 23px;
+      font-weight: 400;
+      line-height: 1.3;
+      letter-spacing: .01em;
+    }
+  }
+
+  .content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .table-area {
+    box-sizing: border-box;
+    flex: 1;
+    min-height: 0;
+    padding: 20px;
+    overflow: auto;
+    scrollbar-color: #cbd5cb transparent;
+    scrollbar-width: thin;
+
+    .ant-table {
+      border: 1px solid var(--library-line);
+      border-radius: 10px;
+      background: var(--library-surface);
+      color: var(--library-ink);
+    }
+
+    .ant-table-container {
+      overflow: hidden;
+      border-radius: inherit;
+    }
+
+    .ant-table-thead .ant-table-cell {
+      border-bottom: 1px solid #cbd7ca;
+      background: #f0f2ec;
+      color: #52665d;
+      font-weight: 600;
+    }
+
+    .ant-table-cell {
+      padding: 10px 5px;
+      border-bottom-color: var(--library-line);
+      font-size: 13px;
+    }
+
+    .table-row-even .ant-table-cell {
+      background: #f6f7f2;
+    }
+
+    .ant-table-tbody > .ant-table-row:hover > .ant-table-cell {
+      background: var(--library-sage);
+    }
+
+    .ant-table-tbody > tr:last-child > .ant-table-cell {
+      border-bottom: 0;
+    }
+
+    .ant-empty-description {
+      color: var(--library-muted);
+      font-size: 13px;
+    }
+
+    .task-id {
+      display: block;
+      width: 100%;
+      overflow: hidden;
+      color: var(--library-accent);
+      font-weight: 500;
+      text-decoration: underline;
+      text-decoration-color: #a5b9a9;
+      text-underline-offset: 3px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .task-id:hover {
+      text-decoration-color: var(--library-accent);
+    }
+
+    .action-icons {
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--library-accent);
+      cursor: pointer;
+    }
+
+    .action-icon-delete {
+      display: inline-flex;
+      color: #b25a51;
+    }
+
+    .time-show {
+      color: var(--library-muted);
+      line-height: 18px;
+    }
+
+    .custom-text {
+      width: 100%;
+      max-width: 480px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .pagination-container {
+    box-sizing: border-box;
+    flex: 0 0 var(--app-footer-height);
+    border-top: 1px solid var(--library-line);
+    background: var(--library-surface);
+
+    .ant-pagination {
+      color: var(--library-muted);
+      font-size: 12px;
+    }
+
+    .ant-pagination-item-active {
+      background: var(--library-sage);
     }
   }
 
 }
-.button-stack{
-  display: flex;
-  gap: 10px;
-}
 
-.upload-modal-content {
-  width: min(560px, 72vw);
-  padding: 20px 0;
+.library-upload-modal {
+  .ant-modal-content {
+    padding: 24px;
+    border: 1px solid var(--library-line);
+    border-radius: 16px;
+    background: var(--library-surface);
+    box-shadow: 0 12px 36px #293e3824;
+  }
+
+  .ant-modal-header {
+    margin-bottom: 0;
+    background: transparent;
+  }
+
+  .ant-modal-title {
+    color: var(--library-ink);
+    font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+    font-size: 22px;
+    font-weight: 400;
+  }
+
+  .ant-modal-close {
+    color: var(--library-muted);
+
+    &:hover {
+      background: var(--library-sage);
+      color: var(--library-ink);
+    }
+  }
+
+  .ant-modal-footer {
+    margin-top: 0;
+  }
+
+  .upload-modal-content {
+    width: 100%;
+    padding: 20px 0;
+  }
 
   .ant-upload-wrapper,
   .ant-upload {
@@ -113,5 +225,37 @@
 
   .ant-upload-drag {
     padding: 10px;
+    border-color: #bdcdbf;
+    border-radius: 10px;
+    background: #f5f6f0;
   }
+
+  .ant-upload-wrapper .ant-upload-drag .ant-upload-drag-icon .anticon {
+    color: var(--library-accent);
+  }
+
+  .ant-upload-wrapper .ant-upload-drag .ant-upload-text {
+    color: var(--library-ink);
+    font-size: 14px;
+    line-height: 1.8;
+  }
+
+  .ant-upload-wrapper .ant-upload-drag .ant-upload-hint {
+    color: var(--library-muted);
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  .button-stack {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+}
+
+.files-center-container wt-button:focus-visible,
+.library-upload-modal wt-button:focus-visible {
+  outline: 2px solid var(--library-accent);
+  outline-offset: 3px;
 }

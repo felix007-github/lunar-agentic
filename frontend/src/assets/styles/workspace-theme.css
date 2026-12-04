@@ -1,0 +1,13 @@
+/* Shared WT tokens; each workspace keeps its own layout and button heights. */
+.search-page,
+.flows-page,
+.files-center-container,
+.library-upload-modal,
+.document-page {
+  --wt-color-primary: #31584f;
+  --wt-color-primary-100: #e9eee8;
+  --wt-color-primary-500: #274a42;
+  --wt-color-primary-600: #203f38;
+  --wt-color-primary-900: #18312c;
+  --wt-button-border-radius: 8px;
+}

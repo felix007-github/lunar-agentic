@@ -17,7 +17,7 @@ export function FlowCanvas({ graph, zoom, selectedId, select, hasActive, viewpor
 }) {
   return <div className="viewport" id="viewport" ref={viewportRef} aria-label="对话流程图"><div id="sizer" style={{ width: graph.width * zoom, height: graph.height * zoom }}><div id="canvas" style={{ width: graph.width, height: graph.height, transform: `scale(${zoom})` }}>
           {graph.nodes.length ? <>
-            <svg width={graph.width} height={graph.height} aria-hidden="true"><defs><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8296dc" /></marker></defs>
+            <svg width={graph.width} height={graph.height} aria-hidden="true"><defs><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--flow-edge-active, #83a093)" /></marker></defs>
               {graph.edges.map((edge, index) => { const a = graph.nodes.find(node => node.id === edge.from), b = graph.nodes.find(node => node.id === edge.to); if (!a || !b) return null; const shape = edgeShape(edge, a, b); return <g key={index} className={'edge' + (edge.active ? ' active' : '')}><path d={shape.path} markerEnd="url(#flow-arrow)" />{edge.label && <text x={shape.x} y={shape.y} textAnchor="middle">{edge.label}</text>}</g>; })}
             </svg>
             {graph.groups?.map(group => <div className="round-label" key={group.id} style={{ top: group.y }}>{group.title} · {group.description}</div>)}

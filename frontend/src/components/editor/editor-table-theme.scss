@@ -1,0 +1,130 @@
+// Table UI portals are mounted on body; limit this bridge to an open document workspace.
+// Only controls and transient selection decorations are themed, never authored table cells.
+body:has(.document-page) {
+  .lunar-table-toolbar,
+  .lunar-table-popover {
+    border-color: var(--document-border, #dce2da);
+    background: var(--document-surface, #fffefa);
+    color: var(--document-text, #293e38);
+    box-shadow: 0 4px 18px rgb(41 62 56 / 12%);
+  }
+
+  .lunar-table-toolbar__property-mark {
+    background: var(--document-surface, #fffefa);
+  }
+
+  .lunar-table-toolbar__chevron,
+  .lunar-table-cell-menu__hint strong,
+  .lunar-table-picker,
+  .lunar-table-properties {
+    color: var(--document-text, #293e38);
+  }
+
+  .lunar-table-toolbar__divider,
+  .lunar-table-menu__separator {
+    background: var(--document-border, #dce2da);
+  }
+
+  .lunar-table-button {
+    color: var(--document-text, #293e38);
+  }
+
+  .lunar-table-button:hover:not(:disabled),
+  .lunar-table-button[aria-pressed="true"],
+  .lunar-table-button[aria-expanded="true"] {
+    background: var(--document-sage, #e9eee8);
+    color: var(--document-accent, #31584f);
+  }
+
+  .lunar-table-button:focus-visible,
+  .lunar-table-menu__item:focus-visible,
+  .lunar-table-picker__cell:focus-visible {
+    outline-color: var(--document-accent, #31584f);
+  }
+
+  .lunar-table-menu__item[aria-checked="true"],
+  .lunar-table-menu__item:hover:not(:disabled) {
+    background: var(--document-sage, #e9eee8);
+    color: var(--document-accent, #31584f);
+  }
+
+  .lunar-table-cell-menu__hint,
+  .lunar-table-properties__label,
+  .lunar-table-properties__notice {
+    color: var(--document-muted, #64756f);
+  }
+
+  .lunar-table-cell-menu__hint,
+  .lunar-table-properties__footer {
+    border-color: var(--document-border, #dce2da);
+  }
+
+  .lunar-table-picker__dimensions,
+  .lunar-table-properties__reset {
+    color: var(--document-accent, #31584f);
+  }
+
+  .lunar-table-picker__cell {
+    border-color: #c2d0c1;
+    background: var(--document-surface, #fffefa);
+  }
+
+  .lunar-table-picker__cell.is-active {
+    border-color: var(--document-accent, #31584f);
+    background: #dde6dc;
+  }
+
+  .lunar-table-picker__custom input,
+  .lunar-table-properties select {
+    border-color: #c2d0c1;
+    background: var(--document-surface, #fffefa);
+    color: var(--document-text, #293e38);
+  }
+
+  .lunar-table-picker__custom input:focus-visible,
+  .lunar-table-properties select:focus-visible {
+    outline: 2px solid var(--document-accent, #31584f);
+    outline-offset: 1px;
+  }
+
+  .lunar-table-picker__custom button {
+    background: var(--document-accent, #31584f);
+    color: #fff;
+  }
+
+  .lunar-table-properties strong {
+    color: var(--document-text, #293e38);
+  }
+
+  .lunar-table-properties__row button {
+    border-color: var(--document-border, #dce2da);
+  }
+
+  // Preserve the destructive action separately from the workspace accent.
+  .lunar-table-button--danger {
+    color: #b25a51;
+  }
+
+  .lunar-table-button--danger:hover:not(:disabled) {
+    background: #fbefed;
+    color: #963e36;
+  }
+
+  .lunar-table-selection__frame {
+    border-color: var(--document-accent, #31584f);
+  }
+
+  .lunar-table-selection__cell {
+    border-color: #83a093;
+    background: rgb(49 88 79 / 6%);
+  }
+
+  .lunar-editor__document .lunar-table-column-handle::after {
+    background: var(--document-accent, #31584f);
+  }
+
+  .lunar-editor__document .lunar-table-cell--selected::after {
+    background: rgb(49 88 79 / 14%);
+    box-shadow: inset 0 0 0 2px rgb(49 88 79 / 60%);
+  }
+}

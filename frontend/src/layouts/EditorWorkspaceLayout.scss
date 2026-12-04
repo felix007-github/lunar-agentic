@@ -1,9 +1,16 @@
 .document-page {
-  --document-bg: #f4f5f7;
-  --document-surface: #fff;
-  --document-border: #e2e7ec;
-  --document-accent: #1e4db7;
-  --document-text: #1d2939;
+  --document-bg: #faf9f5;
+  --document-surface: #fffefa;
+  --document-border: #dce2da;
+  --document-accent: #31584f;
+  --document-text: #293e38;
+  --document-muted: #64756f;
+  --document-sage: #e9eee8;
+  --document-blue: #edf2f5;
+  --document-selection-background: rgb(49 88 79 / 14%);
+  --document-selection-border: rgb(49 88 79 / 24%);
+  --wt-surface-primary: #fffefa;
+  --wt-button-height-sm: 32px;
   --document-chat-width: 400px;
 
   position: relative;
@@ -62,11 +69,6 @@
   overflow: hidden;
 }
 
-.document-page__workspace-content .document-page__editor {
-  max-width: none;
-  flex: 1 1 auto;
-}
-
 .document-page__split--resizing {
   cursor: col-resize;
   user-select: none;
@@ -74,6 +76,14 @@
 
 .document-page__chat-resizer {
   flex-shrink: 0;
+  background: var(--document-surface);
+
+  &::before { background: var(--document-border); }
+  &::after { background: var(--document-accent); }
+
+  &:hover::before,
+  &:focus-visible::before,
+  &.panel-resizer--active::before { background: var(--document-accent); }
 }
 
 @media (max-width: 1000px) {
@@ -108,7 +118,7 @@
     left: 0;
     width: 100%;
     height: 1px;
-    background: #dfe4eb;
+    background: var(--document-border);
     transform: none;
   }
 }

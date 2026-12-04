@@ -36,6 +36,7 @@ import { TableToolbar } from "@mache-hangar/lunar-editor-react/extensions/table-
 import "@mache-hangar/lunar-editor-react/extensions/table-ui.css";
 import { EMPTY_TABLE_STATE, type TableCommand } from '@mache-hangar/lunar-editor-react/extensions/table';
 import "./styles.scss";
+import "./editor-table-theme.scss";
 
 const editorHeatContainerSelector =
   ".document-page__editor-document";
@@ -43,14 +44,14 @@ const editorHeatContainerSelector =
 const editorHeatItemOptions: HeatItemData[] = [
   {
     targetSelector: "add",
-    color: "#667eea",
+    color: "#3b8066",
     height: 2,
     tooltip: "Add",
     mode: "inner",
   },
   {
     targetSelector: "del",
-    color: "#764ba2",
+    color: "#b25a51",
     height: 2,
     tooltip: "Del",
     mode: "inner",

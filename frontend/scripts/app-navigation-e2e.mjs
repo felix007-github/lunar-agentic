@@ -92,6 +92,25 @@ try {
     });
     assert.ok(aligned, 'The sidebar and Workstation pagination footers must align');
   }
+  async function libraryUploadDialog() {
+    const trigger = '.files-center-container .top-header wt-button';
+    const dialog = '.library-upload-modal';
+    await page.focus(trigger); await page.keyboard.press('Enter');
+    await page.waitForSelector(dialog, { visible: true });
+    await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, dialog);
+    assert.ok(await page.$eval(dialog, element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth;
+    }), 'The upload dialog must fit the viewport');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(dialog, { hidden: true });
+    await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, trigger);
+    await page.keyboard.press('Space');
+    await page.waitForSelector(dialog, { visible: true });
+    await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, dialog);
+    await page.locator(dialog + ' wt-button').filter(button => button.textContent.trim() === 'Cancel').click();
+    await page.waitForSelector(dialog, { hidden: true });
+  }
   async function navigate(href, selector, mobile = false) {
     if (mobile) await page.click('[aria-label="打开导航"]');
     await page.click(`.app-navigation a[href="${href}"]`);
@@ -143,6 +162,7 @@ try {
   assert.ok(desktop.contentLeft >= desktop.sidebarRight - 1); assert.equal(desktop.vertical, true);
   await active('/files-center'); await noOverflow();
   await assertFooterAlignment();
+  await libraryUploadDialog();
   await page.screenshot({ path: directory + 'navigation-desktop.png', fullPage: true, waitForFonts: false });
   const collapse = '[aria-label="Collapse sidebar"]', expand = '[aria-label="Expand sidebar"]';
   assert.equal(await page.$eval(collapse, element => element.getAttribute('aria-controls')), 'platform-navigation');
@@ -215,6 +235,7 @@ try {
   assert.equal(await page.$eval(open, element => element === document.activeElement), true, 'Escape returns focus to the navigation toggle');
   await page.click(open); await page.click(close); await page.waitForSelector('#platform-navigation', { hidden: true });
   for (const [href, selector] of [...routes.slice(1).reverse(), routes[0]]) await navigate(href, selector, true);
+  await libraryUploadDialog();
   await page.screenshot({ path: directory + 'navigation-mobile.png', fullPage: true, waitForFonts: false });
 
   const preferenceKey = 'lunar-agent-navigation-collapsed-v1';

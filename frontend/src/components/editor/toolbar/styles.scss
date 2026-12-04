@@ -6,8 +6,8 @@
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  border-bottom: 1px solid #dfe4eb;
-  background: #fff;
+  border-bottom: 1px solid var(--document-border);
+  background: var(--document-surface);
 }
 
 .document-editor-toolbar__tools {
@@ -23,7 +23,7 @@
   width: 1px;
   height: 22px;
   flex: 0 0 1px;
-  background: #dfe4eb;
+  background: var(--document-border);
 }
 
 .document-editor-toolbar__tools::-webkit-scrollbar {
@@ -35,7 +35,7 @@
   flex: 0 0 auto;
   align-items: center;
   padding: 0 7px;
-  border-right: 1px solid #dfe4eb;
+  border-right: 1px solid var(--document-border);
   gap: .5em;
 }
 
@@ -53,7 +53,7 @@
   min-width: 30px;
   justify-content: center;
   padding: 0;
-  color: #435466;
+  color: var(--document-muted);
   border-radius: 5px;
   box-shadow: none;
   span {
@@ -64,20 +64,20 @@
 
 .document-editor-toolbar
   wt-button.document-editor-toolbar__button.plain:hover {
-  background: #f1f4f8;
+  background: var(--document-sage);
   transform: none;
 }
 
 .document-editor-toolbar
   wt-button.document-editor-toolbar__button--active.plain {
-  background: #e8efff;
-  color: #1e4db7;
+  background: var(--document-sage);
+  color: var(--document-accent);
 }
 
 .document-editor-toolbar
   wt-button.document-editor-toolbar__button--mixed.plain {
-  background: linear-gradient(135deg, #e8efff 50%, transparent 50%);
-  color: #1e4db7;
+  background: linear-gradient(135deg, var(--document-sage) 50%, transparent 50%);
+  color: var(--document-accent);
 }
 
 .document-editor-toolbar
@@ -96,28 +96,28 @@
   padding: 3px;
   border: 0;
   border-radius: 8px;
-  background: #edf0fb;
+  background: var(--document-sage);
 }
 
 .document-editor-toolbar__modes .wt-tab-bar-indicator {
   top: 3px;
   height: 26px;
   border-radius: 5px;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(44 62 100 / 8%);
+  background: var(--document-surface);
+  box-shadow: 0 1px 3px rgb(41 62 56 / 8%);
 }
 
 .document-editor-toolbar__modes .wt-tab-bar-item {
   height: 26px;
   padding-inline: 12px;
-  color: #285072;
+  color: var(--document-muted);
   font-size: 13px;
   font-weight: 400;
   line-height: 26px;
 }
 
 .document-editor-toolbar__modes .wt-tab-bar-item.active {
-  color: #143755;
+  color: var(--document-accent);
 }
 
 .document-editor-toolbar__modes .wt-tab-bar-item.active .wt-tab-bar-item-label {
@@ -125,7 +125,7 @@
 }
 
 .document-editor-toolbar__modes:focus-visible {
-  outline: 2px solid #667eea;
+  outline: 2px solid var(--document-accent);
   outline-offset: 1px;
 }
 

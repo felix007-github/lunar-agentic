@@ -1,7 +1,8 @@
-import { WtButton, WtIcon, WtTooltip } from "@mache-hangar/components/react";
+import { WtIcon, WtTooltip } from "@mache-hangar/components/react";
 import { CloseOutlined } from "@ant-design/icons";
 import { Modal } from "antd";
 import { useState } from "react";
+import { UiButton } from "../common/UiButton";
 import "./styles.scss";
 
 type EditorHeaderProps = Readonly<{
@@ -39,10 +40,10 @@ export function EditorHeader({
         <div className="document-page__header-controls">
           <div className="document-page__header-actions">
             <WtTooltip content="Open source PDF in a new tab">
-              <WtButton
+              <UiButton
                 disabled={!pdfUrl}
                 aria-label="Open source PDF in a new tab"
-                onClick={() => {
+                onPress={() => {
                   if (pdfUrl) window.open(pdfUrl, "_blank", "noopener,noreferrer");
                 }}
                 plain
@@ -50,23 +51,24 @@ export function EditorHeader({
                 style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}
               >
                 <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
-              </WtButton>
+              </UiButton>
             </WtTooltip>
-            <WtButton
+            <UiButton
               disabled={!canSave || saving}
               loading={saving}
-              onClick={onSave}
+              onPress={onSave}
               plain
               size="medium"
               style={{ height: "32px" }}
               title={canSave ? "Save HTML" : "Save is unavailable"}
             >
               Save
-            </WtButton>
+            </UiButton>
           </div>
         </div>
       </header>
       <Modal
+        className="document-close-modal"
         centered
         destroyOnHidden
         open={closeConfirmationOpen}

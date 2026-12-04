@@ -52,7 +52,13 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('无法同步'));assert.equal(await page.$$('.conversation').then(n=>n.length),0);
  state.business.online=true;state.business.conversations=originalIndex;await page.click('#refresh');await page.waitForFunction(()=>document.querySelectorAll('.conversation').length===3);
  await page.click('[data-conversation="chat-b"]');await page.waitForFunction(()=>document.querySelector('#conversation-title')?.textContent==='另一个对话');
- const zoom=await page.$eval('#zoom-value',e=>parseInt(e.textContent));await page.click('#zoom-in');assert.ok(await page.$eval('#zoom-value',e=>parseInt(e.textContent))>zoom);await page.click('#fit');
+ await page.waitForFunction(()=>document.querySelector('#zoom-in')?.disabled===false);
+ const zoom=await page.$eval('#zoom-value',e=>parseInt(e.textContent));await page.click('#zoom-in');
+ await page.waitForFunction(previous=>parseInt(document.querySelector('#zoom-value').textContent)>previous,{},zoom);
+ const enlarged=await page.$eval('#zoom-value',e=>parseInt(e.textContent));
+ await page.focus('#zoom-out');await page.keyboard.press('Space');
+ await page.waitForFunction(previous=>parseInt(document.querySelector('#zoom-value').textContent)<previous,{},enlarged);
+ await page.focus('#fit');await page.keyboard.press('Enter');
  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#conversation-title')?.textContent==='另一个对话');
  fail=true;await page.click('#refresh');await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('模拟读取失败'));assert.equal(await page.$$('.flow-node').then(n=>n.length),3);
  await page.setViewport({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

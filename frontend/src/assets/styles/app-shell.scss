@@ -15,14 +15,22 @@
 }
 
 .app-sidebar {
+  --app-nav-surface: #fffefa;
+  --app-nav-ink: #293e38;
+  --app-nav-muted: #64756f;
+  --app-nav-accent: #31584f;
+  --app-nav-line: #dce2da;
+  --app-nav-hover: #f0f2ec;
+  --app-nav-selected: #e9eee8;
   box-sizing: border-box;
   display: flex;
   flex: 0 0 var(--app-sidebar-width);
   flex-direction: column;
   width: var(--app-sidebar-width);
   min-height: 0;
-  border-right: 1px solid #e4e8f1;
-  background: #fff;
+  border-right: 1px solid var(--app-nav-line);
+  background: var(--app-nav-surface);
+  color: var(--app-nav-ink);
 }
 
 .app-sidebar-header {
@@ -36,13 +44,14 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: #293957;
+  color: var(--app-nav-accent);
   font-size: 14px;
   font-weight: 650;
   text-decoration: none;
   white-space: nowrap;
 
   > wt-icon { flex: none; }
+  &:focus-visible { outline: 2px solid var(--app-nav-accent); outline-offset: 4px; }
 }
 
 .app-mobile-navigation-toggle { display: none; }
@@ -66,7 +75,7 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #69758a;
+  color: var(--app-nav-muted);
   font: inherit;
   font-size: 13px;
   line-height: 22px;
@@ -75,13 +84,13 @@
   white-space: nowrap;
   cursor: pointer;
 
-  &:hover { background: #f5f7fb; color: #293957; }
-  &:focus-visible { outline: 2px solid #425ec4; outline-offset: -2px; }
+  &:hover { background: var(--app-nav-hover); color: var(--app-nav-ink); }
+  &:focus-visible { outline: 2px solid var(--app-nav-accent); outline-offset: -2px; }
 }
 
 .app-navigation-link.active {
-  background: #eef2ff;
-  color: #425ec4;
+  background: var(--app-nav-selected);
+  color: var(--app-nav-accent);
   font-weight: 650;
 }
 
@@ -107,7 +116,7 @@
   align-items: center;
   margin-top: auto;
   padding: 0 12px;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--app-nav-line);
 }
 
 .app-navigation-collapse { width: 100%; }
@@ -128,10 +137,13 @@
 
   .app-brand { min-width: 0; }
 
-  .app-brand-name,
-  .app-navigation-label {
+  .app-brand-name {
     min-width: 0;
     overflow: hidden;
+  }
+
+  .app-brand-name,
+  .app-navigation-label {
     transition: opacity 140ms ease-out, visibility 0s;
   }
 
@@ -167,7 +179,7 @@
     width: 100%;
     max-height: 100%;
     border-right: 0;
-    border-bottom: 1px solid #e4e8f1;
+    border-bottom: 1px solid var(--app-nav-line);
   }
 
   .app-sidebar-header {
@@ -185,11 +197,11 @@
     border: 0;
     border-radius: 8px;
     background: transparent;
-    color: #293957;
+    color: var(--app-nav-accent);
     cursor: pointer;
 
-    &:hover { background: #f5f7fb; }
-    &:focus-visible { outline: 2px solid #425ec4; outline-offset: -2px; }
+    &:hover { background: var(--app-nav-hover); }
+    &:focus-visible { outline: 2px solid var(--app-nav-accent); outline-offset: -2px; }
   }
 
   .app-navigation { display: none; gap: 2px; padding: 4px 12px 12px; }

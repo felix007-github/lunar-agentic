@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
+import { ConfigProvider } from 'antd';
+import { workspaceTheme } from '../assets/styles/workspace-theme';
 import { errorText } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
 import { SearchMessageCard } from '../components/chat/SearchMessageCard';
@@ -109,14 +111,18 @@ export function SearchPage() {
   }, []);
 
   useLayoutEffect(() => {
-    if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    if (!scroll.current) return;
+    if (!conversation?.messages.length) scroll.current.scrollTop = 0;
+    else if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [conversation]);
 
   useEffect(() => {
     const messages = scroll.current?.querySelector('#messages');
     if (!messages) return;
     const observer = new ResizeObserver(() => {
-      if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+      if (!scroll.current) return;
+      if (!messages.querySelector('.message')) scroll.current.scrollTop = 0;
+      else if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     });
     observer.observe(messages);
     return () => observer.disconnect();
@@ -233,7 +239,7 @@ export function SearchPage() {
     });
   }
 
-  return <div
+  return <ConfigProvider theme={workspaceTheme}><div
     ref={workspace}
     className={previewOpen ? "search-page search-page--with-preview" : "search-page"}
     onKeyDown={event => {
@@ -241,6 +247,7 @@ export function SearchPage() {
     }}
   >
     <aside className={'sidebar' + (sidebar ? ' open' : '')} id="sidebar">
+      <div className="search-sidebar-heading"><span className="search-sidebar-symbol" aria-hidden="true">↻</span><div><strong>对话空间</strong><span>让每一次探索都有迹可循</span></div></div>
       <UiButton plain id="new-chat" className="new-chat" disabled={busy} onPress={newChat}><WtIcon slot="before" name="add" size="16px" aria-hidden="true" />新建对话</UiButton>
       <p className="sidebar-label">最近对话</p>
       <ConversationList
@@ -270,6 +277,7 @@ export function SearchPage() {
       <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link to="/flows">对话流程 →</Link></div>
     </aside>
     <main aria-label="法律资料搜索">
+      <header className="search-heading"><div><p className="search-heading-label">RESEARCH WORKSPACE</p><h1>法律资料搜索</h1></div><span className="search-heading-note">检索 / 引用 / 文档</span></header>
       <div className="chat-body">
       <MessageNavigator key={conversation?.id || 'new'} conversationId={conversation?.id} entries={navigationEntries} scrollRef={scroll} onNavigate={() => { follow.current = false; }} />
       <div className="chat-scroll" id="chat-scroll" ref={scroll} onScroll={() => { const element = scroll.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }}>
@@ -292,8 +300,8 @@ export function SearchPage() {
               onViewFile={viewFile}
               onSelectAttachment={index === conversation.messages.length - 1 ? option => void send({ message, index: option }) : undefined}
             />}</div>) :
-          <section className="welcome"><p className="eyebrow">LEGAL SEARCH</p><h2>有什么法律检索问题？</h2><p>直接提问，也可以上传 HTML 识别并标记引用。<br />文件、候选引用和最终结果都会保留在对话中。</p>
-            <div className="suggestions">{state?.tasks.slice(0, 3).map(task => <UiButton plain key={task.id} disabled={busy} data-prompt={task.question} onPress={() => { setInput(task.question); textarea.current?.focus(); }}>{task.question}</UiButton>)}</div>
+          <section className="welcome"><div className="welcome-emblem" aria-hidden="true"><WtIcon name="article" size="23px" /></div><p className="eyebrow">A LITTLE CONTEXT. A CLEARER ANSWER.</p><h2>从一个问题，<br />找到有据可循的答案。</h2><p>直接提问，或上传 HTML，让引用清晰可见。<br />文件、引用标注与最终结果，都会留在这段对话里。</p>
+            <div className="suggestions">{state?.tasks.slice(0, 3).map((task, index) => <UiButton plain key={task.id} disabled={busy} data-prompt={task.question} onPress={() => { setInput(task.question); textarea.current?.focus(); }}><span className="suggestion-number" aria-hidden="true">0{index + 1}</span><span className="suggestion-question">{task.question}</span><span className="suggestion-arrow" aria-hidden="true">↗</span></UiButton>)}</div>
           </section>}
         </div>
       </div>
@@ -322,5 +330,5 @@ export function SearchPage() {
       aria-label="文件预览"
       aria-hidden={!previewOpen}
     />
-  </div>;
+  </div></ConfigProvider>;
 }

@@ -2,14 +2,3 @@
 .loop-workspace .search-page { height: 100%; }
 .loop-workspace .search-page main { height: 100%; }
 .loop-workspace .flows-page { min-height: 100%; }
-.flows-page .conversations, .flows-page .node-detail { height: calc(100dvh - 170px); max-height: calc(100dvh - 170px); }
-.flows-page .viewport { height: calc(100dvh - 340px); }
-.flows-page .message h1, .flows-page .message h2, .flows-page .message h3 { font-size: 15px; }
-@media(max-width:950px) { .flows-page .node-detail { height: auto; max-height: 500px; } .flows-page .viewport { height: 520px; } }
-@media(max-width:650px) {
-
-
-  .flows-page .conversations { height: auto; max-height: 280px; }
-  .flows-page .node-detail { max-height: none; }
-  .flows-page .viewport { height: 440px; }
-}

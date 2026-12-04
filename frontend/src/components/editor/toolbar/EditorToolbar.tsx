@@ -1,4 +1,5 @@
-import { WtButton, WtIcon, WtTabBar } from "@mache-hangar/components/react";
+import { WtIcon, WtTabBar } from "@mache-hangar/components/react";
+import { UiButton } from "../../common/UiButton";
 import { useState } from "react";
 import type {
   HtmlEditorMode,
@@ -165,7 +166,7 @@ export function EditorToolbar({
                   : "",
               ].filter(Boolean).join(" ");
               return (
-                <WtButton
+                <UiButton
                   key={tool.label}
                   plain
                   size="small"
@@ -179,14 +180,15 @@ export function EditorToolbar({
                   disabled={disabled}
                   title={tool.label}
                   onMouseDown={event => event.preventDefault()}
-                  onClick={disabled ? undefined : historyAction
-                    ? () => onHistory(historyAction)
-                    : formattingTag ? () => onFormat(formattingTag) : undefined}
+                  onPress={() => {
+                    if (historyAction) onHistory(historyAction);
+                    else if (formattingTag) onFormat(formattingTag);
+                  }}
                 >
                   <span slot="before" aria-hidden="true">
                     <WtIcon name={tool.icon} size="18" />
                   </span>
-                </WtButton>
+                </UiButton>
               );
             })}
           </div>

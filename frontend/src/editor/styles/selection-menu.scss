@@ -5,11 +5,11 @@
   align-items: center;
   gap: 4px;
   padding: 3px;
-  border: 1px solid #d9dee8;
+  border: 1px solid var(--document-border, #d9dee8);
   border-radius: 7px;
-  background: #fff;
+  background: var(--document-surface, #fff);
   box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
-  color: #1f2937;
+  color: var(--document-text, #1f2937);
   user-select: none;
 }
 
@@ -29,44 +29,18 @@
   line-height: 1;
 
   &:hover {
-    background: #f2f4f7;
+    background: var(--document-sage, #f2f4f7);
   }
 }
 
 .rich-editor-selection-menu__button--ai {
-  color: #455a64;
-
-  &:hover {
-    background: #f2f4f7;
-  }
+  color: var(--document-accent, #455a64);
 }
 
 .rich-editor-selection-menu__icon {
   display: block;
   width: 18px;
   height: 18px;
-}
-
-.rich-editor-selection-menu__comment-icon {
-  position: relative;
-  display: block;
-  width: 14px;
-  height: 12px;
-  border: 1.6px solid currentColor;
-  border-radius: 7px;
-
-  &::after {
-    position: absolute;
-    right: 1px;
-    bottom: -4px;
-    width: 5px;
-    height: 5px;
-    border-right: 1.6px solid currentColor;
-    border-bottom: 1.6px solid currentColor;
-    background: #fff;
-    content: '';
-    transform: rotate(45deg);
-  }
 }
 
 .lunar-editor__document {
@@ -98,6 +72,6 @@
 @media (prefers-reduced-motion: reduce) {
   .lunar-editor__document .rich-editor__selection-link-target {
     animation: none;
-    outline: 2px solid #1e4db7;
+    outline: 2px solid var(--document-accent, #1e4db7);
   }
 }

@@ -99,18 +99,18 @@
     align-items: center;
     justify-content: center;
     padding: 0px 5px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--document-border, #cbd5e1);
     border-radius: 4px;
-    background: #fff;
-    color: #334155;
+    background: var(--document-surface, #fff);
+    color: var(--document-text, #334155);
     cursor: pointer;
     font-size: 14px;
     white-space: nowrap;
   }
 
   .review-change-actions__button:hover {
-    border-color: #4263eb;
-    background: #f8fbff;
+    border-color: var(--document-accent, #4263eb);
+    background: var(--document-sage, #f8fbff);
   }
 
   .review-change-actions__button[data-review-action='accept'] {

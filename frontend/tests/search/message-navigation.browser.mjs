@@ -149,8 +149,16 @@ try {
   await page.waitForSelector('.chat-navigation-preview-card', { visible: true });
   await page.screenshot({ path: cache + 'message-navigation-mobile.png', waitForFonts: false });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.setViewport({ width: 390, height: 500 });
+  await page.locator(tick(2)).click();
+  await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop > 0);
+  await page.click('#new-chat-mobile');
+  await page.waitForSelector('.welcome');
+  await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop === 0);
+  assert.ok(await page.$eval('#chat-scroll', element => element.scrollHeight > element.clientHeight), 'compact empty state exercises overflow');
+  assert.ok(await page.$eval('.welcome h2', element => element.getBoundingClientRect().top >= document.querySelector('#chat-scroll').getBoundingClientRect().top), 'new chat shows its heading after reading history');
   assert.deepEqual(errors, []);
-  console.log('PASS: turn locations, previews, HTML titles, bookmarks/reload/isolation, click/keyboard navigation, streaming scroll preservation and mobile layout. In-memory UI fixture only.');
+  console.log('PASS: turn locations, previews, HTML titles, bookmarks/reload/isolation, click/keyboard navigation, streaming scroll preservation, mobile layout and new-chat scroll reset. In-memory UI fixture only.');
 } catch (error) {
   console.error(logs);
   if (browser) for (const page of await browser.pages()) console.error('PAGE', page.url(), await page.evaluate(() => ({

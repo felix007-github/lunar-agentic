@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { errorText } from '../services/operations-api';
 import { runsApi } from '../services/runs-api';
 import { RunDetail } from '../components/inspector/RunDetail';
+import { UiButton } from '../components/common/UiButton';
 import { applicationLabels, executionLink, executionStatuses, selectedRun, selectedStep, stepStatus } from '../models/runs.js';
 import type { PlatformRun, PlatformStep } from '../types/runs';
 import '../assets/styles/pages/runs.css';
@@ -59,7 +60,7 @@ export function RunsPage() {
   }
 
   return <div className="flows-page execution-runs-page">
-    <header><Link className="brand" to="/flows?view=runs">对话流程 <span>任务运行</span></Link><nav><Link to="/flows">法律对话流程 →</Link><button data-refresh-runs disabled={loading} onClick={() => refresh.current?.()}>刷新记录</button></nav></header>
+    <header><div className="flow-page-heading"><p>PROCESS WORKSPACE</p><Link className="brand" to="/flows?view=runs">对话流程 <span>任务运行</span></Link></div><nav><Link to="/flows">法律对话流程 →</Link><UiButton data-refresh-runs disabled={loading} onPress={() => refresh.current?.()}>刷新记录</UiButton></nav></header>
     <main className="runs-workspace">
       <aside className="run-index"><h1>任务运行</h1>
         <label htmlFor="run-application">应用</label><select id="run-application" value={application} onChange={event => { setItems([]); setSelection(undefined); setParams(event.target.value ? { view: 'runs', application: event.target.value } : { view: 'runs' }, { replace: true }); }}><option value="">全部应用</option><option value="studio">Studio 文档任务</option><option value="legal-search">法律搜索</option></select>

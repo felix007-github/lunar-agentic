@@ -5,6 +5,7 @@ import { flowsApi } from '../services/flows-api';
 import { conversations, conversationGraph } from '../models/conversations.js';
 import { FlowNodeDetail } from '../components/inspector/FlowNodeDetail';
 import { FlowCanvas } from '../components/inspector/FlowCanvas';
+import { UiButton } from '../components/common/UiButton';
 import type { BusinessConversation, ConversationItem, FlowGraph, ReviewRecord } from '../types/flows';
 
 export function FlowsPage() {
@@ -89,7 +90,7 @@ export function FlowsPage() {
   useLayoutEffect(fit, [active?.id, graph.width]);
 
   return <div className="flows-page">
-    <header><Link className="brand" to="/flows">对话流程</Link><nav><Link to="/flows?view=runs">任务运行 →</Link><Link id="business-link" to="/search">法律搜索 →</Link><button id="refresh" disabled={loading} onClick={() => void loadRef.current?.()}>刷新采集</button></nav></header>
+    <header><div className="flow-page-heading"><p>PROCESS WORKSPACE</p><Link className="brand" to="/flows">对话流程</Link></div><nav><Link to="/flows?view=runs">任务运行 →</Link><Link id="business-link" to="/search">法律搜索 →</Link><UiButton id="refresh" disabled={loading} onPress={() => void loadRef.current?.()}>刷新采集</UiButton></nav></header>
     <main className="workspace">
       <aside className="conversations"><div className="section-title"><h1>业务对话</h1><span id="conversation-count">{visible.length === items.length ? items.length : `${visible.length}/${items.length}`}</span></div>
         <label className="sr-only" htmlFor="search">搜索对话</label><input id="search" type="search" placeholder="搜索对话…" value={query} onChange={event => setQuery(event.target.value)} />
@@ -100,7 +101,7 @@ export function FlowsPage() {
       </aside>
       <section className="flow-area"><div className="flow-heading"><div><h2 id="conversation-title">{active?.title || '选择一段对话'}</h2><p id="conversation-note">{graph.note || '会话列表与法律搜索页同步。'}</p></div></div>
         <div className="canvas-toolbar"><span>对话执行流程</span>
-          <div className="zoom-controls"><button id="zoom-out" aria-label="缩小" disabled={loading} onClick={() => setZoom(value => Math.max(.45, value - .1))}>−</button><output id="zoom-value">{Math.round(zoom * 100)}%</output><button id="zoom-in" aria-label="放大" disabled={loading} onClick={() => setZoom(value => Math.min(1.6, value + .1))}>＋</button><button id="fit" disabled={loading} onClick={() => { fit(); viewport.current?.scrollTo(0, 0); }}>适应画布</button></div>
+          <div className="zoom-controls"><UiButton plain id="zoom-out" aria-label="缩小" disabled={loading} onPress={() => setZoom(value => Math.max(.45, value - .1))}>−</UiButton><output id="zoom-value">{Math.round(zoom * 100)}%</output><UiButton plain id="zoom-in" aria-label="放大" disabled={loading} onPress={() => setZoom(value => Math.min(1.6, value + .1))}>＋</UiButton><UiButton plain id="fit" disabled={loading} onPress={() => { fit(); viewport.current?.scrollTo(0, 0); }}>适应画布</UiButton></div>
         </div>
         <p id="status" role="status" aria-live="polite">{status}</p>
         <FlowCanvas graph={graph} zoom={zoom} selectedId={selectedNode?.id} select={setSelected} hasActive={!!active} viewportRef={viewport} />

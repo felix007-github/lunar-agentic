@@ -5,7 +5,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  background: #fff;
+  background: var(--document-surface, #fffefa);
 }
 
 .assistant-panel__header {
@@ -17,8 +17,8 @@
   grid-column: 1;
   grid-row: 1;
   padding: 0 16px;
-  background: #fff;
-  border-bottom: 1px solid #ececf0;
+  background: var(--document-surface, #fffefa);
+  border-bottom: 1px solid var(--document-border, #dce2da);
 }
 
 .assistant-panel__identity {
@@ -26,7 +26,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  color: #9b51ff;
+  color: var(--document-accent, #31584f);
   font-size: 25px;
   line-height: 1;
 }
@@ -41,7 +41,7 @@
 
 .assistant-panel__title strong {
   overflow: hidden;
-  color: #1e1c24;
+  color: var(--document-text, #293e38);
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -49,7 +49,7 @@
 
 .assistant-panel__title small {
   overflow: hidden;
-  color: #667085;
+  color: var(--document-muted, #64756f);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -68,7 +68,7 @@
   flex: 0 1 auto;
   align-items: center;
   gap: 2px;
-  background: #f2f4f7;
+  background: var(--document-sage, #e9eee8);
   border-radius: 10px;
 }
 
@@ -80,7 +80,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: #667085;
+  color: var(--document-muted, #64756f);
   background: transparent;
   border: 0;
   border-radius: 8px;
@@ -93,24 +93,24 @@
 
 .assistant-panel__switcher button:hover,
 .assistant-panel__switcher button:focus-visible {
-  color: #6941c6;
+  color: var(--document-accent, #31584f);
   outline: none;
 }
 
 .assistant-panel__switcher button:focus-visible {
-  box-shadow: 0 0 0 2px rgb(155 81 255 / 24%);
+  box-shadow: 0 0 0 2px rgb(49 88 79 / 24%);
 }
 
 .assistant-panel__switcher .assistant-panel__switch--active {
-  color: #6941c6;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
+  color: var(--document-accent, #31584f);
+  background: var(--document-surface, #fffefa);
+  box-shadow: 0 1px 3px rgb(41 62 56 / 12%);
 }
 
 .assistant-panel__switcher small {
   padding: 2px 5px;
   color: inherit;
-  background: rgb(105 65 198 / 9%);
+  background: rgb(49 88 79 / 9%);
   border-radius: 8px;
   font-size: 10px;
   line-height: 1;

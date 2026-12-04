@@ -1,13 +1,11 @@
 import React from "react";
 import Loading from "@/components/common/loading";
 import { InboxOutlined, UploadOutlined } from "@ant-design/icons";
-import { Pagination, Table, Upload } from "antd";
-import type { UploadFile, UploadProps } from "antd";
-import {
-  WtModal,
-  WtButton,
-  WtNotificationService
-} from "@mache-hangar/components/react";
+import { ConfigProvider, Modal, Pagination, Table, Upload } from "antd";
+import type { ThemeConfig, UploadFile, UploadProps } from "antd";
+import { WtNotificationService } from "@mache-hangar/components/react";
+import { UiButton } from "../components/common/UiButton";
+import { workspaceSurfaceTheme } from "../assets/styles/workspace-theme";
 import { tableColumns } from "../components/tables/document-columns.tsx";
 import type { DocumentListRow } from "@/types/documents";
 import { useAppDispatch, useAppSelector } from "@/hooks/useStore";
@@ -16,6 +14,13 @@ import { createReviewCase, deleteReviewCase, uploadFiles } from "@/services/docu
 import "../assets/styles/pages/document-library.scss";
 
 const { Dragger } = Upload;
+
+const libraryTheme: ThemeConfig = {
+  ...workspaceSurfaceTheme,
+  components: {
+    Table: { headerBg: "#f0f2ec", rowHoverBg: "#edf2eb", borderColor: "#dce2da" },
+  },
+};
 
 const DocumentLibraryPage: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -68,6 +73,7 @@ const DocumentLibraryPage: React.FC = () => {
   };
 
   const handleUploadConfirm = async () => {
+    if (uploading) return;
     if (!uploadFileList.length) {
       WtNotificationService.warning("Please select at least one file.");
       return;
@@ -122,18 +128,19 @@ const DocumentLibraryPage: React.FC = () => {
   };
 
   return (
+    <ConfigProvider theme={libraryTheme}>
     <div className="files-center-container flex">
       <div className="right-side">
         <div className="top-header">
-          <span className="header-title">Files Center</span>
-          <WtButton
+          <div className="library-page-heading"><p>DOCUMENT WORKSPACE</p><h1 className="header-title">Files Center</h1></div>
+          <UiButton
             type="primary"
             size="small"
-            onClick={() => setIsUploadOpen(true)}
+            onPress={() => setIsUploadOpen(true)}
           >
             <UploadOutlined size={20} slot="before" />
             Upload
-          </WtButton>
+          </UiButton>
         </div>
         <div className="content">
           <div className="table-area">
@@ -168,33 +175,36 @@ const DocumentLibraryPage: React.FC = () => {
           </div>
         </div>
       </div>
-      <WtModal
+      <Modal
+        className="library-upload-modal"
         open={isUploadOpen}
-        showOverlay={true}
-        titleText={"Upload Files"}
-        onUpdateModelValue={(event) => setIsUploadOpen(event.detail)}
+        title="Upload Files"
+        width={608}
+        style={{ top: "20vh" }}
+        onCancel={() => setIsUploadOpen(false)}
+        footer={<div className="button-stack">
+          <UiButton size="medium" plain onPress={() => setIsUploadOpen(false)}>
+            Cancel
+          </UiButton>
+          <UiButton size="medium" disabled={uploading} loading={uploading} onPress={() => void handleUploadConfirm()}>
+            {uploading ? "Uploading..." : "Upload"}
+          </UiButton>
+        </div>}
       >
-        <div slot="content" className="upload-modal-content">
-          <Dragger {...uploadProps}>
+        <div className="upload-modal-content">
+          <Dragger {...uploadProps} disabled={uploading}>
             <p className="ant-upload-drag-icon">
               <InboxOutlined />
             </p>
             <p className="ant-upload-text">Click or drag files to this area to upload</p>
             <p className="ant-upload-hint">
-              Selected files will stay here until the upload API is connected.
+              Select one PDF and one HTML file to create a document review case.
             </p>
           </Dragger>
         </div>
-        <div slot="footer" className="button-stack">
-          <WtButton size="medium" plain onClick={() => setIsUploadOpen(false)}>
-            Cancel
-          </WtButton>
-          <WtButton size="medium" onClick={handleUploadConfirm}>
-            {uploading ? "Uploading..." : "Upload"}
-          </WtButton>
-        </div>
-      </WtModal>
+      </Modal>
     </div>
+    </ConfigProvider>
   );
 };
 

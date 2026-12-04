@@ -28,10 +28,10 @@
     min-height: 0;
     margin: 0 2px;
     padding: 2px 6px;
-    border: 1px solid #425ef2;
+    border: 1px solid var(--document-accent, #425ef2);
     border-radius: 2px;
-    background: #eef2ff;
-    color: #0c1674;
+    background: var(--document-sage, #eef2ff);
+    color: var(--document-accent, #0c1674);
     cursor: pointer;
     font-size: 14px;
     font-style: normal;
@@ -45,9 +45,9 @@
     top: 0;
     margin: 0 3px 0 0;
     padding: 3px 6px 3px 8px;
-    border-color: #8b7360;
-    background: #f5f7f8;
-    color: #38566b;
+    border-color: var(--document-border, #8b7360);
+    background: var(--document-bg, #f5f7f8);
+    color: var(--document-muted, #38566b);
   }
 
   .collapse-toggle {
@@ -77,7 +77,7 @@
   .collapse-toggle,
   .data-type-tag {
     &:focus-visible {
-      outline: 2px solid #2563eb;
+      outline: 2px solid var(--document-accent, #2563eb);
       outline-offset: 3px;
     }
   }
@@ -87,9 +87,9 @@
     align-items: center;
     min-height: 24px;
     padding: 2px 9px !important;
-    border: 1px solid #607f90 !important;
+    border: 1px solid var(--document-accent, #607f90) !important;
     border-radius: 3px;
-    background: #607f90 !important;
+    background: var(--document-accent, #607f90) !important;
     color: #fff;
     font-family: Lato, Arial, sans-serif;
     font-size: 16px;
@@ -103,37 +103,37 @@
 
   .collapse-toggle:hover,
   .collapse-toggle:focus-visible {
-    color: #1e4db7;
+    color: var(--document-accent, #1e4db7);
   }
 
   .data-type-tag.ProseMirror-widget:hover,
   .data-type-tag.ProseMirror-widget:focus-visible {
-    background: #dbe4ff;
+    background: var(--document-sage, #dbe4ff);
   }
 
   .data-type-tag--block.ProseMirror-widget:hover,
   .data-type-tag--block.ProseMirror-widget:focus-visible {
-    background: #eef1f3;
+    background: var(--document-sage, #eef1f3);
   }
 
   .html-section-type-label > .data-type-tag:hover,
   .html-section-type-label > .data-type-tag:focus-visible {
-    background: #527389;
+    background: var(--document-accent, #527389);
   }
 
   .tag-active {
     border-radius: 2px;
-    background-color: #f0f3f5;
-    box-shadow: 0 0 0 1px #a3afbf;
+    background-color: var(--document-sage, #f0f3f5);
+    box-shadow: 0 0 0 1px var(--document-border, #a3afbf);
   }
 
   .tag-active > .html-section-type-label > .data-type-tag {
-    background-color: #455a64;
+    background-color: var(--document-accent, #455a64);
   }
 
   .tag-active > .data-type-tag--block.ProseMirror-widget {
-    border-color: #38566b;
-    background-color: #cfd8dc;
+    border-color: var(--document-accent, #38566b);
+    background-color: var(--document-sage, #cfd8dc);
   }
 
   .collapse-header.collapsed ~ * {
