@@ -52,3 +52,31 @@ uv run lunar-clean --global --apply --yes  # 另清 pnpm store、uv cache 和浏
 ```
 
 删除依赖前先停止平台；脚本检测到 8000/5100/4322 有监听时会拒绝 `--deps`，`--force` 可跳过。等价的直接入口是 `uv run --no-sync scripts/clean.py`。
+
+## 本地 Qdrant（无 Docker）
+
+检索只需要 Qdrant；embedding 由本机 Ollama 提供（`127.0.0.1:11434`，`bge-m3`）。Qdrant 使用官方 macOS arm64 二进制，放在 Git 忽略的 `.tools/qdrant/`，数据继续使用 `data/qdrant-storage/`。
+
+首次安装：
+
+```bash
+mkdir -p .tools/qdrant
+curl -L -o /tmp/qdrant.tar.gz \
+  https://github.com/qdrant/qdrant/releases/download/v1.20.3/qdrant-aarch64-apple-darwin.tar.gz
+tar -xzf /tmp/qdrant.tar.gz -C .tools/qdrant
+```
+
+启动：
+
+```bash
+scripts/qdrant-local.sh
+```
+
+默认监听 `127.0.0.1:16333`（gRPC `16334`），可用 `QDRANT_HTTP_PORT` / `QDRANT_GRPC_PORT` 覆盖。`services/lunar-api/.env` 已经指向这个地址；启动后可以验证：
+
+```bash
+curl http://127.0.0.1:16333/collections
+curl http://127.0.0.1:16333/collections/lunar_orchestrator_chunks
+```
+
+`.tools/` 已被 `.gitignore` 忽略；`lunar-clean` 不会删除 `.tools/` 或 `data/`。

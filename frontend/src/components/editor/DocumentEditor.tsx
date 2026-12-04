@@ -5,12 +5,7 @@ import HtmlEditor, {
 import { HtmlEditorPanelBody } from "@/components/editor/HtmlEditorPanel";
 import { OverlayScrollbar } from "@/components/common/overlay-scrollbar";
 import { useEditorChromeScroll } from "@/hooks/useEditorChromeScroll";
-import { waitForDOMComplete } from "@/utils/dom-ready";
-import {
-  WtHeatBar,
-  WtNotificationService,
-  type HeatItemData,
-} from "@mache-hangar/components/react";
+import { WtNotificationService } from "@mache-hangar/components/react";
 import {
   EMPTY_LUNAR_HISTORY_STATE,
   EMPTY_LUNAR_SELECTION_FORMATTING_STATE,
@@ -18,7 +13,6 @@ import {
   type LunarSelectionFormattingTagName,
 } from "../../editor/index";
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -39,25 +33,8 @@ import { EMPTY_TABLE_STATE, type TableCommand } from '@mache-hangar/lunar-editor
 import "./styles.scss";
 import "./editor-table-theme.scss";
 
-const editorHeatContainerSelector =
+const editorDocumentSelector =
   ".document-page__editor-document";
-
-const editorHeatItemOptions: HeatItemData[] = [
-  {
-    targetSelector: "add",
-    color: "#3b8066",
-    height: 2,
-    tooltip: "Add",
-    mode: "inner",
-  },
-  {
-    targetSelector: "del",
-    color: "#b25a51",
-    height: 2,
-    tooltip: "Del",
-    mode: "inner",
-  },
-];
 
 type DocumentEditorProps = Readonly<{
   content: string;
@@ -94,39 +71,9 @@ export function DocumentEditor({
   );
   const [history, setHistory] = useState(EMPTY_LUNAR_HISTORY_STATE);
   const [table, setTable] = useState(EMPTY_TABLE_STATE);
-  const [heatItemData, setHeatItemData] = useState<HeatItemData[]>([]);
-  const [heatBarRenderKey, setHeatBarRenderKey] = useState(0);
   const [codeToolbarContainer, setCodeToolbarContainer] = useState<HTMLElement | null>(null);
 
   useEditorChromeScroll(sectionRef, editorMode, !modeDisabled && !modeSwitching);
-
-  const refreshHeatBar = useCallback(async () => {
-    if (!content || editorMode !== "rich") {
-      setHeatItemData([]);
-      return;
-    }
-
-    await waitForDOMComplete({
-      waitDomClassName: editorHeatContainerSelector,
-    });
-    const editor = sectionRef.current?.querySelector(
-      editorHeatContainerSelector,
-    );
-    const nextItems = editor
-      ? editorHeatItemOptions.filter(({ targetSelector }) =>
-          editor.querySelector(targetSelector),
-        )
-      : [];
-    setHeatItemData(nextItems);
-    setHeatBarRenderKey((key) => key + 1);
-  }, [content, editorMode, sectionRef]);
-
-  useEffect(() => {
-    const frameId = window.requestAnimationFrame(() => {
-      void refreshHeatBar();
-    });
-    return () => window.cancelAnimationFrame(frameId);
-  }, [content, refreshHeatBar]);
 
   useEffect(() => {
     activeNodeSelectionContextRef.current = undefined;
@@ -136,7 +83,7 @@ export function DocumentEditor({
     if (editorMode !== "rich") return;
     const publishSelectionContext = () => {
       const editorRoot = sectionRef.current?.querySelector<HTMLElement>(
-        editorHeatContainerSelector,
+        editorDocumentSelector,
       );
       const selection = window.getSelection();
       if (isSelectionInsideEditor(selection, editorRoot)) {
@@ -159,7 +106,7 @@ export function DocumentEditor({
   ) => {
     if (editorMode !== "rich") return;
     const editorRoot = sectionRef.current?.querySelector<HTMLElement>(
-      editorHeatContainerSelector,
+      editorDocumentSelector,
     );
     const result = resolveEditorNodeSelectionContext(event.target, editorRoot);
     if (result.matched) {
@@ -177,7 +124,7 @@ export function DocumentEditor({
     event: ReactPointerEvent<HTMLElement>,
   ) => {
     const editorRoot = sectionRef.current?.querySelector<HTMLElement>(
-      editorHeatContainerSelector,
+      editorDocumentSelector,
     );
     const target = event.target instanceof Element
       ? event.target
@@ -204,7 +151,6 @@ export function DocumentEditor({
     }
   };
 
-  const showHeatBar = editorMode === "rich" && heatItemData.length > 0;
   const handleTableCommand = async (command: TableCommand) => {
     if (!(await editorRef.current?.runTableCommand(command))) {
       WtNotificationService.warning('This table change could not be applied. Check the selected cells.');
@@ -239,10 +185,7 @@ export function DocumentEditor({
         aria-labelledby="document-editor-view-tabs"
         aria-busy={modeSwitching}
       >
-        <HtmlEditorPanelBody
-          className="document-page__editor-body"
-          withHeatBar={showHeatBar}
-        >
+        <HtmlEditorPanelBody className="document-page__editor-body">
           <HtmlEditor
             ref={editorRef}
             codeToolbarContainer={codeToolbarContainer}
@@ -251,9 +194,6 @@ export function DocumentEditor({
             selectionMenuVisible={false}
             showSectionTags
             onAiEditPreviewChange={onAiEditPreviewChange}
-            onReviewChangeResolved={() => {
-              void refreshHeatBar();
-            }}
             onSelectionFormattingChange={setFormatting}
             onHistoryStateChange={setHistory}
             onTableStateChange={setTable}
@@ -261,14 +201,6 @@ export function DocumentEditor({
               WtNotificationService.error(detail.message)
             }
           />
-          {showHeatBar ? (
-            <WtHeatBar
-              key={heatBarRenderKey}
-              blinkClass="review-change--attention"
-              containerSelector={editorHeatContainerSelector}
-              heatItemData={heatItemData}
-            />
-          ) : null}
         </HtmlEditorPanelBody>
       </div>
       {/* CodeMirror uses native scrollbars to expose horizontal overflow. */}

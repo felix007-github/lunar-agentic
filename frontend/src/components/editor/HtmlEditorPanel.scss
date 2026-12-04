@@ -5,19 +5,10 @@
   padding: 10px;
   overflow: hidden;
 
-  wt-heat-bar {
-    position: absolute;
-    right: 40px;
-  }
-
   .html-editor-host {
     overflow: auto;
     border: 1px solid var(--document-border, #d9e0ea);
     border-radius: 8px;
     color: #20242a;
   }
-}
-
-.html-editor-panel__body--with-heat-bar .html-editor-host {
-  --html-editor-lunar-padding-right: 30px;
 }

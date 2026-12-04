@@ -75,3 +75,6 @@ outputs/
 /services/core-service/
 /services/orchestrator/
 /services/legal-search/
+
+# Local tool binaries (Qdrant, etc.).
+/.tools/
