@@ -3,6 +3,8 @@
   min-width: 300px;
   min-height: 0;
   flex: 0 0 var(--document-chat-width);
+  box-sizing: border-box;
+  border-right: 1px solid var(--document-border, #dce2da);
 }
 
 .document-selection-context {

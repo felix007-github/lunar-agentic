@@ -155,6 +155,16 @@
   }
 }
 
+// Wide screens: keep the document at a readable paper-like measure instead of
+// letting a PDF-derived page sit against the left edge of a 1600px+ canvas.
+@media (min-width: 1600px) {
+  .document-page__editor .lunar-editor__document,
+  .document-page__editor .html-preview__document {
+    padding-left: max(20px, calc((100% - var(--document-page-content-width, 860px)) / 2));
+    padding-right: max(20px, calc((100% - var(--document-page-content-width, 860px)) / 2));
+  }
+}
+
 .document-close-modal {
   .ant-modal-content { border: 1px solid #dce2da; border-radius: 16px; background: #fffefa; }
   .ant-modal-header { background: transparent; }

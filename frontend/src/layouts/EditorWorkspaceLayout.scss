@@ -21,6 +21,8 @@
   --wt-surface-primary: #fffefa;
   --wt-button-height-sm: 32px;
   --document-chat-width: 400px;
+  --document-page-max-width: 1760px;
+  --document-page-content-width: 860px;
 
   position: relative;
   display: flex;
@@ -95,6 +97,14 @@
   &:hover::before,
   &:focus-visible::before,
   &.panel-resizer--active::before { background: var(--document-accent); }
+}
+
+@media (min-width: 1600px) {
+  .document-page__split {
+    width: 100%;
+    max-width: var(--document-page-max-width);
+    margin-inline: auto;
+  }
 }
 
 @media (max-width: 1000px) {
