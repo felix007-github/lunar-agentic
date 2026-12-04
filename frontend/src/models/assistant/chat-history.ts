@@ -1,5 +1,6 @@
 import type { AiEditNodeReference } from "../../editor/index";
 import { readChatRunId } from "./chat-run";
+import { appendChatElapsed } from "../../utils/chat-elapsed";
 
 export type ChatMessageStatus = "complete" | "error" | "stopped" | "pending" | "accepted" | "rejected" | "obsolete";
 export type ChatMessage = {
@@ -77,7 +78,13 @@ export function createHttpChatHistoryStore(aiChatEndpoint: string): ChatHistoryS
       throw new Error(typeof detail === "string" ? detail : `聊天记录服务请求失败（${response.status}）。`);
     }
     if (!record(data) || !Array.isArray(data.items)) throw new Error("聊天记录格式无效，请重新加载。");
-    return { messages: data.items.map((item) => readChatMessage(item, documentId)), hasMore: data.has_more === true,
+    const messages = data.items.map((item) => {
+      const message = readChatMessage(item, documentId);
+      return message.role === "assistant"
+        ? { ...message, text: appendChatElapsed(message.text, message.metadata?.turnId) }
+        : message;
+    });
+    return { messages, hasMore: data.has_more === true,
       runId: readChatRunId(data.runId) };
   }
   function withRun(messages: ChatMessage[], runId: string | undefined, turnId: string) {

@@ -15,6 +15,7 @@ import {
   type AiEditTransport,
 } from "../../services/ai-editor/index";
 import { createMessage, formatElapsedTime } from "../../models/assistant/assistant-utils";
+import { rememberChatElapsed } from "../../utils/chat-elapsed";
 import { useChatHistory } from "./useChatHistory";
 import { useChatRequestState } from "./useChatRequestState";
 import type { ChatMessage } from "../../models/assistant/chat-history";
@@ -206,12 +207,12 @@ export function useAssistantSession({
         modelStartedAt = Date.now();
         setModelProcessingStartedAt(modelStartedAt);
       };
-      const withModelElapsedTime = (message: string) =>
-        modelStartedAt === undefined
-          ? message
-          : `${message}\n\n（AI 处理耗时 ${formatElapsedTime(
-              (Date.now() - modelStartedAt) / 1_000
-            )}）`;
+      const withModelElapsedTime = (message: string) => {
+        if (modelStartedAt === undefined) return message;
+        const elapsedSeconds = (Date.now() - modelStartedAt) / 1_000;
+        rememberChatElapsed(turnId, elapsedSeconds);
+        return `${message}\n\n（AI 处理耗时 ${formatElapsedTime(elapsedSeconds)}）`;
+      };
       const controller = new AbortController();
       const contextOperationId = `context-${Date.now()}-${Math.random()}`;
       activeRequestRef.current?.controller.abort();
