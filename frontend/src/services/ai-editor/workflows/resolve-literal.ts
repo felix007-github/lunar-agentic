@@ -25,6 +25,7 @@ export async function resolveLiteral(
     clearStream,
     appendMessage,
     updateContext,
+    activateRequest,
   } = runtime;
   const literalResolution = response;
   showProgress({
@@ -75,10 +76,8 @@ export async function resolveLiteral(
   if (controller.signal.aborted || !isRequestCurrent(request.requestId)) {
     return;
   }
-  request = createAiEditRequest(literalContext.value, {
-    ...requestOptions,
-    requestId: request.requestId,
-  });
+  request = createAiEditRequest(literalContext.value, { ...requestOptions });
+  activateRequest(request.requestId);
   showProgress({
     id: "generate-proposal",
     label: "正在生成完整修改提案",

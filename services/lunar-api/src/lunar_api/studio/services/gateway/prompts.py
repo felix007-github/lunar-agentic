@@ -178,6 +178,16 @@ def model_messages(request):
             mathCandidatesTruncated=context.get("mathEditCandidatesTruncated", False),
         )
     result = messages("prompt.ts:SYSTEM_INSTRUCTION", payload)
+    if kind == "none" and context.get("editCandidatesTruncated") is True:
+        result[0]["content"] += (
+            "\nTRUNCATED LITERAL FALLBACK: documentCandidatesTruncated is true, but a "
+            "document-wide exact literal replacement or formatting request is still "
+            "completable by the service. Return replace_all_text (or format_all_text) "
+            "with the exact matchText and replacementText/targetScope/tags; the service "
+            "runs a literal-resolution pass that rebuilds every exact match. Do not "
+            "return message only because the candidate list is truncated. Return "
+            "message only when the literal target is ambiguous or absent."
+        )
     if context.get("nodeCandidates") and "edit_node" in request["allowedOperations"]:
         safe["nodeCandidates"] = node_references(context)
         safe["nodeCandidatesTruncated"] = context.get("nodeCandidatesTruncated", False)

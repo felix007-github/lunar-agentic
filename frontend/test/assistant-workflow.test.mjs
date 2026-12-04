@@ -115,7 +115,7 @@ test("direct chat finishes after routing without retrieving or previewing docume
   assert.deepEqual(f.previews, []);
 });
 
-test("literal retry rebuilds exact anchors and keeps the original request and turn identities", async () => {
+test("literal retry rebuilds exact anchors with a fresh request id in the same turn", async () => {
   const f = fixture();
   const candidate = {
     candidateId: "c1",
@@ -164,7 +164,9 @@ test("literal retry rebuilds exact anchors and keeps the original request and tu
   });
   assert.deepEqual(literalOptions.retrievalBaseVersion, version);
   assert.equal(f.calls.length, 3);
-  assert.equal(f.calls[1].requestId, f.calls[2].requestId);
+  assert.notEqual(f.calls[1].requestId, f.calls[2].requestId);
+  assert.equal(f.calls[1].conversationId, f.calls[2].conversationId);
+  assert.equal(f.calls[1].documentId, f.calls[2].documentId);
   assert.equal(f.previews.length, 1);
   assert.equal(f.messages.at(-1).status, "pending");
 });
