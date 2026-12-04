@@ -1,7 +1,5 @@
 import { API_BASE_URL, resolveApiEndpoint } from './api-config';
 
-export const FLOWS_API = resolveApiEndpoint(API_BASE_URL, 'flows');
-
 export const LEGAL_API = resolveApiEndpoint(API_BASE_URL, 'legal', import.meta.env.VITE_LEGAL_API_URL);
 
 export async function request<T>(base: string, path: string, body?: unknown, signal?: AbortSignal, method?: 'PATCH' | 'DELETE'): Promise<T> {

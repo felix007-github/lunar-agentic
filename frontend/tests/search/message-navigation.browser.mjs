@@ -97,8 +97,29 @@ try {
   const tick = index => `.chat-navigation-tick[data-turn-index="${index}"]`;
   const loaded = () => page.waitForFunction(() => document.querySelector('#message')?.disabled === false);
   const saved = index => page.waitForFunction(selector => document.querySelector(selector)?.dataset.bookmarked === 'true', {}, tick(index));
+  async function visibleTurn(index) {
+    const bounds = await page.$eval(tick(index), button => {
+      const target = document.getElementById(button.getAttribute('aria-controls')).getBoundingClientRect();
+      const header = document.querySelector('.search-heading').getBoundingClientRect();
+      const scroll = document.querySelector('#chat-scroll').getBoundingClientRect();
+      const navigator = document.querySelector('.chat-message-navigator').getBoundingClientRect();
+      return { targetTop: target.top, headerBottom: header.bottom, scrollBottom: scroll.bottom, navigatorTop: navigator.top };
+    });
+    assert.ok(bounds.targetTop >= bounds.headerBottom, 'A jumped-to message must remain below the floating header');
+    assert.ok(bounds.targetTop < bounds.scrollBottom, 'The jumped-to message must be visible in the chat viewport');
+    assert.ok(bounds.navigatorTop >= bounds.headerBottom, 'The floating header must not cover navigation ticks');
+  }
+  const initialStorage = await page.evaluateOnNewDocument(() => {
+    localStorage.setItem('loop-legal-bookmarks:navigation-main', '["request:navigation-main-3"]');
+  });
   await page.goto(ui + '/search?conversation=navigation-main', { waitUntil: 'domcontentloaded' });
   await loaded();
+  await page.removeScriptToEvaluateOnNewDocument(initialStorage.identifier);
+  await saved(3);
+  assert.deepEqual(await page.evaluate(() => [
+    localStorage.getItem('assistant-bookmarks:navigation-main'),
+    localStorage.getItem('loop-legal-bookmarks:navigation-main'),
+  ]), ['["request:navigation-main-3"]', null], 'a saved bookmark migrates from its previous storage key');
   assert.equal(await page.$$eval('.chat-navigation-tick', elements => elements.length), 32);
   assert.ok(await page.$eval(tick(0), element => {
     const style = getComputedStyle(element);
@@ -120,6 +141,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop < 5);
   await page.focus(tick(0)); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.chat-navigation-tick[aria-current]')?.dataset.turnIndex === '1');
+  await visibleTurn(1);
   await page.keyboard.press('b'); await saved(1);
   await page.keyboard.press('b');
   await page.waitForFunction(selector => !document.querySelector(selector)?.dataset.bookmarked, {}, tick(1));
@@ -152,6 +174,7 @@ try {
   await page.setViewport({ width: 390, height: 500 });
   await page.locator(tick(2)).click();
   await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop > 0);
+  await visibleTurn(2);
   await page.click('#new-chat-mobile');
   await page.waitForSelector('.welcome');
   await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop === 0);

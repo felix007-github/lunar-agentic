@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
 import { ConfigProvider } from 'antd';
 import { workspaceTheme } from '../assets/styles/workspace-theme';
 import { errorText } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
+import { ComposerToolsMenu } from '../components/assistant/ComposerToolsMenu';
 import { SearchMessageCard } from '../components/chat/SearchMessageCard';
 import { SearchCitationMessage } from '../components/chat/SearchCitationMessage';
 import { ConversationList } from '../components/chat/ConversationList';
 import { MessageNavigator } from '../components/chat/MessageNavigator';
-import { chatBookmarksKey, messageNavigationEntries } from '../models/message-navigation';
+import { messageNavigationEntries } from '../models/message-navigation';
+import { readConversationPreference, writeBookmarks, writeConversationPreference } from '../models/search-preferences';
 import { UiButton } from '../components/common/UiButton';
 import { citationsApi } from '../services/citations-api';
 import { streamChat } from '../services/search-stream.mjs';
@@ -67,8 +69,7 @@ export function SearchPage() {
 
   function remember(id: string | null) {
     setCurrentId(id);
-    if (id) localStorage.setItem('loop-legal-conversation', id);
-    else localStorage.removeItem('loop-legal-conversation');
+    writeConversationPreference(id);
     setParams(id ? { conversation: id } : {}, { replace: true });
   }
   async function select(id: string) {
@@ -96,7 +97,7 @@ export function SearchPage() {
           const chat = await searchApi.forRequest(params.get('request')!, lifetime.current?.signal);
           await select(chat.id); setStatus('已载入此请求所在的会话。');
         } else {
-          const id = params.get('conversation') || localStorage.getItem('loop-legal-conversation') || next.conversations[0]?.id;
+          const id = params.get('conversation') || readConversationPreference() || next.conversations[0]?.id;
           if (id && next.conversations.some(item => item.id === id)) {
             await select(id); setStatus('继续这段对话，或新建一个问题。');
           } else { remember(null); setStatus('直接输入问题开始对话。'); }
@@ -247,7 +248,6 @@ export function SearchPage() {
     }}
   >
     <aside className={'sidebar' + (sidebar ? ' open' : '')} id="sidebar">
-      <div className="search-sidebar-heading"><span className="search-sidebar-symbol" aria-hidden="true">↻</span><div><strong>对话空间</strong><span>让每一次探索都有迹可循</span></div></div>
       <UiButton plain id="new-chat" className="new-chat" disabled={busy} onPress={newChat}><WtIcon slot="before" name="add" size="16px" aria-hidden="true" />新建对话</UiButton>
       <p className="sidebar-label">最近对话</p>
       <ConversationList
@@ -265,7 +265,7 @@ export function SearchPage() {
         onDelete={id => action(async () => {
           await searchApi.deleteConversation(id, lifetime.current?.signal);
           if (lifetime.current?.signal.aborted) return;
-          try { localStorage.removeItem(chatBookmarksKey(id)); } catch { /* Optional local navigation state. */ }
+          writeBookmarks(id, null);
           setState(current => current ? { ...current, conversations: current.conversations.filter(chat => chat.id !== id) } : current);
           if (currentId === id) {
             setConversation(undefined); remember(null); setInput(''); setSidebar(false);
@@ -274,10 +274,10 @@ export function SearchPage() {
           setStatus('对话已删除。');
         }, true)}
       />
-      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '服务已连接' : '需要配置法律搜索服务的模型' : '正在连接法律搜索服务…'}</p><Link to="/flows">对话流程 →</Link></div>
+      <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '服务已连接' : '需要配置助手模型' : '正在连接助手服务…'}</p></div>
     </aside>
-    <main aria-label="法律资料搜索">
-      <header className="search-heading"><div><p className="search-heading-label">RESEARCH WORKSPACE</p><h1>法律资料搜索</h1></div><span className="search-heading-note">检索 / 引用 / 文档</span></header>
+    <main aria-label="智能助手">
+      <header className="workspace-header search-heading"><p className="search-heading-label">ASSISTANT WORKSPACE</p><span className="search-heading-note">对话 / 资料 / 文档</span></header>
       <div className="chat-body">
       <MessageNavigator key={conversation?.id || 'new'} conversationId={conversation?.id} entries={navigationEntries} scrollRef={scroll} onNavigate={() => { follow.current = false; }} />
       <div className="chat-scroll" id="chat-scroll" ref={scroll} onScroll={() => { const element = scroll.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }}>
@@ -316,11 +316,27 @@ export function SearchPage() {
         </div>
         <form id="chat-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           <label className="sr-only" htmlFor="message">输入你的问题</label>
-          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入你的法律检索问题，也可以继续追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入你的问题，或围绕资料继续追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <input ref={fileInput} type="file" accept=".html,.htm,text/html" aria-label="选择 HTML 文件" className="citation-file-input" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadHtml(file); }} />
-          <div className="composer-bottom"><div className="composer-tools"><UiButton plain id="upload-html" disabled={busy} onPress={() => fileInput.current?.click()}><WtIcon slot="before" name="upload" size="16px" aria-hidden="true" />上传 HTML</UiButton><span className="composer-hint">Enter 发送 · Shift + Enter 换行</span></div><UiButton id="send" disabled={busy || !state?.configured || !input.trim()} onPress={() => void send()}>发送<WtIcon slot="after" name="msg_send" size="16px" aria-hidden="true" /></UiButton></div>
+          <div className="composer-bottom">
+            <div className="composer-tools">
+              <ComposerToolsMenu
+                label="添加附件"
+                disabled={busy}
+                items={[{
+                  key: 'upload-html',
+                  id: 'upload-html',
+                  label: '上传 HTML',
+                  icon: <WtIcon name="upload" size="16px" aria-hidden="true" />,
+                  onSelect: () => fileInput.current?.click(),
+                }]}
+              />
+              <span className="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+            </div>
+            <UiButton id="send" disabled={busy || !state?.configured || !input.trim()} onPress={() => void send()}>发送<WtIcon slot="after" name="msg_send" size="16px" aria-hidden="true" /></UiButton>
+          </div>
         </form>
-        <p className="composer-note">当前使用合成演示资料库；回答会说明依据与资料限制。</p>
+        <p className="composer-note">回答会说明引用依据与资料限制。</p>
       </div>
     </main>
     <aside

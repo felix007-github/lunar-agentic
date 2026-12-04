@@ -6,7 +6,3 @@ export function readChatRunId(value: unknown): string | undefined {
     })
     ? value : undefined;
 }
-
-export function studioRunUrl(runId: string): string {
-  return `/flows?${new URLSearchParams({ view: "runs", application: "studio", task: runId })}`;
-}

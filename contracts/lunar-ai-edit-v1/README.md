@@ -46,7 +46,7 @@
 
 修改 wire protocol 时，必须在同一次变更中更新 manifest、公共 Schema、fixtures、前后端 validator 和契约测试。通用编辑器引擎由 web-components 仓库维护；本目录属于 Lunar App 与 Studio 模块 的业务协议，不随 core/react 编辑器组件迁移。
 
-前端 protocol/validator/compiler 现位于 `frontend/src/modules/studio/editor/plugins/ai/`，
+前端 protocol/validator/compiler 现位于 `frontend/src/editor/plugins/ai/`，
 不再由通用 lunar-editor-core 包承载。基础 Source、版本与历史由 core 保证，App 编译器
 通过 `@mache-hangar/lunar-editor-core/pm` 使用同一套引擎 API。包边界见[文档导航](../../docs/README.md)。
 在仓库根目录可运行 `pnpm test editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts src/editor/__tests__/ai/proposal-compiler.spec.ts` 验证相关前端契约。

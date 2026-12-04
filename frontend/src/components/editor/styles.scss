@@ -1,38 +1,58 @@
 .document-page__editor {
+  --document-scroll-chrome-space: var(--document-editor-chrome-space);
   position: relative;
   display: flex;
-  width: auto;
   min-width: 550px;
-  max-width: none;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
   overflow: hidden;
-  background: var(--document-surface);
-}
-
-.document-page__content-title {
-  position: relative;
-  display: flex;
-  min-height: 52px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 14px;
-  color: var(--document-text);
   background: var(--document-bg);
-  font-size: 16px;
-  line-height: 1;
 }
 
-.document-page__content-title::after {
-  position: absolute;
-  right: 14px;
-  bottom: 0;
-  left: 0px;
-  height: 1px;
-  background: var(--document-border);
-  content: "";
-  width: 100%;
+.workspace-header.document-page__content-title {
+  --workspace-header-height: var(--document-header-height);
+  --workspace-header-margin: var(--document-header-inset) var(--document-chrome-gutter);
+  --workspace-header-padding: 5px 8px;
+  --workspace-header-radius: 16px;
+  gap: 8px;
+  border-color: var(--document-chrome-border);
+  box-shadow: var(--document-chrome-shadow);
+  color: var(--document-text);
+  font-size: 14px;
+  line-height: 1;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.document-page__editor .lunar-editor__document,
+.document-page__editor .html-preview__document {
+  scroll-padding-top: calc(var(--document-scroll-chrome-space) + 16px);
+}
+
+.document-page__editor .lunar-editor__document {
+  padding-top: var(--document-scroll-chrome-space);
+}
+
+.document-page__editor .html-preview__document {
+  padding-top: calc(var(--document-scroll-chrome-space) + 12px);
+}
+
+.document-page__editor .html-editor__code .cm-content {
+  padding-top: calc(var(--document-scroll-chrome-space) + 4px);
+}
+
+.document-page__editor .html-editor__code .cm-scroller {
+  scroll-padding-top: calc(var(--document-scroll-chrome-space) + 4px);
+}
+
+.document-page__editor:has(.html-editor__source-alert) {
+  --document-scroll-chrome-space: 0px;
+}
+
+.document-page__editor .html-editor__source-alert {
+  flex-shrink: 0;
+  margin-top: var(--document-editor-chrome-space);
 }
 
 .document-page__content-title strong {
@@ -48,7 +68,6 @@
   display: flex;
   min-width: max-content;
   align-items: center;
-  gap: 8px;
   margin-left: auto;
 }
 
@@ -103,7 +122,6 @@
 }
 
 .document-page__editor-body .html-editor-host {
-  min-height: 0;
   border: 0;
   border-radius: 0;
   overflow: hidden;

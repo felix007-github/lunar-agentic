@@ -26,7 +26,7 @@ export function EditorHeader({
 
   return (
     <>
-      <header className="document-page__content-title">
+      <header className="workspace-header document-page__content-title">
         <button
           type="button"
           className="document-page__header-close"

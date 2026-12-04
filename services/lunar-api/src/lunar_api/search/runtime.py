@@ -62,7 +62,7 @@ def implementation_version(document_reader=None):
     paths += [
         Path(__file__),
         root / "module.py",
-        root / "api/routes.py",
+        root.parent / "api/search/routes.py",
         root / "services/service.py",
     ]
     source = b"".join(path.read_bytes().replace(b"\r\n", b"\n") for path in paths)

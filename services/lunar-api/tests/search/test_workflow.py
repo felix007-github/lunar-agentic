@@ -6,7 +6,7 @@ import unittest
 from importlib.metadata import version
 from uuid import uuid4
 
-from lunar_api.search.api.chat_stream import chat_response
+from lunar_api.api.search.chat_stream import chat_response
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.services.agent import SearchAgent
 from lunar_api.search.services.chat import ChatAgent

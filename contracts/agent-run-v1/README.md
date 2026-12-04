@@ -1,6 +1,6 @@
 # Agent Run v1
 
-这是 Studio 与法律搜索供“对话流程”的任务运行视图查看的一次业务运行快照。契约只统一运行、步骤、产物和事件；编辑提案继续使用 lunar-ai-edit/v1，法律评测继续使用各自规则。
+这是业务运行快照契约，涵盖运行、步骤、产物和事件。Studio 用它保存运行状态，法律搜索的执行轨迹和恢复状态由 Search 模块管理。编辑提案使用 lunar-ai-edit/v1。
 
 - 规范：[run.schema.json](run.schema.json)。示例位于 [fixtures](fixtures/summary-waiting.json)。
 - Studio 同一 documentId + turnId 只有一个根运行。范围判断、literal 解析、并行摘要分块和最终归并是该运行中的步骤；每个模型 RPC 的 requestId 不能冒充一个新的用户任务。
@@ -18,17 +18,13 @@ accepted 只表示编辑器报告已通过本地校验并应用到 SourceDocumen
 
 ## 存储与查询
 
-Studio 将运行快照、请求缓存与人工处理状态保存在自己的 `runs.sqlite3` 中。
-RSI 改进与投递 outbox 已移除；只读流程查询通过源模块的仓储方法读取执行记录，不需要独立接收器或投影数据库。
+Studio 将运行快照、请求缓存与人工处理状态保存在自己的 `runs.sqlite3` 中。线上排障通过[结构化执行日志](../../docs/development/services.md#执行日志)查询，支持按 `runId` 或 `requestId` 关联。
 
 - `GET /api/ai-editor/runs?documentId=…` → `{items: Run[]}`。
 - `GET /api/ai-editor/runs/{id}` → `Run`。
-- `GET /api/flows/runs?application=studio|legal-search` 查询跨应用运行列表。
-- `GET /api/flows/runs/{id}?application=studio|legal-search` 按命名空间读取详情。
-- 文档助手中的执行详情链接为 `/flows?view=runs&application=studio&task={id}`。
 
 运行和文档归属、请求幂等、版本绑定及人工决定校验保留。输入输出只保存有界证据，
 截断内容标记 `truncated` 并带摘要与原始长度，不复制整份文档 HTML、密钥或模型认证配置。
 快照最多 400000 字节，历史 `schemaVersion` 和契约样例继续保留用于已有记录兼容。
 
-法律搜索使用本模块的 LangGraph checkpoint 与业务结果存储，其执行结果按需转换为只读运行视图，不再投递给 RSI。
+法律搜索保存本模块的执行结果和 LangGraph checkpoint，供会话历史和恢复使用。

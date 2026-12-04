@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from lunar_api.api.search import register_routes
 from lunar_api.common.concurrency import ConversationLocks
 from lunar_api.common.errors import ServiceError, error_response
 from lunar_api.config import PROJECT_ROOT
 from lunar_api.http import configure_http
 
-from .module import create_resources, install
+from .module import create_resources
 from .module import lifespan as module_lifespan
 from .services.conversations import LocalConversations
 from .storage.repository import Repository
@@ -36,6 +37,6 @@ def create_app(repository=None, provider=None, tools_client=None):
     app = FastAPI(lifespan=lifespan)
     app.state.search = resources
     app.add_exception_handler(ServiceError, error_response)
-    install(app)
+    register_routes(app)
     configure_http(app, port=4321)
     return app

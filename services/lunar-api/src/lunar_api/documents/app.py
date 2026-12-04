@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from ..api.documents import register_health_route, register_routes
 from . import __version__
 from .config import default_data_dir
-from .module import install
 from .storage import Store
 
 
@@ -31,10 +31,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     directory = default_data_dir() if data_dir is None else data_dir
     app.state.documents = SimpleNamespace(store=Store(directory))
 
-    @app.get("/health", tags=["meta"])
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
-
-    install(app)
+    register_health_route(app)
+    register_routes(app)
 
     return app

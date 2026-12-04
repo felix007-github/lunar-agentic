@@ -64,11 +64,8 @@ def write_data_config(path: Path, target: Path) -> Path | None:
 def discover_archives(repository: Path | None) -> dict[str, Path]:
     if repository is None:
         return {}
-    candidates = {
-        "demos/from-review/search": repository / "services/legal-search/.data-demo/from-review",
-        "reports/browser-evaluations": repository / "frontend/.cache/evaluations-browser",
-    }
-    return {name: path for name, path in candidates.items() if path.is_dir()}
+    demo = repository / "services/legal-search/.data-demo/from-review"
+    return {"demos/from-review/search": demo} if demo.is_dir() else {}
 
 
 def main(argv=None):
@@ -80,7 +77,7 @@ def main(argv=None):
     parser.add_argument(
         "--include-archives",
         action="store_true",
-        help="retain demos and controlled browser evaluation evidence separately",
+        help="retain Search demos separately from production data",
     )
     args = parser.parse_args(argv)
     settings = Settings()
@@ -99,7 +96,7 @@ def main(argv=None):
         print(json.dumps({"status": "already-configured", **plan}, indent=2, ensure_ascii=False))
         return 0
     require_stopped(settings.port)
-    from .data_migration import migrate_data
+    from .storage.migration import migrate_data
 
     report = migrate_data(sources, target, archives=archives)
     require_stopped(settings.port)

@@ -5,14 +5,23 @@
   color: var(--document-text, #293e38);
 }
 
+.ai-edit-assistant > .assistant-panel__panels {
+  grid-row: 1 / -1;
+}
+
+.ai-edit-assistant > .assistant-panel__panels > .assistant-panel__panel--secondary {
+  top: var(--assistant-header-space);
+}
+
 .ai-edit-assistant__messages {
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
+  padding: calc(var(--assistant-header-space, 0px) + 14px) 14px 14px;
   overflow-y: auto;
+  scroll-padding-top: calc(var(--assistant-header-space, 0px) + 14px);
 }
 
 .ai-edit-assistant__message {
@@ -48,18 +57,16 @@
   color: #32684e;
 }
 
-.ai-edit-assistant__message-status {
+.ai-edit-assistant__message-status,
+.ai-edit-assistant__run-id {
   display: block;
   margin-top: 5px;
   color: var(--document-muted, #64756f);
   font-size: 11px;
 }
 
-.ai-edit-assistant__run-link {
-  display: inline-block;
-  margin-top: 6px;
-  color: var(--document-accent, #31584f);
-  font-size: 12px;
+.ai-edit-assistant__run-id {
+  overflow-wrap: anywhere;
 }
 
 .ai-edit-assistant__node-links {
@@ -491,17 +498,17 @@
   gap: 8px;
   margin-top: 2px;
 
-  button {
+  .ai-edit-assistant__send {
     display: inline-grid;
     width: 32px;
     height: 32px;
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: transparent;
-    color: var(--document-muted, #64756f);
+    background: var(--document-accent, #31584f);
+    color: #fff;
     font: inherit;
-    font-size: 18px;
+    font-size: 14px;
     cursor: pointer;
     place-items: center;
     transition:
@@ -509,119 +516,23 @@
       color 120ms ease;
   }
 
-  button:hover:not(:disabled) {
-    background: var(--document-sage, #e9eee8);
-    color: var(--document-accent, #31584f);
-  }
-
-  button:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
-}
-
-.ai-edit-assistant__composer-actions .ai-edit-assistant__send {
-  color: #fff;
-  background: var(--document-accent, #31584f);
-  font-size: 14px;
-}
-
-.ai-edit-assistant__composer-actions
   .ai-edit-assistant__send:hover:not(:disabled),
-.ai-edit-assistant__composer-actions
   .ai-edit-assistant__send:focus-visible:not(:disabled) {
-  color: #fff;
-  background: #274a42;
+    background: #274a42;
+    color: #fff;
+  }
+
+  .ai-edit-assistant__send:disabled {
+    background: #b8c8ba;
+    cursor: not-allowed;
+    opacity: 0.65;
+  }
 }
 
 .ai-edit-assistant__preview-actions button:focus-visible,
-.ai-edit-assistant__composer-actions button:focus-visible {
+.ai-edit-assistant__composer-actions .ai-edit-assistant__send:focus-visible {
   outline: 2px solid var(--document-accent, #31584f);
   outline-offset: 2px;
-}
-
-.ai-edit-assistant__composer-actions .ai-edit-assistant__send:disabled {
-  background: #b8c8ba;
-  opacity: 0.65;
-}
-
-.ai-edit-assistant__tools-popover {
-  // AntD portals render outside the document page's CSS variable scope.
-  --document-surface: #fffefa;
-  --document-border: #dce2da;
-  --document-accent: #31584f;
-  --document-text: #293e38;
-  --document-muted: #64756f;
-  --document-sage: #e9eee8;
-}
-
-.ai-edit-assistant__tools-popover .ant-popover-inner {
-  padding: 6px;
-  overflow: hidden;
-  border: 1px solid var(--document-border, #dce2da);
-  border-radius: 14px;
-  background: var(--document-surface, #fffefa);
-  box-shadow: 0 12px 32px rgb(41 62 56 / 16%);
-}
-
-.ai-edit-assistant__tools {
-  display: flex;
-  width: min(320px, calc(100vw - 32px));
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ai-edit-assistant__tools > button {
-  display: flex;
-  width: 100%;
-  min-height: 54px;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 10px;
-  color: var(--document-text, #293e38);
-  background: transparent;
-  border: 0;
-  border-radius: 10px;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-}
-
-.ai-edit-assistant__tools > button:hover:not(:disabled),
-.ai-edit-assistant__tools > button:focus-visible:not(:disabled) {
-  color: var(--document-accent, #31584f);
-  background: var(--document-sage, #e9eee8);
-  outline: none;
-}
-
-.ai-edit-assistant__tools > button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.ai-edit-assistant__tools > button > .anticon {
-  margin-top: 2px;
-  flex: 0 0 auto;
-  font-size: 17px;
-}
-
-.ai-edit-assistant__tools > button > span {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ai-edit-assistant__tools strong {
-  font-size: 13px;
-  line-height: 1.35;
-}
-
-.ai-edit-assistant__tools small {
-  color: var(--document-muted, #64756f);
-  font-size: 11px;
-  line-height: 1.45;
 }
 
 .ai-edit-assistant__context-controls {

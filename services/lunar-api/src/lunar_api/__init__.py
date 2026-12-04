@@ -1,3 +1,3 @@
-"""One deployable API with explicit document, Studio, search and Loop modules."""
+"""One deployable API for documents, Studio, search and citations."""
 
 __version__ = "0.1.0"

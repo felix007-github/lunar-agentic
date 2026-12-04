@@ -131,7 +131,7 @@ const DocumentLibraryPage: React.FC = () => {
     <ConfigProvider theme={libraryTheme}>
     <div className="files-center-container flex">
       <div className="right-side">
-        <div className="top-header">
+        <header className="workspace-header top-header">
           <div className="library-page-heading"><p>DOCUMENT WORKSPACE</p><h1 className="header-title">Files Center</h1></div>
           <UiButton
             type="primary"
@@ -141,7 +141,7 @@ const DocumentLibraryPage: React.FC = () => {
             <UploadOutlined size={20} slot="before" />
             Upload
           </UiButton>
-        </div>
+        </header>
         <div className="content">
           <div className="table-area">
             <Table<DocumentListRow>

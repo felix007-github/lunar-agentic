@@ -4,7 +4,7 @@
 
 | 项目 | 类型与职责 | 运行方式 |
 | --- | --- | --- |
-| [lunar-api](lunar-api/README.md) | 业务服务：文件、AI 编辑、法律搜索、引用标注和流程查询 | `uv run --directory services/lunar-api lunar-api`，端口 8000 |
+| [lunar-api](lunar-api/README.md) | 业务服务：文件、AI 编辑、法律搜索和引用标注 | `uv run --directory services/lunar-api lunar-api`，端口 8000 |
 | [tools](tools/README.md) | 能力服务：MCP 接口与只读合成法律资料检索 | `uv run --directory services/tools tools`，HTTP 4322；可选 stdio |
 | [lunar-gateway](lunar-gateway/README.md) | 共享库：模型 HTTP/SSE、显式配置辅助和实现指纹 | 发行名 `lunar-gateway`，导入 `lunar_gateway`，无独立进程或端口 |
 
@@ -16,9 +16,8 @@ Lunar API 的业务模块位于同一个 `src/lunar_api` 命名空间：
 | [studio](lunar-api/src/lunar_api/studio/README.md) | 文档 Agent、摘要、修改提案、人工处理、检索和 Run | `/api/ai-editor` |
 | [search](lunar-api/src/lunar_api/search/README.md) | 搜索会话、skill、LangGraph 与 checkpoint | `/api/legal` |
 | [citations](lunar-api/src/lunar_api/citations/README.md) | HTML 引用识别、自动标注与导出，复用 Search 配置和数据根 | `/api/citations` |
-| `flows` 查询层 | 读取 Studio 与 Search 已保存的运行记录 | `/api/flows` |
 
-只读 `/api/flows` 查询层保留对话流程及跨应用运行查看，通过模块方法读取已保存的记录，不拥有独立存储。Studio 直接调用异步文档聊天适配器。Studio 与 Search 保存各自的执行日志，不再向 RSI 投递快照或事件；模块不互相打开对方数据库。
+Studio 直接调用异步文档聊天适配器。Studio 与 Search 保存各自的业务执行和恢复记录，并输出[结构化执行日志](../docs/development/services.md#执行日志)。业务模块通过接口协作。
 
 `application/` 负责跨模块会话与引用关联的事务编排；`common/` 提供公共错误、HTTP 协议、请求限制、会话锁、模型并发限制及线程卸载。Search 与 Citations 的跨库修改统一提交或回滚，会话级互斥与模型调用总并发分别控制。Search/Citations 的同步存储操作和 Studio 文档聊天适配器使用公共线程封装，同步路由由 FastAPI 线程池处理。
 

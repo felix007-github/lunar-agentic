@@ -151,7 +151,7 @@ async def test_search_and_citation_providers_share_the_configured_capacity(tmp_p
 
 @pytest.mark.anyio
 async def test_disconnected_full_stream_does_not_wait_to_enqueue_a_cleanup_error():
-    from lunar_api.search.api.chat_stream import chat_response
+    from lunar_api.api.search.chat_stream import chat_response
 
     blocked, cleaned = asyncio.Event(), asyncio.Event()
 

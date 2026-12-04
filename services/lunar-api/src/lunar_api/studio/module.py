@@ -1,11 +1,9 @@
-"""Studio routes and resource lifecycle; the root app owns the process."""
+"""Studio resource lifecycle; the root app owns the process."""
 
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-from .api.routes import chat, consolidation
-from .api.routes import retrieval as retrieval_routes
 from .infrastructure.embeddings import CachedEmbeddings
 from .infrastructure.gateway import GatewayClient
 from .infrastructure.local_chat import LocalChatStore
@@ -17,12 +15,6 @@ from .services.execution import StudioExecution
 from .services.gateway.provider import GatewayProvider, UnconfiguredProvider
 from .services.retrieval import HybridRetrieval
 from .services.uploads import UploadManager
-
-
-def install(app):
-    app.include_router(retrieval_routes.router)
-    app.include_router(chat.router)
-    app.include_router(consolidation.router)
 
 
 @asynccontextmanager

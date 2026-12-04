@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
 import { Button, Popover } from 'antd';
 import { BookFilled, BookOutlined } from '@ant-design/icons';
-import { chatBookmarksKey } from '../../models/message-navigation';
 import type { MessageNavigationEntry } from '../../models/message-navigation';
+import { readBookmarks, writeBookmarks } from '../../models/search-preferences';
 import '../../assets/styles/pages/message-navigation.css';
 
 type Props = {
@@ -13,11 +13,8 @@ type Props = {
   onNavigate: () => void;
 };
 
-function readBookmarks(id?: string): Set<string> {
-  try {
-    const value: unknown = id ? JSON.parse(localStorage.getItem(chatBookmarksKey(id)) || '[]') : [];
-    return new Set(Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : []);
-  } catch { return new Set(); }
+function scrollInset(root: HTMLElement) {
+  return Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
 }
 
 export function MessageNavigator({ conversationId, entries, scrollRef, onNavigate }: Props) {
@@ -27,9 +24,7 @@ export function MessageNavigator({ conversationId, entries, scrollRef, onNavigat
   const locations = entries.map(entry => entry.key + '@' + entry.messageIndex).join('|');
 
   useEffect(() => {
-    if (!conversationId) return;
-    try { localStorage.setItem(chatBookmarksKey(conversationId), JSON.stringify([...bookmarks])); }
-    catch { /* Keep navigation and in-memory bookmarks usable when storage is unavailable. */ }
+    if (conversationId) writeBookmarks(conversationId, bookmarks);
   }, [bookmarks, conversationId]);
 
   useEffect(() => {
@@ -39,7 +34,8 @@ export function MessageNavigator({ conversationId, entries, scrollRef, onNavigat
     const update = () => {
       frame = 0;
       const anchors = [...root.querySelectorAll<HTMLElement>('[data-navigation-key]')];
-      const line = root.getBoundingClientRect().top + Math.min(80, root.clientHeight * 0.2);
+      const inset = scrollInset(root);
+      const line = root.getBoundingClientRect().top + inset + Math.min(80, Math.max(0, root.clientHeight - inset) * 0.2);
       let current: HTMLElement | undefined = anchors[0];
       for (const anchor of anchors) {
         if (anchor.getBoundingClientRect().top > line) break;
@@ -70,7 +66,7 @@ export function MessageNavigator({ conversationId, entries, scrollRef, onNavigat
     const target = root?.querySelector<HTMLElement>(`[data-message-index="${entry.messageIndex}"]`);
     if (!root || !target) return;
     onNavigate();
-    root.scrollTo({ top: root.scrollTop + target.getBoundingClientRect().top - root.getBoundingClientRect().top - 16, behavior: 'auto' });
+    root.scrollTo({ top: root.scrollTop + target.getBoundingClientRect().top - root.getBoundingClientRect().top - Math.max(16, scrollInset(root)), behavior: 'auto' });
     setActive(entry.key);
   }
 

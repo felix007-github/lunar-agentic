@@ -1,5 +1,4 @@
 import { Markdown } from '../markdown/Markdown';
-import { Link } from 'react-router-dom';
 import { SearchAnswer } from './SearchAnswer';
 import type { Message } from '../../types/search';
 import { UiButton } from '../common/UiButton';
@@ -15,6 +14,7 @@ type SearchMessageCardProps = {
 export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFile, onSelectAttachment }: SearchMessageCardProps) {
   const user = message.role === 'user';
   const pending = message.status === 'pending' || message.status === 'streaming';
+  const showMetadata = message.status === 'failed' || message.status === 'interrupted' || (pending && Boolean(message.content));
   const sources = message.sources || [];
   const attachment = message.attachmentContext;
   const options = message.attachmentClarification?.options;
@@ -31,14 +31,14 @@ export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFi
       </div>
     </div>
   ) : undefined;
-  return <article data-message-request={message.requestId || ''} className={`message ${user ? 'user' : 'assistant'} ${message.status || 'complete'}`}>
+  return <article aria-label={user ? '你的消息' : '助手回复'} data-message-request={message.requestId || ''} className={`message ${user ? 'user' : 'assistant'} ${message.status || 'complete'}`}>
     <div className="avatar" aria-hidden="true">{user ? '你' : '↻'}</div>
     <div className="message-main">
-      <div className="message-meta"><strong>{user ? '你' : 'Loop'}</strong>
+      {showMetadata && <div className="message-meta">
         {message.status === 'failed' && <span>回复未完成</span>}
         {message.status === 'interrupted' && <span>执行已中断</span>}
         {pending && message.content && <span className="stream-status">生成中 · 待校验</span>}
-      </div>
+      </div>}
       <div className="message-content">
         {user && message.citationDocumentId && <UiButton plain className="chat-file-card" onPress={() => onViewFile?.(message.citationDocumentId!)}>
           <span className="chat-file-type" aria-hidden="true">HTML</span><strong>{message.citationFilename}</strong><span className="chat-file-hint">查看文件 →</span>
@@ -60,8 +60,7 @@ export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFi
           <strong>{source.title}</strong><small>{source.jurisdiction} · {source.year} 年 · 合成演示资料 · [{source.id}]</small><p>{source.text}</p>
         </article>)}
         <div className="request-info">请求编号：<span data-request-id>{message.requestId}</span><br />
-          使用版本：<span data-used-skill>{message.skillId}</span><br />
-          <Link to={'/flows?request=' + encodeURIComponent(message.requestId)}>查看此请求的对话流程 →</Link>
+          使用版本：<span data-used-skill>{message.skillId}</span>
         </div>
       </details>}
     </div>

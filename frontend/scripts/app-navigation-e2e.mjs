@@ -20,13 +20,12 @@ const vite = await createServer({
     VITE_LEGAL_API_URL: '/api/legal',
   }).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
 });
-const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [];
+const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [], editorChromeGeometries = [];
 const routes = [
   ['/files-center', '.files-center-container'], ['/search', '.search-page'],
-  ['/flows', '.flows-page'],
 ];
 const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
-const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}</body></html>`;
+const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}${Array.from({ length: 50 }, (_, index) => `\n<p>Visible fixture passage ${index + 1}. Keyboard navigation must keep this document readable below its controls.</p>`).join('')}</body></html>`;
 let browser, page;
 try {
   await vite.listen();
@@ -52,10 +51,7 @@ try {
         ['/api/review-cases', { items: [], total: 0 }],
         ['/api/review-cases/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
-        ['/api/ai-editor/runs', { items: [] }],
         ['/api/legal/state', { configured: false, conversations: [], tasks: [] }],
-        ['/api/flows/state', { business: { online: true, conversations: [] } }],
-        ['/api/flows/records', { cases: [] }],
       ]).get(url.pathname);
       if (url.pathname === '/api/files/navigation-html/download') return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: sourceHtml });
       if (body !== undefined) return json(body);
@@ -123,11 +119,11 @@ try {
     }
   }
 
-  for (const removed of ['/memory', '/evolution', '/agent']) {
+  for (const removed of ['/memory', '/evolution', '/agent', '/flows', '/flows?view=runs&task=retired']) {
     await page.goto(origin + removed, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.files-center-container');
     assert.equal(new URL(page.url()).pathname, '/files-center');
-    assert.equal(await page.$eval('.app-navigation a[href="/flows"]', element => element.textContent.trim()), 'Process Monitor');
+    assert.equal(await page.$('.app-navigation a[href="/flows"]'), null);
   }
   await page.goto(origin + '/evaluations', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.files-center-container');
@@ -138,7 +134,6 @@ try {
     page.waitForSelector('.app-brand wt-icon-dashboard svg'),
     page.waitForSelector('.app-navigation a[href="/files-center"] wt-icon-article svg'),
     page.waitForSelector('.app-navigation a[href="/search"] wt-icon-tips svg'),
-    page.waitForSelector('.app-navigation a[href="/flows"] wt-icon-mindmap svg'),
     page.waitForSelector('.app-navigation-collapse wt-icon-left_panel_close svg'),
   ]);
   const iconSizes = await page.$$eval('.app-navigation .app-navigation-icon wt-icon svg', icons =>
@@ -147,7 +142,7 @@ try {
       return [width, height];
     }),
   );
-  assert.deepEqual(iconSizes, [[18, 18], [18, 18], [18, 18]]);
+  assert.deepEqual(iconSizes, [[18, 18], [18, 18]]);
   await page.evaluate(() => { window.__platformNavigationMarker = 'same-react-document'; window.__navigationContent = document.querySelector('.files-center-container'); });
   await sidebarWidth(200);
   assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), routes.map(([href]) => href));
@@ -181,7 +176,6 @@ try {
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   assert.equal(await page.$eval('.app-sidebar', element => getComputedStyle(element).transitionDuration), '0s');
   await page.emulateMediaFeatures([]);
-  for (const [href, selector] of routes.slice(1)) await navigate(href, selector);
   await navigate('/search', '.search-page');
   await page.waitForSelector('.search-page textarea:not(:disabled)');
   await page.type('.search-page textarea', '保留尚未发送的问题');
@@ -249,12 +243,20 @@ try {
       const close = header.querySelector('button[aria-label="Close document"]');
       const title = header.querySelector('strong');
       const controls = header.querySelector('.document-page__header-controls');
+      const assistantHeader = document.querySelector('.assistant-panel__header');
+      const assistantTitle = assistantHeader.querySelector('.assistant-panel__title strong');
+      const workspaceTop = header.closest('.document-page__workspace').getBoundingClientRect().top;
+      const assistant = assistantHeader.closest('.assistant-panel');
+      const assistantBounds = assistant.getBoundingClientRect();
+      const assistantTop = assistantBounds.top;
       const pdf = controls.querySelector('[aria-label="Open source PDF in a new tab"]');
       const save = [...controls.querySelectorAll('wt-button')].find(button => button.textContent.trim() === 'Save');
       const box = element => { const value = element.getBoundingClientRect(); return { left: value.left, right: value.right, top: value.top, bottom: value.bottom, width: value.width, height: value.height }; };
       const bounds = box(close);
       return {
         viewport: innerWidth, header: box(header), close: bounds, title: box(title), controls: box(controls),
+        assistantHeader: box(assistantHeader), assistantTitle: box(assistantTitle), workspaceTop, assistantTop,
+        assistantBottom: assistantBounds.bottom, messages: box(assistant.querySelector('.ai-edit-assistant__messages')), composer: box(assistant.querySelector('.ai-edit-assistant__composer')),
         firstChild: header.firstElementChild === close, closeCount: header.querySelectorAll('[aria-label="Close document"]').length,
         buttonType: close.type, tooltip: close.title, icon: Boolean(close.querySelector('svg')),
         textButtons: [...header.querySelectorAll('button, wt-button')].filter(button => button.textContent.trim() === 'Close').length,
@@ -264,6 +266,11 @@ try {
       };
     });
     headerGeometries.push(geometry);
+    assert.ok(Math.abs((geometry.header.top - geometry.workspaceTop) - (geometry.assistantHeader.top - geometry.assistantTop)) < 1, 'Editor and assistant headers must have equal top insets');
+    assert.ok(Math.abs(geometry.header.height - geometry.assistantHeader.height) < 1, 'Editor and assistant headers must have equal heights');
+    assert.ok(Math.abs(geometry.messages.top - geometry.assistantTop) < 1, 'The message scroll region must extend behind the assistant header');
+    assert.ok(Math.abs(geometry.composer.bottom - geometry.assistantBottom) < 1, 'The composer must stay at the bottom of the assistant');
+    assert.ok(Math.abs((geometry.title.top + geometry.title.height / 2 - geometry.workspaceTop) - (geometry.assistantTitle.top + geometry.assistantTitle.height / 2 - geometry.assistantTop)) < 1, 'Editor and assistant titles must align vertically');
     assert.equal(geometry.firstChild, true, 'The close icon must be the first header control before the document title');
     assert.equal(geometry.closeCount, 1); assert.equal(geometry.buttonType, 'button');
     assert.equal(geometry.tooltip, 'Close document'); assert.equal(geometry.icon, true);
@@ -278,6 +285,104 @@ try {
     assert.ok(geometry.pdfBox.left >= geometry.controls.left - 1 && geometry.pdfBox.right <= geometry.saveBox.left + 1);
     assert.ok(geometry.saveBox.right <= geometry.header.right + 1, 'PDF and Save must fit on the right at desktop and mobile widths');
   }
+  async function documentChrome(target = page) {
+    const geometry = await target.$eval('.document-page__workspace', workspace => {
+      const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
+      const pane = workspace.querySelector('.html-editor__pane--active');
+      const toolbar = workspace.querySelector('.document-editor-toolbar');
+      const tools = toolbar.querySelector('.document-editor-toolbar__tools');
+      const format = toolbar.querySelector('.html-editor__code-format');
+      const style = getComputedStyle(toolbar);
+      return {
+        viewport: innerWidth, pane: pane.className, workspace: box(workspace), header: box(workspace.querySelector('.document-page__content-title')),
+        toolbar: box(toolbar), modes: box(toolbar.querySelector('#document-editor-view-tabs')), tools: tools && box(tools),
+        contentRight: toolbar.getBoundingClientRect().right - Number.parseFloat(style.paddingRight) - Number.parseFloat(style.borderRightWidth),
+        scroller: box(pane.querySelector('.ProseMirror, .cm-scroller, .html-preview__document')),
+        raw: pane.classList.contains('html-editor__code'), format: format && box(format),
+        formatCount: workspace.querySelectorAll('.html-editor__code-format').length,
+        formatInTools: Boolean(format?.closest('.document-editor-toolbar__tools[aria-label="Source formatting"]')),
+        sourceBodyToolbars: workspace.querySelectorAll('.html-editor__code .html-editor__code-toolbar').length,
+      };
+    });
+    editorChromeGeometries.push(geometry);
+    assert.ok(Math.abs(geometry.scroller.top - geometry.workspace.top) < 1, 'Each document viewport must extend behind its header and toolbar');
+    assert.ok(geometry.scroller.bottom <= geometry.workspace.bottom + 1);
+    assert.ok(Math.abs(geometry.toolbar.left - geometry.header.left) < 1 && Math.abs(geometry.toolbar.right - geometry.header.right) < 1, 'The toolbar must fill the same row width as the document header');
+    assert.ok(Math.abs(geometry.toolbar.height - geometry.header.height) < 1, 'Editing controls and modes must remain in one header-height row');
+    assert.ok(Math.abs(geometry.modes.right - geometry.contentRight) < 1, 'Editor modes must remain at the right edge of the toolbar');
+    if (geometry.tools) {
+      assert.ok(geometry.tools.width > 0 && geometry.tools.left < geometry.modes.left, 'Editing controls must retain a usable scroll area on the left');
+      assert.ok(geometry.tools.right <= geometry.modes.left + 1, 'Editing controls must not cover the mode switcher');
+    }
+    if (geometry.raw) {
+      assert.equal(geometry.formatCount, 1, 'Raw mode must expose one Format action');
+      assert.equal(geometry.formatInTools, true, 'Format must use the main toolbar source-formatting tools slot');
+      assert.equal(geometry.sourceBodyToolbars, 0, 'Raw mode must not retain a separate source-body toolbar');
+      assert.ok(geometry.format.left >= geometry.tools.left - 1 && geometry.format.right <= geometry.tools.right + 1 && geometry.format.right <= geometry.modes.left, 'Format must fit on the left without obscuring editor modes');
+    }
+    await noOverflow(target);
+  }
+  async function caretBelowChrome(selector) {
+    await page.waitForFunction(contentSelector => {
+      const content = document.querySelector(contentSelector);
+      const selection = document.getSelection();
+      if (!content) return false;
+      let caret;
+      if (selection?.focusNode && content.contains(selection.focusNode)) {
+        const range = document.createRange();
+        range.setStart(selection.focusNode, selection.focusOffset); range.collapse(true);
+        caret = range.getBoundingClientRect();
+        // Native selection points at the empty .cm-line itself at source EOF.
+        if (caret.height <= 0 && selection.focusNode instanceof Element && selection.focusNode.matches('.cm-line') && !selection.focusNode.textContent) {
+          caret = selection.focusNode.getBoundingClientRect();
+        }
+      }
+      if (!caret || caret.height <= 0) {
+        // CodeMirror's terminal empty line has no native Range rectangle.
+        const cursor = [...(content.closest('.cm-editor')?.querySelectorAll('.cm-cursor-primary, .cm-cursor') ?? [])]
+          .find(element => getComputedStyle(element).visibility !== 'hidden');
+        if (cursor) caret = cursor.getBoundingClientRect();
+      }
+      if (!caret || caret.height <= 0) return false;
+      const pane = content.closest('.html-editor__pane');
+      const scroller = pane.querySelector('.ProseMirror, .cm-scroller');
+      const toolbar = content.closest('.document-page__editor').querySelector('.document-editor-toolbar').getBoundingClientRect();
+      const viewport = scroller.getBoundingClientRect();
+      const format = pane.querySelector('.html-editor__code-toolbar')?.getBoundingClientRect();
+      const safeTop = Math.max(viewport.top, toolbar.bottom + 10, format?.bottom ?? 0);
+      return caret.top >= safeTop - 1 && caret.bottom <= viewport.bottom + 1;
+    }, { timeout: 5_000 }, selector).catch(async error => {
+      const diagnostic = await page.evaluate(contentSelector => {
+        const content = document.querySelector(contentSelector);
+        const selection = document.getSelection();
+        const box = element => {
+          if (!element) return undefined;
+          const { top, bottom, left, right, height } = element.getBoundingClientRect();
+          return { top, bottom, left, right, height };
+        };
+        const range = document.createRange();
+        if (selection?.focusNode) { range.setStart(selection.focusNode, selection.focusOffset); range.collapse(true); }
+        return {
+          selector: contentSelector, active: document.activeElement?.className,
+          focus: selection?.focusNode?.parentElement?.className, focusOffset: selection?.focusOffset,
+          contained: Boolean(selection?.focusNode && content.contains(selection.focusNode)),
+          range: box(range), toolbar: box(document.querySelector('.document-editor-toolbar')),
+          scroller: box(content.closest('.html-editor__pane').querySelector('.ProseMirror, .cm-scroller')),
+          cursors: [...(content.closest('.cm-editor')?.querySelectorAll('.cm-cursor-primary, .cm-cursor') ?? [])].map(cursor => ({ rect: box(cursor), visibility: getComputedStyle(cursor).visibility })),
+        };
+      }, selector);
+      throw new Error(`Caret visibility failed: ${JSON.stringify(diagnostic)}`, { cause: error });
+    });
+  }
+  async function keyboardDocumentStart(selector, scroller) {
+    await page.focus(selector);
+    await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control');
+    await page.waitForFunction(scrollSelector => document.querySelector(scrollSelector).scrollTop > 0, {}, scroller);
+    await caretBelowChrome(selector);
+    await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control');
+    await caretBelowChrome(selector);
+    await page.keyboard.press('ArrowUp'); await caretBelowChrome(selector);
+  }
   async function editorWithoutPlatformNavigation(target = page) {
     assert.equal((await target.$$('.app-sidebar, #platform-navigation, .app-mobile-navigation-toggle')).length, 0, 'The document workspace must not render global desktop or mobile navigation');
     const bounds = await target.$eval('.app-content', element => {
@@ -288,7 +393,7 @@ try {
     assert.ok(Math.abs(bounds.right - bounds.width) < 2, 'The document workspace must use the full viewport width');
     assert.ok(Math.abs(bounds.bottom - bounds.height) < 2, 'No mobile navigation space may remain above the document');
     await editorHeader(target);
-    await noOverflow(target);
+    await documentChrome(target);
   }
   await editorWithoutPlatformNavigation();
   const changeEditorView = async (label, selector) => {
@@ -299,6 +404,7 @@ try {
     }, label);
     await page.waitForSelector(selector, { visible: true });
     await page.waitForSelector('#document-editor-view-tabs[aria-busy="false"]');
+    await documentChrome();
   };
   const rawScroller = '.html-editor__code.html-editor__pane--active .cm-scroller';
   await changeEditorView('Raw Editor', rawScroller);
@@ -344,8 +450,32 @@ try {
     return scroller.scrollWidth > scroller.clientWidth + 200 && scroller.offsetHeight > scroller.clientHeight;
   }, {}, rawScroller);
   assert.deepEqual(await readLongSourceLine(), sourceLine, 'Alt+Z restores the single-line display and scrollbar');
+  const editorBars = () => page.$$eval('.document-page__content-title, .document-editor-toolbar', bars =>
+    bars.map(bar => {
+      const { top, bottom } = bar.getBoundingClientRect();
+      return { top, bottom, shadow: getComputedStyle(bar).boxShadow };
+    }));
+  const barsBeforeScroll = await editorBars();
+  assert.equal(barsBeforeScroll.length, 2);
+  assert.ok(barsBeforeScroll.every(bar => bar.shadow !== 'none'), 'Both editor bars must have a floating surface');
+  await page.$eval(rawScroller, scroller => { scroller.scrollTop = 300; });
+  await page.waitForFunction(selector => document.querySelector(selector).scrollTop > 50, {}, rawScroller);
+  assert.deepEqual(await editorBars(), barsBeforeScroll, 'Both editor bars must stay in place while the HTML scrolls');
+  await documentChrome();
+  await keyboardDocumentStart(`${rawScroller} .cm-content`, rawScroller);
+  const rawFirstLine = await page.$eval(rawScroller, scroller => {
+    const line = scroller.querySelector('.cm-line').getBoundingClientRect();
+    const gutter = [...scroller.querySelectorAll('.cm-gutterElement')].find(element => element.textContent.trim() === '1' && getComputedStyle(element).visibility !== 'hidden');
+    return { lineTop: line.top, gutterTop: gutter?.getBoundingClientRect().top };
+  });
+  assert.ok(Number.isFinite(rawFirstLine.gutterTop) && Math.abs(rawFirstLine.lineTop - rawFirstLine.gutterTop) < 1, 'Raw line numbers must align after reserving document chrome space');
+  await changeEditorView('Preview', '.html-editor__preview.html-editor__pane--active .html-preview__document');
+  await page.$eval('.html-preview__document', scroller => { scroller.scrollTop = 0; });
+  assert.ok(await page.$eval('.html-preview__document', scroller => scroller.firstElementChild.getBoundingClientRect().top >= document.querySelector('.document-editor-toolbar').getBoundingClientRect().bottom), 'Preview must show its first section below the floating toolbar');
   await noOverflow();
   await changeEditorView('Rich Text Editor', '.html-editor__lunar.html-editor__pane--active .ProseMirror.app-overlay-scrollbar-native-hidden');
+  const richScroller = '.html-editor__lunar.html-editor__pane--active .ProseMirror';
+  await keyboardDocumentStart(richScroller, richScroller);
   const assistantWidth = () => page.$eval('.document-assistant', element => element.getBoundingClientRect().width);
   async function rightAssistant() {
     const geometry = await page.evaluate(() => {
@@ -440,6 +570,11 @@ try {
     assert.ok(order.assistantBottom <= order.contentBottom + 1); await editorWithoutPlatformNavigation();
   }
   await mobileEditorFirst();
+  await keyboardDocumentStart(richScroller, richScroller);
+  await changeEditorView('Raw Editor', rawScroller);
+  await keyboardDocumentStart(`${rawScroller} .cm-content`, rawScroller);
+  await changeEditorView('Preview', '.html-editor__preview.html-editor__pane--active .html-preview__document');
+  await changeEditorView('Rich Text Editor', richScroller);
   await page.setViewport({ width: 390, height: 540 });
   const shortEditor = await page.evaluate(() => {
     const content = document.querySelector('.app-content').getBoundingClientRect();
@@ -548,10 +683,10 @@ try {
   await storagePage.close();
   assert.deepEqual(writes, [], 'Pure navigation must not request models or mutate business data');
   assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
-  console.log(`App navigation passed: three platform links, removed route fallback, navigation preferences, full-width editor, real editor Cancel/Close, responsive assistant layout, and zero model or write requests. Screenshots: ${directory}`);
+  console.log(`App navigation passed: Workstation and Assistant links, removed route fallback, navigation preferences, full-width editor, real editor Cancel/Close, responsive assistant layout, and zero model or write requests. Screenshots: ${directory}`);
 } catch (error) {
   if (page) await page.screenshot({ path: directory + 'failure.png', fullPage: true, waitForFonts: false }).catch(() => {});
-  writeFileSync(directory + 'diagnostics.json', JSON.stringify({ errors, writes, unexpected, requests, requestFailures, assistantWidths, headerGeometries }, null, 2));
+  writeFileSync(directory + 'diagnostics.json', JSON.stringify({ errors, writes, unexpected, requests, requestFailures, assistantWidths, headerGeometries, editorChromeGeometries }, null, 2));
   throw error;
 } finally {
   try { if (browser) await browser.close(); }

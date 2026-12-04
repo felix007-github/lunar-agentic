@@ -11,6 +11,7 @@ from threading import Barrier
 from uuid import uuid4
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.search.services.tools import BASE_SKILL, task_for
 from lunar_api.search.storage.repository import Repository, now
 
@@ -59,6 +60,36 @@ class RunStorageTests(unittest.TestCase):
             'model': snapshot['model'], 'runtimeVersion': snapshot['runtimeVersion'],
             'calls': snapshot['calls'], 'cancelled': cancelled,
         }
+
+    def test_execution_logs_preserve_correlation_through_resume_and_failure(self):
+        private = 'private-gateway-response-placeholder'
+        with self.assertLogs(LOGGER_NAME, level='INFO') as captured:
+            chat_id, request_id, snapshot = self.prepare()
+            self.repository.save_run_stage(request_id, {'id': 'open_documents', 'text': private})
+            self.repository.record_run_call(request_id)
+            self.repository.interrupt_run(request_id, private)
+            self.claim(self.repository, request_id, snapshot)
+            result = self.result(request_id, snapshot, failed=True)
+            result['text'] = private
+            result['trace'].append({'kind': 'compose_summary', 'status': 'error',
+                                    'durationMs': 22, 'input': {'prompt': private}})
+            self.repository.finish_turn(chat_id, result, failed=True)
+            self.repository.finish_turn(chat_id, result, failed=True)
+
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        self.assertEqual({item['application'] for item in events}, {'legal-search'})
+        self.assertEqual({item['requestId'] for item in events}, {request_id})
+        self.assertEqual({item['conversationId'] for item in events}, {chat_id})
+        self.assertEqual({item['runId'] for item in events[1:]}, {request_id})
+        self.assertEqual([item['event'] for item in events], [
+            'request.started', 'run.prepared', 'stage.recorded', 'model.started',
+            'run.interrupted', 'run.resumed', 'step.finished', 'step.finished', 'request.finished',
+        ])
+        self.assertEqual(events[4]['step'], 'open_documents')
+        self.assertEqual((events[-2]['step'], events[-2]['status'], events[-2]['durationMs']),
+                         ('compose_summary', 'failed', 22))
+        self.assertEqual((events[-1]['status'], events[-1]['errorCode']), ('failed', 'execution-failed'))
+        self.assertNotIn(private, '\n'.join(captured.output))
 
     def test_restart_preserves_prepared_snapshot_without_emitting_terminal_execution(self):
         chat_id, request_id, snapshot = self.prepare()

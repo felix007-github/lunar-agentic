@@ -2,10 +2,29 @@
 
 import argparse
 import os
+from copy import deepcopy
 
 import uvicorn
+from uvicorn.config import LOGGING_CONFIG
 
+from .common.execution_log import LOGGER_NAME
 from .config import Settings
+
+
+def logging_config():
+    configuration = deepcopy(LOGGING_CONFIG)
+    configuration["formatters"]["execution"] = {"format": "%(message)s"}
+    configuration["handlers"]["execution"] = {
+        "class": "logging.StreamHandler",
+        "formatter": "execution",
+        "stream": "ext://sys.stdout",
+    }
+    configuration["loggers"][LOGGER_NAME] = {
+        "handlers": ["execution"],
+        "level": "INFO",
+        "propagate": False,
+    }
+    return configuration
 
 
 def main():
@@ -26,6 +45,7 @@ def main():
         host=arguments.host,
         port=arguments.port,
         reload=arguments.reload,
+        log_config=logging_config(),
     )
 
 

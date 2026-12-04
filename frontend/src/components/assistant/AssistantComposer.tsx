@@ -1,8 +1,6 @@
-import { useId, useState, type KeyboardEvent } from "react";
-import { Popover } from "antd";
+import type { KeyboardEvent } from "react";
 import {
   LoadingOutlined,
-  PlusOutlined,
   RobotOutlined,
   SendOutlined,
   StopOutlined,
@@ -11,6 +9,7 @@ import type { AssistantSession } from "../../hooks/assistant/useAssistantSession
 import type { AssistantProps } from "../../models/assistant/types";
 import { formatCharacterCount } from "../../models/assistant/assistant-utils";
 import { SUMMARY_COMMAND } from "../../services/ai-editor/workflows/options";
+import { ComposerToolsMenu } from "./ComposerToolsMenu";
 export function AssistantComposer({
   session,
   preview,
@@ -34,8 +33,7 @@ export function AssistantComposer({
   } = session;
   const activePreview = preview.preview;
   const canStop = busy && requestPhase !== undefined;
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const toolsId = useId();
+  const toolsDisabled = busy || Boolean(activePreview) || historyBlocked;
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -98,75 +96,21 @@ export function AssistantComposer({
           disabled={busy || Boolean(activePreview) || historyBlocked}
         />
         <div className="ai-edit-assistant__composer-actions">
-          <Popover
-            arrow={false}
-            classNames={{ root: "ai-edit-assistant__tools-popover" }}
-            content={
-              <div
-                id={toolsId}
-                className="ai-edit-assistant__tools"
-                role="menu"
-                aria-label="Assistant tools"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="ai-editor-generate-summary"
-                  onClick={() => {
-                    setToolsOpen(false);
-                    void handleSubmit(undefined, SUMMARY_COMMAND);
-                  }}
-                  disabled={busy || Boolean(activePreview) || historyBlocked}
-                >
-                  <RobotOutlined />
-                  <span>
-                    <strong>Document summary</strong>
-                    <small>Generate or update the full-document summary.</small>
-                  </span>
-                </button>
-                {tools.map((tool) => (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    key={tool.key}
-                    disabled={
-                      busy ||
-                      Boolean(activePreview) ||
-                      historyBlocked ||
-                      tool.disabled
-                    }
-                    onClick={() => {
-                      setToolsOpen(false);
-                      void tool.onSelect();
-                    }}
-                  >
-                    {tool.icon}
-                    <span>
-                      <strong>{tool.label}</strong>
-                      {tool.description ? (
-                        <small>{tool.description}</small>
-                      ) : null}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            }
-            destroyOnHidden
-            open={toolsOpen}
-            placement="topLeft"
-            trigger="click"
-            onOpenChange={setToolsOpen}
-          >
-            <button
-              type="button"
-              className="ai-edit-assistant__quick-action"
-              aria-label="Open assistant tools"
-              aria-controls={toolsId}
-              aria-expanded={toolsOpen}
-            >
-              <PlusOutlined />
-            </button>
-          </Popover>
+          <ComposerToolsMenu
+            label="Open assistant tools"
+            items={[
+              {
+                key: "document-summary",
+                testId: "ai-editor-generate-summary",
+                label: "Document summary",
+                description: "Generate or update the full-document summary.",
+                icon: <RobotOutlined />,
+                disabled: toolsDisabled,
+                onSelect: () => { void handleSubmit(undefined, SUMMARY_COMMAND); },
+              },
+              ...tools.map(tool => ({ ...tool, disabled: toolsDisabled || tool.disabled })),
+            ]}
+          />
           <button
             className="ai-edit-assistant__send"
             type={busy ? "button" : "submit"}

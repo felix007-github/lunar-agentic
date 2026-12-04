@@ -27,10 +27,20 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
         assert health["service"] == "lunar-api"
         assert health["modules"] == ["documents", "studio", "search", "citations"]
         paths = client.get("/openapi.json").json()["paths"]
-        for path in ("/api/files", "/api/review-cases", "/api/ai-editor/chat", "/api/legal/chat"):
+        for path in (
+            "/api/files",
+            "/api/review-cases",
+            "/api/ai-editor/chat",
+            "/api/ai-editor/runs/{identifier}",
+            "/api/legal/chat",
+            "/api/legal/chat/requests/{identifier}/run",
+            "/api/legal/chat/requests/{identifier}/resume",
+        ):
             assert path in paths
         assert client.get("/api/review-cases").status_code == 200
-        assert not any(path.startswith(("/api/rsi", "/internal/")) for path in paths)
+        assert not any(path.startswith(("/api/flows", "/api/rsi", "/internal/")) for path in paths)
+        for path in ("state", "records", "records/legacy", "runs", "runs/legacy"):
+            assert client.get("/api/flows/" + path).status_code == 404
         for path in (
             "state",
             "runs",
@@ -47,14 +57,46 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
         assert app.state.studio.chat.store.store is app.state.documents.store
 
 
-def test_search_conversations_survive_restart_without_rsi(tmp_path):
+def test_search_history_and_execution_survive_restart(tmp_path):
     origin = {"Origin": "http://127.0.0.1:5100"}
-    with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
+    app = create_app(settings(tmp_path))
+    request_id = "saved-request"
+    question = "保存的原问题"
+    result = {
+        "id": request_id,
+        "createdAt": "2026-11-27T01:00:00Z",
+        "task": {"title": "保存的搜索", "question": question},
+        "text": "保存的原回答",
+        "summary": {"conclusion": "保存的原回答"},
+        "sources": [],
+        "skillId": "legal-v1",
+        "kind": "reply",
+        "trace": [
+            {
+                "id": "understand",
+                "kind": "understand_question",
+                "name": "理解问题与对话上下文",
+                "status": "success",
+            }
+        ],
+    }
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         response = client.post("/api/legal/conversations", headers=origin, json={})
         assert response.status_code == 200
         identifier = response.json()["id"]
+        result["conversationId"] = identifier
+        repository = app.state.search.repository
+        repository.begin_turn(identifier, question, request_id)
+        repository.finish_turn(identifier, result)
     with TestClient(create_app(settings(tmp_path)), base_url="http://127.0.0.1:8000") as client:
-        assert client.get("/api/legal/conversations/" + identifier).status_code == 200
+        history = client.get("/api/legal/conversations/" + identifier)
+        assert history.status_code == 200
+        assert [message["content"] for message in history.json()["messages"]] == [
+            question,
+            result["text"],
+        ]
+        assert client.get("/api/legal/chat/requests/" + request_id).json() == history.json()
+        assert client.get("/api/legal/searches/" + request_id).json() == result
         assert not (tmp_path / "loop").exists()
 
 

@@ -1,6 +1,6 @@
 import { WtIcon, WtTabBar } from "@mache-hangar/components/react";
 import { UiButton } from "../../common/UiButton";
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import type {
   HtmlEditorMode,
   LunarSelectionFormattingState,
@@ -62,6 +62,7 @@ const editorModes: { value: HtmlEditorMode; label: string }[] = [
 
 type EditorToolbarProps = Readonly<{
   editorMode: HtmlEditorMode;
+  codeToolbarRef?: Ref<HTMLDivElement>;
   modeSwitching: boolean;
   modeDisabled: boolean;
   formatting: LunarSelectionFormattingState;
@@ -75,6 +76,7 @@ type EditorToolbarProps = Readonly<{
 
 export function EditorToolbar({
   editorMode,
+  codeToolbarRef,
   modeSwitching,
   modeDisabled,
   formatting,
@@ -100,43 +102,7 @@ export function EditorToolbar({
       className="document-editor-toolbar"
       aria-label="Editor toolbar"
     >
-      <WtTabBar
-        key={modeRequest}
-        id="document-editor-view-tabs"
-        className="document-editor-toolbar__modes"
-        aria-label="Editor view"
-        aria-busy={modeSwitching}
-        aria-disabled={modeDisabled}
-        list={editorModes}
-        activeValue={editorMode}
-        tabIndex={modeDisabled ? -1 : 0}
-        onWtChange={event => {
-          const mode = event.detail?.value;
-          if (mode === "rich" || mode === "raw" || mode === "preview") {
-            void changeMode(mode);
-          }
-        }}
-        onKeyDown={event => {
-          if (modeDisabled) return;
-          const index = editorModes.findIndex(mode => mode.value === editorMode);
-          let nextIndex: number;
-          switch (event.key) {
-            case "ArrowRight": nextIndex = (index + 1) % editorModes.length; break;
-            case "ArrowLeft": nextIndex = (index + editorModes.length - 1) % editorModes.length; break;
-            case "Home": nextIndex = 0; break;
-            case "End": nextIndex = editorModes.length - 1; break;
-            default: return;
-          }
-          event.preventDefault();
-          void changeMode(editorModes[nextIndex].value);
-        }}
-      />
-      {editorMode === "rich" ? <>
-        <span
-          className="document-editor-toolbar__view-divider"
-          aria-hidden="true"
-        />
-
+      {editorMode === "rich" ? (
       <div className="document-editor-toolbar__tools">
         {editorToolGroups.map((group) => (
           <div
@@ -195,7 +161,52 @@ export function EditorToolbar({
         ))}
         <InsertTableButton state={table} disabled={modeDisabled} onCommand={onTableCommand} />
       </div>
-      </> : null}
+      ) : null}
+      {editorMode === "raw" ? (
+        <div
+          ref={codeToolbarRef}
+          className="document-editor-toolbar__tools"
+          role="group"
+          aria-label="Source formatting"
+        />
+      ) : null}
+      {editorMode !== "preview" ? (
+        <span
+          className="document-editor-toolbar__view-divider"
+          aria-hidden="true"
+        />
+      ) : null}
+      <WtTabBar
+        key={modeRequest}
+        id="document-editor-view-tabs"
+        className="document-editor-toolbar__modes"
+        aria-label="Editor view"
+        aria-busy={modeSwitching}
+        aria-disabled={modeDisabled}
+        list={editorModes}
+        activeValue={editorMode}
+        tabIndex={modeDisabled ? -1 : 0}
+        onWtChange={event => {
+          const mode = event.detail?.value;
+          if (mode === "rich" || mode === "raw" || mode === "preview") {
+            void changeMode(mode);
+          }
+        }}
+        onKeyDown={event => {
+          if (modeDisabled) return;
+          const index = editorModes.findIndex(mode => mode.value === editorMode);
+          let nextIndex: number;
+          switch (event.key) {
+            case "ArrowRight": nextIndex = (index + 1) % editorModes.length; break;
+            case "ArrowLeft": nextIndex = (index + editorModes.length - 1) % editorModes.length; break;
+            case "Home": nextIndex = 0; break;
+            case "End": nextIndex = editorModes.length - 1; break;
+            default: return;
+          }
+          event.preventDefault();
+          void changeMode(editorModes[nextIndex].value);
+        }}
+      />
     </nav>
   );
 }

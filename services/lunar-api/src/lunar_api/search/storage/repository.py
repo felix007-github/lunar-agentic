@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.services.tools import BASE_SKILL
+from .execution_log import log_result, search_event
 
 
 def now():return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
@@ -42,15 +43,14 @@ class Repository:
     def save_execution(self,value,kind):
         with closing(self.connect()) as db,db:
             self._save_execution(db,value,kind)
+        if kind=='public':
+            status='cancelled' if value.get('cancelled') else 'failed' if value.get('kind')=='error' else 'completed'
+            log_result(value, status=status)
     def _save_execution(self,db,value,kind):
         value['executionKind']=kind
         db.execute('INSERT INTO executions VALUES (?,?,?,?)',(value['id'],now(),kind,encode(value)))
     def searches(self):
         with closing(self.connect()) as db:return [json.loads(r[0]) for r in db.execute("SELECT data FROM executions WHERE kind='public' ORDER BY created_at DESC LIMIT 5")]
-    def executions(self):
-        """Saved public executions for read-only flow inspection, including older turns."""
-        with closing(self.connect()) as db:
-            return [json.loads(row[0]) for row in db.execute("SELECT data FROM executions WHERE kind='public' ORDER BY created_at DESC,id")]
     def execution(self,identifier):
         with closing(self.connect()) as db:
             row=db.execute("SELECT data FROM executions WHERE id=? AND kind='public'",(identifier,)).fetchone()
@@ -175,6 +175,7 @@ class Repository:
             chat['updatedAt'] = now()
             db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat_id))
             db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
+        search_event('request.finished', request_id, chat_id, status='cancelled', errorCode='request-cancelled')
 
     def begin_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
         with closing(self.connect()) as db,db:
@@ -203,7 +204,8 @@ class Repository:
             if chat['title']=='新的对话' and not chat.get('titleEdited'):chat['title']=message[:32]
             chat['updatedAt']=now();db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',(chat['updatedAt'],encode(chat),chat_id))
             db.execute("INSERT INTO chat_turns VALUES (?,?,'pending')",(request_id,chat_id))
-            return chat,None
+        search_event('request.started', request_id, chat_id, status='running', documentId=attachment_id)
+        return chat,None
 
     def _run(self, db, request_id):
         row = db.execute('SELECT conversation_id,status,updated_at,data FROM chat_runs WHERE id=?', (request_id,)).fetchone()
@@ -249,7 +251,9 @@ class Repository:
             data = {'snapshot': frozen, 'stage': {'id': 'prepared', 'text': '搜索条件与执行快照已保存。'}}
             db.execute('INSERT INTO chat_runs VALUES (?,?,?,?,?)',
                        (request_id, chat_id, 'running', now(), encode(data)))
-            return self._run(db, request_id)
+            run=self._run(db, request_id)
+        search_event('run.prepared', request_id, chat_id, run_id=request_id, status='running')
+        return run
 
     def save_run_stage(self, request_id, stage):
         if (not isinstance(stage, dict) or any(not isinstance(stage.get(key), str) or not stage[key]
@@ -262,7 +266,9 @@ class Repository:
                 return False
             run.update(stage=stage, updatedAt=now())
             self._update_run(db, run)
-            return True
+        search_event('stage.recorded', request_id, run['conversationId'], run_id=request_id,
+                     step=stage['id'], status='running')
+        return True
 
     def record_run_call(self, request_id):
         with closing(self.connect()) as db, db:
@@ -273,7 +279,10 @@ class Repository:
             run['snapshot']['calls'] += 1
             run['updatedAt'] = now()
             self._update_run(db, run)
-            return run['snapshot']['calls']
+        calls=run['snapshot']['calls']
+        search_event('model.started', request_id, run['conversationId'], run_id=request_id,
+                     step='compose_summary', status='running', modelCalls=calls)
+        return calls
 
     def claim_run(self, request_id, model, runtime_version, suite_version, graph_version):
         with closing(self.connect()) as db, db:
@@ -300,7 +309,8 @@ class Repository:
                        stage={'id': 'resuming', 'text': '正在恢复已保存的搜索执行。'})
             run.pop('reason', None)
             self._update_run(db, run)
-            return run
+        search_event('run.resumed', request_id, run['conversationId'], run_id=request_id, status='running')
+        return run
 
     def interrupt_run(self, request_id, reason):
         with closing(self.connect()) as db, db:
@@ -308,6 +318,7 @@ class Repository:
             run = self._run(db, request_id)
             if run['status'] not in ('running', 'pending'):
                 return run
+            last_stage=run['stage']['id']
             chat = self._conversation(db, run['conversationId'])
             turn = db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?', (request_id,)).fetchone()
             if turn != (run['conversationId'], 'pending'):
@@ -321,7 +332,9 @@ class Repository:
                        (chat['updatedAt'], encode(chat), run['conversationId']))
             run.update(status='interrupted', updatedAt=now(), reason=reason)
             self._update_run(db, run)
-            return run
+        search_event('run.interrupted', request_id, run['conversationId'], run_id=request_id,
+                     status='interrupted', step=last_stage)
+        return run
 
     def finish_turn(self,chat_id,result,failed=False,*,memory=None):
         status = 'failed' if failed else 'complete'
@@ -367,7 +380,9 @@ class Repository:
                     run.pop('reason', None)
                 self._update_run(db, run)
             self._save_execution(db,result,'public')
-            return chat
+        log_result(result, conversation_id=chat_id, run_id=result['id'] if run is not None else None,
+                   status='completed' if run_status=='complete' else run_status)
+        return chat
 
     def migrate_searches(self):
         with closing(self.connect()) as db,db:
@@ -391,6 +406,7 @@ class Repository:
             return self._conversation(db,row[0])
 
     def interrupt_chat_turns(self):
+        interrupted=[]
         with closing(self.connect()) as db,db:
             db.execute('BEGIN IMMEDIATE')
             for request_id, cid in db.execute("SELECT id,conversation_id FROM chat_turns WHERE status='pending'").fetchall():
@@ -401,15 +417,21 @@ class Repository:
                     run = self._run(db, request_id)
                     if run['status'] not in ('running', 'interrupted'):
                         continue
+                    if run['status']=='running':
+                        interrupted.append((request_id,cid,request_id))
                     if message is not None:
                         message.update(status='interrupted', content='服务重启中断了搜索，可以继续已保存的执行。')
                     run.update(status='interrupted', updatedAt=now(),
                                reason='服务重启中断了执行，尚未自动继续或重新调用模型。')
                     self._update_run(db, run)
                 else:
+                    interrupted.append((request_id,cid,None))
                     if message is not None:
                         message.update(status='failed', content='服务重启中断了这条回复，请重新发送消息。')
                     db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
                 chat['updatedAt'] = now()
                 db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',
                            (chat['updatedAt'], encode(chat), cid))
+        for request_id,cid,run_id in interrupted:
+            search_event('run.interrupted' if run_id else 'request.finished', request_id, cid,
+                         run_id=run_id, status='interrupted', errorCode='service-restarted')

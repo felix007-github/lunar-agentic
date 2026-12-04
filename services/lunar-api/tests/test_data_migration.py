@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from lunar_api import data_migration as migration
+from lunar_api.storage import migration
 
 
 @pytest.fixture
@@ -222,7 +222,7 @@ def test_archives_are_verified_atomically_and_separate_from_production_roles(sou
     demo.mkdir()
     with closing(database(demo / "demo.sqlite3")):
         pass
-    report_source = tmp_path / "browser-report"
+    report_source = tmp_path / "migration-report"
     report_source.mkdir()
     (report_source / "screenshot.png").write_bytes(b"controlled-image-fixture")
     report = migration.migrate_data(
@@ -230,7 +230,7 @@ def test_archives_are_verified_atomically_and_separate_from_production_roles(sou
         tmp_path / "data",
         archives={
             "demos/from-review/search": demo,
-            "reports/browser-evaluations": report_source,
+            "reports/migration-check": report_source,
         },
     )
     assert report["roles"]["search"]["databaseCount"] == 0
@@ -238,7 +238,7 @@ def test_archives_are_verified_atomically_and_separate_from_production_roles(sou
     assert all(item["production"] is False for item in report["archives"].values())
     assert (tmp_path / "data/demos/from-review/search/demo.sqlite3").is_file()
     assert (
-        tmp_path / "data/reports/browser-evaluations/screenshot.png"
+        tmp_path / "data/reports/migration-check/screenshot.png"
     ).read_bytes() == b"controlled-image-fixture"
 
 

@@ -97,7 +97,6 @@ class PlanTests(unittest.TestCase):
             web["VITE_AI_VALIDATION_ENDPOINT"], "/api/ai-editor/validation"
         )
         self.assertEqual(web["VITE_LEGAL_API_URL"], "/api/legal")
-        self.assertNotIn("VITE_RSI_API_URL", web)
         self.assertNotIn("LEGAL_SEARCH_PORT", api)
         self.assertNotIn("BACKEND_PORT", api)
         self.assertTrue(

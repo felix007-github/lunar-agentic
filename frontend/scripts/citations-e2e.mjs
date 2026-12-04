@@ -101,46 +101,51 @@ try {
   await page.setViewport({ width: 1600, height: 1050 });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(ui + "/search", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('#upload-html[aria-disabled="false"]');
-  assert.equal(
-    await page.$(".composer-wrap button, .suggestions button"),
-    null,
-    "Composer and suggestions use WT UI"
-  );
-  const composer = await page.evaluate(() => {
-    const upload = document.querySelector("#upload-html");
-    const send = document.querySelector("#send");
-    const box = upload.getBoundingClientRect();
-    const sendBox = send.getBoundingClientRect();
-    const label = upload.querySelector(".btn-text").getBoundingClientRect();
+  const addAttachment = 'button[aria-label="添加附件"]';
+  await page.waitForSelector(`${addAttachment}:enabled`);
+  assert.equal(await page.$("#upload-html"), null, "The upload option starts hidden");
+  await page.waitForSelector(`${addAttachment} wt-icon svg`, { visible: true });
+  const alignment = await page.$eval(addAttachment, (button) => {
+    const buttonBox = button.getBoundingClientRect();
+    const iconBox = button.querySelector("wt-icon svg").getBoundingClientRect();
     return {
-      display: getComputedStyle(upload).display,
-      sameHeight: Math.abs(box.height - sendBox.height),
-      sameRow: Math.abs(box.top - sendBox.top),
-      centered: Math.abs(
-        (box.top + box.bottom) / 2 - (label.top + label.bottom) / 2
-      ),
+      x: iconBox.left + iconBox.width / 2 - buttonBox.left - buttonBox.width / 2,
+      y: iconBox.top + iconBox.height / 2 - buttonBox.top - buttonBox.height / 2,
     };
   });
-  assert.match(
-    composer.display,
-    /^(inline-)?flex$/,
-    "Upload retains WT button centering"
-  );
-  assert.ok(
-    composer.sameHeight < 1 && composer.sameRow < 1 && composer.centered < 1,
-    JSON.stringify(composer)
-  );
+  assert.ok(Math.abs(alignment.x) < 1 && Math.abs(alignment.y) < 1, `Upload icon offset: ${JSON.stringify(alignment)}`);
+  assert.ok(await page.$("wt-button#send"));
+  await page.click(addAttachment);
+  await page.waitForSelector('#upload-html[role="menuitem"]', { visible: true });
+  assert.equal(await page.$eval("#upload-html", (item) => item.textContent.trim()), "上传 HTML");
+  await page.waitForSelector("#upload-html wt-icon svg", { visible: true });
+  await page.waitForFunction(() => document.activeElement?.id === "upload-html");
+  const menuIconOffset = await page.$eval("#upload-html", (item) => {
+    const svg = item.querySelector("wt-icon svg");
+    const { x, y, width, height } = svg.getBBox();
+    const center = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(svg.getScreenCTM());
+    const label = item.querySelector("strong").getBoundingClientRect();
+    return center.y - (label.top + label.height / 2);
+  });
+  assert.ok(Math.abs(menuIconOffset) < 1, `Upload menu icon offset: ${menuIconOffset}px`);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#upload-html", { hidden: true });
+  assert.ok(await page.$eval(addAttachment, (button) => button === document.activeElement));
   assert.equal(await page.$('.app-navigation a[href="/citations"]'), null);
   await page.type("#message", "请识别这份材料中的判例与法条引用。");
   const source = `<!doctype html><html><head><title>仅用于浏览器页签的标题</title><style>@import url('${trapUrl}/style');p{line-height:1.9}h1{color:#243d66}</style></head><body><h1>示例引用审核材料</h1><p style="background-image:url('${trapUrl}/background')">以下均为虚构的格式演示引用。</p><p>See <em>Example v. Sample</em>, 123 Test 456 (2026).</p><p>另参见《示例法》第十二条。</p><p>Article 14 of the Sample Act sets out a fictional rule.</p><p><del>原文删除线</del> <a href="${trapUrl}/link">外部链接示例</a></p><img src="${trapUrl}/leak" onerror="top.__citationInjected=true"><script>top.__citationInjected=true</script></body></html>`;
   const upload = directory + "sample.html";
   writeFileSync(upload, source);
   const chooser = page.waitForFileChooser();
-  await page.focus("#upload-html");
+  await page.focus(addAttachment);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "upload-html");
   await page.keyboard.press("Enter");
   await (await chooser).accept([upload]);
+  await page.waitForSelector("#upload-html", { hidden: true });
   await page.waitForSelector("[data-citation-document]");
+  assert.equal(await page.$eval("[data-citation-document]", (element) => element.getAttribute("aria-label")), "助手回复");
+  assert.match(await page.$eval("[data-citation-document] .message-meta", (element) => element.textContent), /HTML 引用标注/);
   const id = await page.$eval(
     "[data-citation-document]",
     (element) => element.dataset.citationDocument
@@ -168,10 +173,6 @@ try {
     )
   );
   assert.equal(
-    await page.$eval("#upload-html", (element) => element.tagName),
-    "WT-BUTTON"
-  );
-  assert.equal(
     await page.$$eval(
       ".citation-chat-actions wt-button",
       (elements) => elements.length
@@ -185,16 +186,6 @@ try {
     ),
     "rgba(0, 0, 0, 0)",
     "WT plain buttons retain the library style"
-  );
-  assert.equal(
-    await page.$eval(
-      "#upload-html",
-      (element) =>
-        getComputedStyle(element.querySelector(".btn-text")).color ===
-        getComputedStyle(element).color
-    ),
-    true,
-    "Composer hint styles must not recolor WT button labels"
   );
   const value = await get(endpoint);
   assert.deepEqual(value.counts, { pending: 0, accepted: 3, rejected: 0 });

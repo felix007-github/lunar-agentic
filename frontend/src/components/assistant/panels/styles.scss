@@ -1,4 +1,7 @@
 .assistant-panel {
+  --assistant-header-height: 44px;
+  --assistant-header-inset: 8px;
+  --assistant-header-space: calc(var(--assistant-header-height) + var(--assistant-header-inset) * 2);
   display: grid;
   min-width: 0;
   min-height: 0;
@@ -8,17 +11,15 @@
   background: var(--document-surface, #fffefa);
 }
 
-.assistant-panel__header {
-  display: flex;
+.workspace-header.assistant-panel__header {
+  --workspace-header-height: var(--assistant-header-height);
+  --workspace-header-margin: var(--assistant-header-inset) 12px;
+  --workspace-header-padding: 3px 8px;
+  --workspace-header-radius: 16px;
   z-index: 2;
-  min-height: 52px;
-  align-items: center;
   gap: 8px;
   grid-column: 1;
   grid-row: 1;
-  padding: 0 16px;
-  background: var(--document-surface, #fffefa);
-  border-bottom: 1px solid var(--document-border, #dce2da);
 }
 
 .assistant-panel__identity {

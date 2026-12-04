@@ -44,7 +44,7 @@ try {
   await startTools(launch, toolsPort);
   backend = await startBackend();
   const runtime = (await fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion;
-  const frontend = launch(process.execPath, viteFixtureArgs('loop-recovery'), app); await ready(ui, frontend);
+  const frontend = launch(process.execPath, viteFixtureArgs('search-recovery'), app); await ready(ui, frontend);
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 30000 });
   const page = await browser.newPage(), errors = [], resumes = [];
   page.setDefaultTimeout(30000); await page.setViewport({ width: 1440, height: 1000 });

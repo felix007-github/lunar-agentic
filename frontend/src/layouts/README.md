@@ -12,4 +12,4 @@
 
 文档加载、保存、提案接受／拒绝、预览失效和当前编辑模式由页面及 hooks 协调。布局不复制这些状态，也不从历史记录重新应用提案。
 
-职责总览见 [src](../README.md)，相关入口见[路由页面](../pages/README.md)、[编辑器装配](../editor/README.md)与[助手组件](../components/assistant/README.md)。业务设计见 [Studio 编辑器数据流](../../../docs/lunar-studio/EDITOR_DATA_FLOW.md)与 [搜索与历史资料](../../../docs/lunar-loop/README.md)。
+职责总览见 [src](../README.md)，相关入口见[路由页面](../pages/README.md)、[编辑器装配](../editor/README.md)与[助手组件](../components/assistant/README.md)。业务设计见 [Studio 编辑器数据流](../../../docs/lunar-studio/EDITOR_DATA_FLOW.md)与 [法律搜索和附件问答](../../../services/lunar-api/src/lunar_api/search/README.md)。

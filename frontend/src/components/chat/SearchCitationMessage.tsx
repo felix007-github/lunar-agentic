@@ -54,6 +54,7 @@ export function SearchCitationMessage({
   return (
     <article
       className="message assistant citation-message"
+      aria-label="助手回复"
       data-citation-document={id}
     >
       <div className="avatar" aria-hidden="true">
@@ -61,7 +62,6 @@ export function SearchCitationMessage({
       </div>
       <div className="message-main">
         <div className="message-meta">
-          <strong>Loop</strong>
           <span>HTML 引用标注</span>
         </div>
         <section

@@ -9,11 +9,11 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from lunar_api.documents.module import install as install_documents
+from lunar_api.api.documents import register_routes as install_documents
+from lunar_api.api.studio import register_routes as install_studio
+from lunar_api.api.studio.handlers import register_exception_handlers
 from lunar_api.documents.module import resources as document_resources
-from lunar_api.studio.api.handlers import register_exception_handlers
 from lunar_api.studio.core.config import Settings
-from lunar_api.studio.module import install as install_studio
 from lunar_api.studio.module import resources as studio_resources
 from lunar_api.studio.services.gateway.provider import GatewayProvider
 from tests.studio.fakes import StreamingModel

@@ -6,12 +6,11 @@ import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  // These migrated pages retain their existing TypeScript/unit/browser baseline.
+  // The migrated Search page retains its existing TypeScript/unit/browser baseline.
   globalIgnores([
     'dist',
-    'src/pages/{SearchPage,FlowsPage,RunsPage}.tsx',
+    'src/pages/SearchPage.tsx',
     'tests/search/**',
-    'tests/flows/**',
   ]),
   {
     files: ['**/*.{ts,tsx}'],

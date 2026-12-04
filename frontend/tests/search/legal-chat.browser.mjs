@@ -22,17 +22,17 @@ async function stop(child){ await stopFixtureProcess(child); }
 try{
  await startTools(launch,toolsPort);
  backend=await startLunarApiFixture({mode:'stream',origin:ui,port:apiPort,dataDir:directory,toolsUrl:'http://127.0.0.1:'+toolsPort+'/mcp'});
- const frontend=launch(process.execPath,viteFixtureArgs('loop-legal-chat'),app);await ready(ui,frontend);
+ const frontend=launch(process.execPath,viteFixtureArgs('search-chat'),app);await ready(ui,frontend);
  browser=await puppeteer.launch({headless:true,protocolTimeout:30000});const page=await browser.newPage(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('BROWSER_ERROR',e.message);});page.setDefaultTimeout(30000);await page.setViewport({width:1440,height:1000});
  page.on('requestfailed',request=>navigation.push({event:'requestfailed',url:request.url(),failure:request.failure()}));
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigation.push({event:'framenavigated',url:frame.url()});});
  page.on('response',response=>{if(response.request().isNavigationRequest())navigation.push({event:'response',url:response.url(),status:response.status(),headers:response.headers()});});
  page.on('console',message=>{if(message.text().includes('[vite]'))navigation.push({event:'vite',text:message.text()});});
  await page.goto(ui+'/search',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#connection')?.textContent.includes('已连接'));
- assert.equal((await fetch(api+'/api/rsi/state')).status,404);
-
  assert.ok(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--wt-color-primary').trim()),'npm component theme is loaded');
- assert.equal(await page.$('.composer-wrap button, .suggestions button'),null,'Composer and suggestions use WT UI buttons');
+ assert.equal(await page.$('.composer-wrap button:not(.composer-tools-menu__trigger), .suggestions button'),null,'Send and suggestions use WT UI buttons');
+ assert.equal(await page.$eval('#send',element=>element.tagName),'WT-BUTTON');
+ assert.ok(await page.$('.composer-wrap button.composer-tools-menu__trigger[aria-haspopup="menu"]'),'The attachment menu retains its native button trigger');
  const suggestion=await page.$('.suggestions wt-button');
  if(suggestion){
    const prompt=await suggestion.evaluate(element=>element.dataset.prompt);
@@ -48,6 +48,8 @@ try{
  await page.waitForFunction(text=>document.querySelector('.assistant.streaming .message-content')?.textContent.length>text.length+5,{},partial);
  assert.equal(await page.$eval('#send',n=>n.disabled),true);
  await page.waitForSelector('[data-request-id]');await page.waitForFunction(()=>document.querySelector('#message')?.disabled === false);
+ assert.equal(await page.$eval('.message.assistant', node => node.getAttribute('aria-label')), '助手回复');
+ assert.equal(await page.$('.message-meta strong'), null, 'Chat messages omit redundant role names');
  assert.ok(await page.$$('.citations a').then(n=>n.length)>0);assert.equal(await page.$$('.stream-status').then(n=>n.length),0);
  const final=await page.$eval('.assistant .message-content',n=>n.textContent);assert.doesNotMatch(final,/citationIds|"conclusion"/);
  await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('[data-request-id]');assert.equal(await page.$eval('.assistant .message-content',n=>n.textContent),final);
@@ -57,17 +59,11 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.assistant.complete').length===2);
  const cache=new URL('../../.cache/search/',import.meta.url);mkdirSync(cache,{recursive:true});await page.screenshot({path:fileURLToPath(new URL('search-desktop.png',cache)),fullPage:true,waitForFonts:false});
  const requestId=await page.$eval('[data-request-id]',node=>node.textContent);
- await page.goto(ui+'/flows?request='+encodeURIComponent(requestId),{waitUntil:'domcontentloaded'});
- await page.waitForSelector('.flow-node');
- assert.equal(await page.$eval('.app-navigation a[href="/flows"]',node=>node.textContent.trim()),'Process Monitor');
- assert.equal(await page.$('#improve-request'),null);
- const record=await(await fetch(api+'/api/flows/records/'+encodeURIComponent(requestId))).json();
- assert.equal(record.turns[0].requestId,requestId);
- assert.ok(record.turns[0].steps.length>0);
- await page.click('[data-node="turn-0:step-0"]');
- assert.match(await page.$eval('#detail',node=>node.textContent),/LangGraph/);
- await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('.flow-node');
- await page.screenshot({path:fileURLToPath(new URL('flow-real-search.png',cache)),fullPage:true,waitForFonts:false});
+ const historyResponse=await fetch(api+'/api/legal/chat/requests/'+encodeURIComponent(requestId));
+ assert.equal(historyResponse.status,200);
+ const history=await historyResponse.json();
+ assert.equal(history.messages.find(message=>message.role==='assistant'&&message.requestId===requestId)?.status,'complete');
+ assert.equal(await page.$('a[href^="/flows"]'),null);
  await page.setViewport({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.deepEqual(errors,[]);
  console.log('PASS: incremental preview before completion, disabled duplicate send, validated citations, persisted reload, failed stream cleanup and next turn recovery. No real AI calls.');

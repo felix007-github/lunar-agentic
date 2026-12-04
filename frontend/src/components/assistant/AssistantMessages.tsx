@@ -6,7 +6,6 @@ import { MarkdownMessage } from "../markdown/MarkdownMessage";
 import { MessageNodeLinks } from "./MessageNodeLinks";
 import { RequestProgress } from "./RequestProgress";
 import { ProposalPreview } from "./ProposalPreview";
-import { studioRunUrl } from "../../models/assistant/chat-run";
 export function AssistantMessages({
   session,
   editorRef,
@@ -23,10 +22,10 @@ export function AssistantMessages({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const lastMessageId = messages.at(-1)?.id;
   const { requestProgress } = session;
-  const runLinks = new Map<string, string>();
+  const firstRunMessages = new Map<string, string>();
   for (const message of messages) {
     const runId = message.metadata?.runId;
-    if (runId && !runLinks.has(runId)) runLinks.set(runId, message.id);
+    if (runId && !firstRunMessages.has(runId)) firstRunMessages.set(runId, message.id);
   }
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ block: "nearest" });
@@ -105,11 +104,10 @@ export function AssistantMessages({
                 : "历史提案未确认，请重新发起修改"}
             </small>
           ) : null}
-          {message.metadata?.runId && runLinks.get(message.metadata.runId) === message.id ? (
-            <a className="ai-edit-assistant__run-link" href={studioRunUrl(message.metadata.runId)}
-              target="_blank" rel="noreferrer" data-studio-run-id={message.metadata.runId}>
-              查看执行详情 ↗
-            </a>
+          {message.metadata?.runId && firstRunMessages.get(message.metadata.runId) === message.id ? (
+            <small className="ai-edit-assistant__run-id">
+              运行编号：<code data-studio-run-id={message.metadata.runId}>{message.metadata.runId}</code>
+            </small>
           ) : null}
           {message.role === "assistant" &&
           message.metadata?.nodeReferences?.length ? (

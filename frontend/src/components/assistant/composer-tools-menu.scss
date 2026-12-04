@@ -1,0 +1,111 @@
+// Override the Assistant workspace's default padding for text buttons.
+.composer-tools-menu__trigger,
+.assistant-workspace .composer-tools-menu__trigger {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #64756f;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+
+  &:hover:not(:disabled),
+  &[aria-expanded="true"] {
+    background: #e9eee8;
+    color: #31584f;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #31584f;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.composer-tools-popover .ant-popover-inner {
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid #dce2da;
+  border-radius: 14px;
+  background: #fffefa;
+  box-shadow: 0 12px 32px rgb(41 62 56 / 16%);
+}
+
+.composer-tools-menu {
+  display: flex;
+  min-width: 144px;
+  max-width: calc(100vw - 32px);
+  flex-direction: column;
+  gap: 3px;
+}
+
+.composer-tools-menu--described {
+  width: 320px;
+}
+
+.composer-tools-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #293e38;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: #e9eee8;
+    color: #31584f;
+    outline: none;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.composer-tools-menu__item--described {
+  min-height: 54px;
+  align-items: flex-start;
+}
+
+.composer-tools-menu__icon {
+  display: inline-flex;
+  flex: none;
+  font-size: 17px;
+
+  wt-icon svg {
+    display: block;
+  }
+}
+
+.composer-tools-menu__item--described .composer-tools-menu__icon {
+  margin-top: 2px;
+}
+
+.composer-tools-menu__text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+
+  strong { font-size: 13px; line-height: 1.35; }
+  small { color: #64756f; font-size: 11px; line-height: 1.45; }
+}

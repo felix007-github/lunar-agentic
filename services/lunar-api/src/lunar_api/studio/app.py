@@ -6,12 +6,13 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from ..api.studio import register_routes
+from ..api.studio.handlers import register_exception_handlers
+from ..api.studio.routes import health
 from ..common.limits import RequestSizeLimit
 from ..documents.module import resources as document_resources
-from .api.handlers import register_exception_handlers
-from .api.routes import health
 from .core.config import Settings
-from .module import install, resources
+from .module import resources
 
 
 def create_app(
@@ -53,6 +54,6 @@ def create_app(
         expose_headers=["X-Agent-Run-Id"],
     )
     register_exception_handlers(app)
-    install(app)
+    register_routes(app)
     app.include_router(health.router)
     return app

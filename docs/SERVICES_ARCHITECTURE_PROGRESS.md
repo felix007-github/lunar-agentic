@@ -184,7 +184,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 | 模型输出不能拥有源码身份 | Gateway Provider schema 与提案组装器 | 模型只返回消息或替换文本；服务复制请求中的可信版本和范围，Lunar 再校验提案 |
 | 确定性/正则 Provider 可能被误认为产品 AI | Provider 盘点与 HTTP 测试 | 运行时模式只有 `none`/`gateway`；静态行为仅存在于测试中 |
 | HTTP 错误曾丢弃结构化服务错误消息 | `createHttpAiEditTransport()` | transport 现在解析有界服务错误 envelope，并保留安全回退消息 |
-| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/lunar-api/src/lunar_api/studio/api/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
+| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/lunar-api/src/lunar_api/api/studio/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
 | Vite HMR 使 `networkidle0` 无法作为可靠就绪信号 | 首次 `pnpm test:e2e:ai` 在导航时超时 | 先等待 DOM 内容，再以投影后的 ProseMirror 内容作为业务就绪条件 |
 | 真实浏览器选区必须覆盖法律文档的列表结构 | 页面 `008ea96ea08a4711b087b0d0cf46aa41` 与同级 `li` 回归 | 使用语义文本范围和稳定测试 ID，同时覆盖单段文本及同级列表块替换 |
 | 已配置的公司 Gateway 可穿过生产编辑器边界 | 实时页面选中 `advertisement`；模型返回 `replace_text` 值 `advertising notice`；接受后 SourceDocument HTML 改变，Undo 恢复原文 | 将 `AI-007` 标记为已完成，但不记录端点或凭据值 |

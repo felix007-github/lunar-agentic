@@ -89,8 +89,17 @@ try {
     await page.keyboard.press('Backspace');
     if (value) await page.keyboard.type(value);
   }
-  await page.goto(ui + '/search?conversation=' + first, { waitUntil: 'domcontentloaded' });
+  const initialStorage = await page.evaluateOnNewDocument(id => {
+    localStorage.setItem('loop-legal-conversation', id);
+  }, first);
+  await page.goto(ui + '/search', { waitUntil: 'domcontentloaded' });
   await loaded();
+  await page.removeScriptToEvaluateOnNewDocument(initialStorage.identifier);
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), first);
+  assert.deepEqual(await page.evaluate(() => [
+    localStorage.getItem('assistant-conversation'),
+    localStorage.getItem('loop-legal-conversation'),
+  ]), [first, null], 'the remembered conversation migrates from its previous storage key');
   await page.$eval(row(second), element => element.dispatchEvent(new MouseEvent('contextmenu', {
     bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1,
   })));
@@ -161,7 +170,7 @@ try {
   await page.click(row(second)); await loaded();
   await menu(second, 'delete'); await page.click('#conversation-dialog-submit'); await dialogClosed(); await loaded();
   assert.equal(new URL(page.url()).searchParams.get('conversation'), null);
-  assert.equal(await page.evaluate(() => localStorage.getItem('loop-legal-conversation')), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('assistant-conversation')), null);
   assert.ok(await page.$('.welcome'));
   assert.ok(await page.$(row(first)));
   await menu(first, 'delete'); await page.click('#conversation-dialog-submit'); await dialogClosed(); await loaded();

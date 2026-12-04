@@ -25,7 +25,6 @@ DEFAULT_PORTS = {"web": 5100, "api": 8000, "tools": 4322}
 PROFILES = {
     "all": ("tools", "api", "web"),
     "studio": ("api", "web"),
-    "loop": ("tools", "api", "web"),
 }
 PROJECTS = {
     "api": (

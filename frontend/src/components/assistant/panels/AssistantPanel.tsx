@@ -5,6 +5,7 @@ import {
   useId,
   useState,
 } from "react";
+import "../../../assets/styles/workspace-theme.css";
 import "./styles.scss";
 
 export type AssistantPanelView = "chat" | "secondary";
@@ -68,7 +69,7 @@ export function AssistantPanel({
       aria-label={ariaLabel}
       style={style}
     >
-      <header className="assistant-panel__header">
+      <header className="workspace-header assistant-panel__header">
         <span className="assistant-panel__identity" aria-hidden="true">
           ✦
         </span>

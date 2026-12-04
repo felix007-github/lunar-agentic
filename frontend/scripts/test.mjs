@@ -16,7 +16,7 @@ const discoverBrowser = group => files('tests/' + group, '.browser.mjs').map(scr
   browser(`${group}-${script.split('/').at(-1).replace('.browser.mjs', '')}`, group, script));
 
 const suites = {
-  unit: [unit('studio', 'test'), unit('search', 'tests/search', true), unit('flows', 'tests/flows', true)],
+  unit: [unit('studio', 'test'), unit('search', 'tests/search', true)],
   editor: [{ name: 'editor', group: 'editor', commands: [[
     '--experimental-vm-modules', 'node_modules/jest/bin/jest.js',
     '--config', 'jest.editor.config.cjs', '--runInBand',
@@ -30,7 +30,7 @@ const suites = {
     browser('studio-sse', 'studio', 'scripts/ai-chat-sse-e2e.mjs'),
     browser('studio-navigation', 'studio', 'scripts/ai-chat-node-navigation-e2e.mjs'),
     browser('studio-runs', 'studio', 'scripts/studio-runs-e2e.mjs'),
-    ...discoverBrowser('search'), ...discoverBrowser('flows'),
+    ...discoverBrowser('search'),
     browser('citations', 'citations', 'scripts/citations-e2e.mjs'),
   ],
 };
@@ -38,12 +38,12 @@ const suites = {
 function help() {
   console.log(`前端测试入口（仓库根目录和 frontend 目录均可运行）：
   pnpm test                            应用单测 + 编辑器集成测试
-  pnpm test:unit [studio|search|flows]   应用单测，可选择一个或多个模块
+  pnpm test:unit [studio|search]         应用单测，可选择一个或多个模块
   pnpm test editor [Jest 参数]           编辑器集成测试
   pnpm test:browser [模块或用例]         浏览器回归
   加 --list 只列出选中的测试，不启动测试进程
 
-浏览器模块：studio、search、flows、citations、navigation
+浏览器模块：studio、search、citations、navigation
 单个用例名称见 pnpm test:browser --list`);
 }
 

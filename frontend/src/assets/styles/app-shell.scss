@@ -11,17 +11,17 @@
   width: 100%;
   height: 100dvh;
   overflow: hidden;
+  background: #faf9f5;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 .app-sidebar {
-  --app-nav-surface: #fffefa;
   --app-nav-ink: #293e38;
   --app-nav-muted: #64756f;
   --app-nav-accent: #31584f;
-  --app-nav-line: #dce2da;
-  --app-nav-hover: #f0f2ec;
-  --app-nav-selected: #e9eee8;
+  --app-nav-line: #31584f0f;
+  --app-nav-hover: #ffffff66;
+  --app-nav-selected: #31584f14;
   box-sizing: border-box;
   display: flex;
   flex: 0 0 var(--app-sidebar-width);
@@ -29,7 +29,6 @@
   width: var(--app-sidebar-width);
   min-height: 0;
   border-right: 1px solid var(--app-nav-line);
-  background: var(--app-nav-surface);
   color: var(--app-nav-ink);
 }
 

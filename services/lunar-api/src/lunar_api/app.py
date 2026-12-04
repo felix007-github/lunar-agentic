@@ -8,8 +8,8 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 
 from . import __version__
-from .application.conversations import ConversationService
-from .citations.api import router as citations_router
+from .api.routes import register_routes
+from .api.studio.handlers import register_exception_handlers
 from .citations.reader import CitationDocumentReader
 from .citations.repository import CitationRepository
 from .citations.service import CitationService
@@ -18,15 +18,14 @@ from .common.concurrency import ConversationLocks
 from .common.errors import ServiceError as SearchError
 from .common.errors import error_response as search_error
 from .config import Settings
+from .conversation_service import ConversationService
 from .documents import module as documents_module
-from .flows.api import router as flows_router
 from .http import configure_http
 from .search import module as search_module
 from .search.ai.provider import Provider as SearchProvider
 from .search.infrastructure.tools_client import ToolsClient
 from .search.storage.repository import Repository as SearchRepository
 from .studio import module as studio_module
-from .studio.api.handlers import register_exception_handlers
 
 
 def create_app(settings: Settings | None = None, *, overrides: dict | None = None) -> FastAPI:
@@ -110,19 +109,6 @@ def create_app(settings: Settings | None = None, *, overrides: dict | None = Non
         return await handler(request, error)
 
     app.add_exception_handler(SearchError, search_error)
-    documents_module.install(app)
-    studio_module.install(app)
-    search_module.install(app)
-    app.include_router(flows_router)
-    app.include_router(citations_router)
-
-    @app.get("/health", tags=["platform"])
-    async def health():
-        return {
-            "service": "lunar-api",
-            "status": "ok",
-            "version": __version__,
-            "modules": ["documents", "studio", "search", "citations"],
-        }
+    register_routes(app)
 
     return app

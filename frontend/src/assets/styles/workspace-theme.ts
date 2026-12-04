@@ -1,5 +1,4 @@
 import type { ThemeConfig } from "antd";
-import "./workspace-theme.css";
 
 // Local providers also carry these tokens to AntD portals outside page roots.
 export const workspaceTheme: ThemeConfig = {

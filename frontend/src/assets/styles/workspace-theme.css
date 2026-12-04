@@ -1,6 +1,5 @@
 /* Shared WT tokens; each workspace keeps its own layout and button heights. */
 .search-page,
-.flows-page,
 .files-center-container,
 .library-upload-modal,
 .document-page {
@@ -10,4 +9,50 @@
   --wt-color-primary-600: #203f38;
   --wt-color-primary-900: #18312c;
   --wt-button-border-radius: 8px;
+}
+
+/* A shared floating surface for the existing page headers. */
+.workspace-header {
+  position: relative;
+  z-index: 4;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  min-height: var(--workspace-header-height, 62px);
+  margin: var(--workspace-header-margin, 12px 20px);
+  padding: var(--workspace-header-padding, 8px 16px);
+  border: 1px solid rgb(49 88 79 / 6%);
+  border-radius: var(--workspace-header-radius, 16px);
+}
+
+/* Share the glass material without sharing header layout or stacking. */
+.workspace-header,
+.app-sidebar,
+.search-page > .sidebar,
+.document-page__editor > .document-editor-toolbar {
+  background: #faf9f5;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workspace-header,
+  .app-sidebar,
+  .search-page > .sidebar,
+  .document-page__editor > .document-editor-toolbar {
+    background: var(--workspace-glass-background, rgb(255 255 255 / 8%));
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace-header {
+    --workspace-header-margin: 8px 12px;
+    --workspace-header-padding: 6px 12px;
+    --workspace-header-radius: 14px;
+    gap: 10px;
+  }
 }

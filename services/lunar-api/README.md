@@ -1,6 +1,6 @@
 # Lunar API
 
-Lunar API 是项目两个后端服务中的业务服务，采用模块化单体：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。documents、studio、search、citations 四个业务模块和 Flows 只读查询层在同一进程内协作，引用标注沿用 Search 的配置和数据根。
+Lunar API 是项目两个后端服务中的业务服务，采用模块化单体：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。documents、studio、search、citations 四个业务模块在同一进程内协作，引用标注沿用 Search 的配置和数据根。
 
 另一后端服务是独立 [MCP Tools](../tools/README.md)，默认端口 **4322**；[Lunar Gateway](../lunar-gateway/README.md) 是进程内模型传输库，无独立进程或端口。当前划分保持不变，依据见[架构说明](../../docs/ARCHITECTURE.md)。
 
@@ -25,23 +25,10 @@ uv run --directory services/lunar-api lunar-api
 | [studio](src/lunar_api/studio/README.md) | 文档 Agent、提案、摘要、人工处理、检索与 Run | `/api/ai-editor` |
 | [search](src/lunar_api/search/README.md) | 法律搜索会话、skill、LangGraph 和恢复 | `/api/legal` |
 | [citations](src/lunar_api/citations/README.md) | HTML 引用识别、自动标注和结果导出，复用 Search 配置 | `/api/citations` |
-| `flows` 查询层 | 会话流程与跨应用运行记录的只读查询，无独立存储 | `/api/flows` |
 
-业务路由及只读 `/api/flows` 查询路由直接注册到同一个应用，没有嵌套旧服务。Studio 使用本地 ChatStore。早期 RSI 改进、发布与记忆治理模块已移除；Search 的会话上下文和已确认用户要求记忆继续保留。对话流程与任务运行查看通过 `/api/flows` 提供，没有事件转发或投递 worker。模块私有存储保持独立，不直接读取另一模块数据库。生产仅启动根 CLI；模块 `create_app` 工厂用于隔离测试。
+业务路由直接注册到同一个应用。Studio 使用本地 ChatStore，Search 保存会话上下文和已确认的用户要求。模块通过接口访问各自的存储。生产启动使用根 CLI，模块 `create_app` 工厂用于隔离测试。
 
-根 `app.py` 负责跨模块依赖装配。Documents、Studio、Search 通过各自的 `module.py` 提供资源与路由；Search 的 `api/routes.py`、`services/`、`runtime.py` 分别维护 HTTP 契约、业务流程和执行身份，隔离测试工厂位于 `search/app.py`。
-
-### Flows 只读查询
-
-| 方法与路径 | 内容 |
-| --- | --- |
-| `GET /api/flows/state` | Search 会话索引与业务在线标识 |
-| `GET /api/flows/records` | 已保存 Search 执行的会话流程摘要 |
-| `GET /api/flows/records/{id}` | 单次 Search 执行的消息与步骤 |
-| `GET /api/flows/runs` | Studio 与 Search 的统一运行记录列表 |
-| `GET /api/flows/runs/{id}` | 按来源读取单个运行详情 |
-
-`runs` 列表可用 `application=studio` 或 `application=legal-search` 筛选，不传时合并两个来源；详情请求必须携带该参数。`records` 端点只展示 Search 流程，跨应用运行记录使用 `runs` 端点。所有查询读取已保存记录，不调用模型或发起恢复。
+根 `app.py` 负责跨模块依赖装配，`src/lunar_api/api/routes.py` 统一注册路由。Documents、Studio、Search 和 Citations 的 HTTP 接口分别位于 `src/lunar_api/api/` 下对应的子目录。Documents、Studio 和 Search 通过各自的 `module.py` 提供运行资源，Search 的业务流程与执行身份分别由 `search/services/` 和 `search/runtime.py` 维护。
 
 ## 配置与数据
 
@@ -89,9 +76,9 @@ uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply -
 
 更新已有 `.env` 前会先保存 `.env.before-data-migration-<UTC 时间>` 原文备份；数据压缩备份需另行制作。迁移器不删除源目录；启动器和普通 API 启动也不会自动执行迁移或清理。
 
-`--include-archives` 同时保留独有的演示数据到 `data/demos/from-review/search`，以及旧浏览器评测证据到 `data/reports/browser-evaluations`。其余纯测试缓存不迁移。显式隔离数据根继续适用于新测试和新演示。
+`--include-archives` 将独有的搜索演示数据保留到 `data/demos/from-review/search`。纯测试缓存不迁移。新测试和新演示可使用显式隔离的数据根。
 
-本机业务数据已集中到根 `data/`。原始数据和当时的本地配置另行压缩保存在 `data/backups/legacy-layout-56002d743e1b43849fc883547ab6355e.zip`，已逐项完成 SHA/CRC 校验。随后单独清理了旧业务服务目录（含旧 `.env`、虚拟环境、缓存和重复数据）、原 `frontend/.cache/evaluations-browser/` 以及已归档的 API `.env.before-data-migration-*` 副本。备份与清理不是迁移命令的自动行为。
+本机业务数据已集中到根 `data/`。原始数据和当时的本地配置另行压缩保存在 `data/backups/legacy-layout-56002d743e1b43849fc883547ab6355e.zip`，已逐项完成 SHA/CRC 校验。随后单独清理了旧业务服务目录（含旧 `.env`、虚拟环境、缓存和重复数据）和已归档的 API `.env.before-data-migration-*` 副本。
 
 统一 API `.env` 保留现有模型配置，并使用 `DATA_DIR=../../data`；日常启动无需旧服务 `.env`。压缩包包含本地配置，随整个 `data/` 保持 Git 忽略。
 
@@ -99,7 +86,7 @@ uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply -
 
 ## 执行语义
 
-跨模块会话操作由 `application/conversations.py` 统一编排。上传 HTML 并关联会话、从文件建立会话、删除会话并解除文件关联，都使用同一个 SQLite 附加数据库事务；失败时两份存储一起回滚。模块仓储继续维护各自的数据表，服务划分和数据文件位置保持不变。该事务要求磁盘数据库及默认回滚日志模式，检测到 WAL 等不支持跨文件原子提交的模式时会在业务写入前拒绝操作。
+跨模块会话操作由 `src/lunar_api/conversation_service.py` 统一编排。上传 HTML 并关联会话、从文件建立会话、删除会话并解除文件关联，都使用同一个 SQLite 附加数据库事务；失败时两份存储一起回滚。模块仓储继续维护各自的数据表，服务划分和数据文件位置保持不变。该事务要求磁盘数据库及默认回滚日志模式，检测到 WAL 等不支持跨文件原子提交的模式时会在业务写入前拒绝操作。
 
 根应用创建该协调器和共享会话锁，再注入 Search 与 Citations 所需的接口。Search 附件问答仅依赖 `DocumentReader` 契约；Citations 的只读适配器负责文件归属检查、存储读取与 HTML 解析，返回不可变文本快照。解析实现指纹也参与 Search 执行身份，避免实现变化后继续不兼容的旧进度。
 
@@ -115,7 +102,7 @@ Studio 的 `agent-run/v1` 日志记录并行摘要分块、提案和人工处理
 
 Search 的已准备聊天搜索使用 SQLite LangGraph checkpoint，可显式恢复。模型或 Tools 身份不兼容时拒绝沿用旧进度。
 
-Studio 与 Search 的执行结果只写入各自的本地日志和业务存储。`flows` 查询层调用模块的仓储方法展示会话步骤和运行记录，不创建数据库、不调用模型，也不执行改进或发布。已有历史 RSI 数据不再读取，原数据与备份保持原状。
+Studio 与 Search 的执行结果、历史和恢复状态写入业务存储。排障可按 `requestId` 或 `runId` 查询[结构化执行日志](../../docs/development/services.md#执行日志)。
 
 ## 验证与构建
 
@@ -127,7 +114,7 @@ uv run --directory services/lunar-api python scripts/sync_public_contracts.py --
 uv build --project services/lunar-api
 ```
 
-业务测试按 `tests/documents`、`tests/studio`、`tests/search`、`tests/citations` 分组，跨模块事务、并发、Flows 与平台入口测试位于 `tests/` 根层，使用 importlib 收集避免重名冲突。模型测试使用替身，MCP 测试使用隔离的真实 Tools 进程。实际模型 smoke 需单独显式执行，会产生模型调用。
+业务测试按 `tests/documents`、`tests/studio`、`tests/search`、`tests/citations` 分组，跨模块事务、并发与平台入口测试位于 `tests/` 根层，使用 importlib 收集避免重名冲突。模型测试使用替身，MCP 测试使用隔离的真实 Tools 进程。实际模型 smoke 需单独显式执行，会产生模型调用。
 
 公共编辑 Schema 维护入口为[契约目录](../../contracts/lunar-ai-edit-v1/README.md)，包内副本位于 `studio/schemas/contracts`；运行时只读包内资源，不依赖仓库相对路径。wheel/sdist 包含模块资源，发行安装需同时提供声明版本的 `lunar-gateway` 包。
 

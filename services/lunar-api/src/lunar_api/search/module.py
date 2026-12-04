@@ -1,4 +1,4 @@
-"""Search resource assembly, lifecycle and route registration."""
+"""Search resource assembly and lifecycle."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -8,7 +8,6 @@ from lunar_api.common.blocking import run_blocking
 from lunar_api.common.concurrency import ConversationLocks, LimitedProvider
 
 from .ai.provider import Provider
-from .api.routes import router
 from .infrastructure.tools_client import ToolsClient
 from .ports import ConversationCommands, DocumentReader
 from .services.agent import SearchAgent
@@ -53,7 +52,3 @@ def create_resources(
 async def lifespan(resources):
     await run_blocking(resources.repository.interrupt_chat_turns)
     yield resources
-
-
-def install(app):
-    app.include_router(router)

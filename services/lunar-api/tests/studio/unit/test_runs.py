@@ -1,12 +1,14 @@
 import asyncio
 import copy
 import json
+import logging
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
+from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.core.errors import ServiceError
@@ -108,7 +110,8 @@ def test_sixty_four_map_steps_keep_full_event_prefix_and_bounded_schema(tmp_path
     assert_wire(complete)
 
 
-def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path):
+def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     store = RunStore(tmp_path / "runs.sqlite3")
     identifier = store.begin_turn(BODY["documentId"], "turn", chunk(1)["instruction"])
     for index in range(1, 4):
@@ -127,6 +130,14 @@ def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path)
         store.reserve(reduce_request([part(index, 3) for index in range(1, 4)]), "turn")
     assert rejected.value.status == 409
     assert_wire(snapshot)
+    logs = [item.getMessage() for item in caplog.records if item.name == LOGGER_NAME]
+    events = [json.loads(item) for item in logs]
+    assert {item["runId"] for item in events} == {identifier}
+    failed = next(item for item in events if item["event"] == "step.failed")
+    assert failed["requestId"] == "map-1" and failed["errorCode"] == "model-failed"
+    assert failed["status"] == "failed" and failed["durationMs"] >= 0
+    assert events[-1]["event"] == "run.interrupted" and events[-1]["runStatus"] == "failed"
+    assert all("Model failed" not in item for item in logs)
 
 
 def test_complete_generation_and_revision_are_bound_and_forged_reduce_is_rejected(tmp_path):

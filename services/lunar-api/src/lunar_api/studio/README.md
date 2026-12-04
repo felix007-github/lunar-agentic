@@ -10,7 +10,7 @@ ChatService 保留轮次锁、上下文预算、提案归属和人工决定幂�
 
 文档聊天由客户端先调用轮次 `PUT` 接口保存 pending 用户消息，再通过 `X-Chat-Turn-Id` 将 `POST /chat` 关联该轮次，结果或失败状态随后写回 Documents。未携带轮次标识的独立 AI 请求仍保存运行日志，但不自动写入文档聊天。用于模型上下文的历史最多包含 6 组有效交流、总计 12000 UTF-16 单元，超过预算时截断；这不是底层消息存储的长度上限。
 
-本模块通过无端口的 `lunar_gateway` 共享库访问外部模型，不直接调用独立 MCP Tools；Tools 的只读资料能力由 Search 使用。Flows 是同进程的只读查询层，通过模块接口展示已保存的运行记录，不调用模型或推进任务。Search 与 Citations 共用的会话事务协调器和 `SEARCH_MODEL_CONCURRENCY` 容量独立于 Studio 的文档轮次执行。
+本模块通过 `lunar_gateway` 共享库访问外部模型。Studio 独立管理文档轮次，Search 使用 MCP Tools 读取资料，Search 和 Citations 共用会话事务协调器与模型容量。Studio 关键步骤可通过[执行日志](../../../../../docs/development/services.md#执行日志)按 `runId` 或 `requestId` 查询。
 
 同文档、同 turn 归属一个稳定 runId，并行 summary-chunk 与 reduce 是同一根 Run 的步骤。仅已成功完成的相同 requestId 和输入返回持久缓存；执行中的重复请求返回 409，已失败的请求重放原错误，改变输入或完整 baseVersion 会冲突。`X-Agent-Run-Id`、begin 响应和历史 metadata 关联运行；`GET /api/ai-editor/runs` 与 `GET /api/ai-editor/runs/{id}` 读取日志。
 

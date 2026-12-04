@@ -7,6 +7,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { CodeEditor } from '@mache-hangar/lunar-editor-react';
 import {
   useController,
@@ -34,6 +35,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
       showPageMarkers = false,
       showSectionTags = true,
       selectionMenuVisible = true,
+      codeToolbarContainer,
       className = '',
     } = props;
     const controller = useController(() => {
@@ -80,6 +82,19 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
       [controller]
     );
     const mode = controller.editorMode;
+    const codeFormatButton = (
+      <button
+        className="html-editor__code-format"
+        type="button"
+        title="Format HTML (Shift+Alt+F)"
+        disabled={
+          controller.codeEditorBusy || controller.codeEditorFormatting
+        }
+        onClick={() => void controller.formatCodeEditor()}
+      >
+        {controller.codeEditorFormatting ? 'Formatting...' : 'Format'}
+      </button>
+    );
     return (
       <div
         className={`html-editor-host ${
@@ -168,19 +183,13 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
               mode === 'raw' ? 'html-editor__pane--active' : ''
             }`}
           >
-            <div className="html-editor__code-toolbar" contentEditable={false}>
-              <button
-                className="html-editor__code-format"
-                type="button"
-                title="Format HTML (Shift+Alt+F)"
-                disabled={
-                  controller.codeEditorBusy || controller.codeEditorFormatting
-                }
-                onClick={() => void controller.formatCodeEditor()}
-              >
-                {controller.codeEditorFormatting ? 'Formatting...' : 'Format'}
-              </button>
-            </div>
+            {codeToolbarContainer ? (
+              mode === 'raw' ? createPortal(codeFormatButton, codeToolbarContainer) : null
+            ) : (
+              <div className="html-editor__code-toolbar" contentEditable={false}>
+                {codeFormatButton}
+              </div>
+            )}
             <CodeEditor
               ref={setCodeEditor}
               content={controller.codeEditorHtml}

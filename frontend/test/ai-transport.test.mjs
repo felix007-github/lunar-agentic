@@ -43,7 +43,6 @@ const { advanceAiRequestProgress } = await vite.ssrLoadModule(
 );
 const { createHttpChatHistoryStore, readChatMessage } =
   await vite.ssrLoadModule("/src/models/assistant/chat-history.ts");
-const { studioRunUrl } = await vite.ssrLoadModule("/src/models/assistant/chat-run.ts");
 const originalFetch = globalThis.fetch;
 
 describe("Document chat history transport", () => {
@@ -89,11 +88,6 @@ describe("Document chat history transport", () => {
     globalThis.fetch = async () => Response.json({ runId: "studio-run-1", items: [savedMessage] });
     const messages = await createHttpChatHistoryStore("http://ai.test/api/ai-editor/chat").begin("doc-1", "turn-1", "Hello");
     assert.deepEqual(messages[0].metadata, { turnId: "turn-1", runId: "studio-run-1" });
-    const link = new URL(studioRunUrl("run/with?reserved&characters"), "http://studio.test");
-    assert.equal(link.pathname, "/flows");
-    assert.equal(link.searchParams.get("view"), "runs");
-    assert.equal(link.searchParams.get("application"), "studio");
-    assert.equal(link.searchParams.get("task"), "run/with?reserved&characters");
   });
 
   it("reports an obsolete preview through the existing outcome endpoint without claiming rejection", async () => {

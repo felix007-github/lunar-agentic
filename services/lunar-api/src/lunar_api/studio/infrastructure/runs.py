@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lunar_api.common.execution_log import log_event
+
 from ..core.errors import ServiceError
 
 TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
@@ -88,6 +90,39 @@ class RunStore:
         finally:
             db.close()
 
+    @contextmanager
+    def _write(self):
+        events = []
+        with self.transaction() as db:
+
+            def record(snapshot, binding, event, data=None, *, error_code=None):
+                self._save(db, snapshot, binding, event, data)
+                correlation = snapshot["correlation"]
+                fields = {
+                    "runId": snapshot["id"],
+                    "runStatus": snapshot["status"],
+                    "documentId": snapshot["subject"]["id"],
+                    "conversationId": correlation.get("conversationId"),
+                    "turnId": correlation.get("turnId"),
+                    "status": snapshot["status"],
+                    "errorCode": error_code,
+                }
+                if data and "stepId" in data:
+                    step = next(item for item in snapshot["steps"] if item["id"] == data["stepId"])
+                    fields.update(
+                        requestId=step["id"],
+                        step=step["kind"],
+                        status=step["status"],
+                        durationMs=step.get("durationMs"),
+                    )
+                if data and "outcome" in data:
+                    fields["outcome"] = data["outcome"]
+                events.append((event, fields))
+
+            yield db, record
+        for event, fields in events:
+            log_event("studio", event, **fields)
+
     def _load(self, db, identifier):
         row = db.execute("SELECT * FROM runs WHERE id=?", (identifier,)).fetchone()
         if row is None:
@@ -121,7 +156,7 @@ class RunStore:
             (payload, encoded(binding), snapshot["id"]),
         )
 
-    def _ensure(self, db, document, turn, instruction, request_id=None):
+    def _ensure(self, db, record, document, turn, instruction, request_id=None):
         identifier = self.run_id(document, turn, request_id)
         existing = db.execute("SELECT 1 FROM runs WHERE id=?", (identifier,)).fetchone()
         if existing:
@@ -153,12 +188,12 @@ class RunStore:
             "INSERT INTO runs VALUES (?,?,?,?,?)",
             (identifier, document, turn, encoded(snapshot), encoded(binding)),
         )
-        self._save(db, snapshot, binding, "run.created")
+        record(snapshot, binding, "run.created")
         return snapshot, binding
 
     def begin_turn(self, document, turn, instruction):
-        with self.transaction() as db:
-            snapshot, binding = self._ensure(db, document, turn, instruction)
+        with self._write() as (db, record):
+            snapshot, binding = self._ensure(db, record, document, turn, instruction)
             if binding["instruction"] != instruction:
                 raise conflict("同一对话轮次不能绑定另一条指令。")
             return snapshot["id"]
@@ -167,7 +202,7 @@ class RunStore:
         identifier = self.run_id(request["documentId"], turn, request["requestId"])
         if claimed_run is not None and claimed_run != identifier:
             raise conflict("执行编号与当前文档或对话轮次不一致。")
-        with self.transaction() as db:
+        with self._write() as (db, record):
             old = db.execute(
                 "SELECT * FROM run_requests WHERE id=?", (request["requestId"],)
             ).fetchone()
@@ -181,7 +216,12 @@ class RunStore:
                     raise ServiceError(error["status"], error["code"], error["message"])
                 raise conflict("该请求正在执行，请稍后读取执行记录。")
             snapshot, binding = self._ensure(
-                db, request["documentId"], turn, request["instruction"], request["requestId"]
+                db,
+                record,
+                request["documentId"],
+                turn,
+                request["instruction"],
+                request["requestId"],
             )
             if snapshot["status"] != "running":
                 raise conflict()
@@ -269,11 +309,11 @@ class RunStore:
                     "running",
                 ),
             )
-            self._save(db, snapshot, binding, "step.started", {"stepId": request["requestId"]})
+            record(snapshot, binding, "step.started", {"stepId": request["requestId"]})
             return identifier, None
 
     def finish(self, request_id, result=None, error=None, cancelled=False):
-        with self.transaction() as db:
+        with self._write() as (db, record):
             row = db.execute("SELECT * FROM run_requests WHERE id=?", (request_id,)).fetchone()
             if row is None or row["status"] != "running":
                 return
@@ -355,12 +395,18 @@ class RunStore:
                     snapshot["status"] = "completed"
                 elif binding["turnId"] is None:
                     snapshot["status"] = "completed"
-            self._save(db, snapshot, binding, "step." + status, {"stepId": request_id})
+            record(
+                snapshot,
+                binding,
+                "step." + status,
+                {"stepId": request_id},
+                error_code=error.code if error else None,
+            )
 
     def decision(self, document, turn, outcome):
         """Persist intent before Core I/O; repeated identical intent is safe to deliver."""
         identifier = self.run_id(document, turn)
-        with self.transaction() as db:
+        with self._write() as (db, record):
             snapshot, binding = self._load(db, identifier)
             previous = binding.get("decision")
             if previous is not None:
@@ -381,11 +427,11 @@ class RunStore:
             elif snapshot["status"] in TERMINAL:
                 return identifier, True
             binding["decision"] = copy.deepcopy(outcome)
-            self._save(db, snapshot, binding, "decision.pending", {"outcome": outcome["outcome"]})
+            record(snapshot, binding, "decision.pending", {"outcome": outcome["outcome"]})
             return identifier, False
 
     def finish_decision(self, identifier):
-        with self.transaction() as db:
+        with self._write() as (db, record):
             snapshot, binding = self._load(db, identifier)
             outcome = binding["decision"]
             decision = outcome["outcome"]
@@ -419,7 +465,7 @@ class RunStore:
                     if step["kind"] == "human-review" and step["status"] == "running":
                         step.update(status="skipped", finishedAt=now(), output=bounded(outcome))
             binding["decisionRecorded"] = True
-            self._save(db, snapshot, binding, "decision.recorded", {"outcome": decision})
+            record(snapshot, binding, "decision.recorded", {"outcome": decision})
 
     def get(self, identifier):
         if not self.path.exists():
@@ -442,7 +488,7 @@ class RunStore:
     def interrupt_running(self):
         if not self.path.exists():
             return
-        with self.transaction() as db:
+        with self._write() as (db, record):
             for row in db.execute("SELECT snapshot,binding FROM runs").fetchall():
                 snapshot, binding = json.loads(row[0]), json.loads(row[1])
                 changed = snapshot["status"] == "running"
@@ -470,4 +516,4 @@ class RunStore:
                     "WHERE run_id=? AND status='running'",
                     (error, snapshot["id"]),
                 )
-                self._save(db, snapshot, binding, "run.interrupted")
+                record(snapshot, binding, "run.interrupted", error_code="service-restarted")

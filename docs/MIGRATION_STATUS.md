@@ -3,7 +3,7 @@
 2026-11-18：应用、服务与本地数据迁移完成；本文记录本轮收尾的检查范围。
 仓库包含三个前端和五个 Python 服务，安装与启动见[根说明](../README.md)。
 
-本文测试数量对应 2026-11-18 的版本。后续 Studio 与 Loop 已合并为统一前端，当前目录和模块边界见[架构说明](ARCHITECTURE.md)。
+本文测试数量对应 2026-11-18 的版本。当前统一前端的目录和模块边界见[架构说明](ARCHITECTURE.md)。
 
 ## 本轮修复
 
@@ -26,16 +26,13 @@ Assistant 后续重构：将聊天视图、会话生命周期、提案处理及�
 | Studio 应用单测 | 66 项通过 | `pnpm test:unit` |
 | Studio 编辑器集成 | 335 项通过 | `pnpm test:editor` |
 | Studio 浏览器回归 | 编辑、SSE、节点定位三组通过 | `pnpm test:browser:lunar-studio` |
-| Lunar Loop 单测 | 15 项通过 | `pnpm test:lunar-loop` |
-| Lunar Loop 浏览器回归 | 聊天、只读流程、改进发布三组通过 | `pnpm test:browser:lunar-loop` |
 | Core Service | 57 项通过 | `uv run --directory services/core-service pytest -q` |
 | Orchestrator | 140 项通过 | `uv run --directory services/orchestrator pytest -q` |
 | DEX API | 2 项通过 | `uv run --directory experiments/dex/api pytest -q` |
 | Legal Search | 21 项通过 | `uv run --directory services/legal-search python -m unittest discover -s tests -q` |
-| RSI Memory | 192 项通过 | `uv run --directory services/rsi-memory python -m unittest discover -s tests -q` |
 
 本次检查不升级锁文件中的依赖。测试使用临时数据、内存存储和模型替身；没有重新调用真实模型、
-进行真实钱包交易或验收生产部署。Lunar Loop 流程浏览器测试并行检查时曾导航超时，随后单独复验通过。
+进行真实钱包交易或验收生产部署。
 Core 和 Orchestrator 测试通过时仍有上游 Starlette / httpx 弃用提示，不影响本次结果。
 
 ## 数据与历史

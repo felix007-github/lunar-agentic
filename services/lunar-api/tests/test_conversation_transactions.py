@@ -6,9 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from lunar_api.application.conversations import ConversationService
 from lunar_api.citations.repository import CitationRepository
 from lunar_api.common.errors import ServiceError
+from lunar_api.conversation_service import ConversationService
 from lunar_api.search.services.tools import BASE_SKILL
 from lunar_api.search.storage.repository import Repository
 

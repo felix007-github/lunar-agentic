@@ -8,7 +8,6 @@ from .store import (
     InvalidHtml,
     ReviewCaseNotFound,
     Store,
-    get_store,
 )
 
 __all__ = [
@@ -19,5 +18,4 @@ __all__ = [
     "InvalidHtml",
     "ReviewCaseNotFound",
     "Store",
-    "get_store",
 ]

@@ -2,6 +2,8 @@
 
 Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料搜索模块，与 Documents、Studio、Citations 共用生产入口和端口，不单独部署。公开入口为 `/api/legal`，前端为 `/search`，负责法律会话、流式回复、引用、受控工具调用、SQLite 执行日志和 LangGraph 中断恢复。当前资料为合成演示数据，不连接真实法律数据库。
 
+Assistant 页面支持上传 HTML、[引用标注与文件预览](../citations/README.md)、围绕会话附件连续问答和显式恢复中断的搜索。在仓库根目录运行 `uv run lunar-dev` 可启动包含 Tools 的默认开发组合。前端浏览器验证入口见[前端开发](../../../../../docs/development/frontend.md)。
+
 会话操作使用按会话编号隔离的锁，不同会话可以独立执行；模型调用通过 `SEARCH_MODEL_CONCURRENCY` 限流，允许 1–64、默认并发为 2，并与 Citations 共享容量。SQLite 调用在线程中执行，取消会等待当前事务结束后释放会话锁。
 
 跨库删除、HTML 上传关联及从文件建立会话由应用层 `ConversationService` 统一编排，使用一个事务提交或回滚。公共错误与协议直接使用 `lunar_api.common.errors`、`lunar_api.common.protocol`；项目路径使用根配置 `lunar_api.config`。
@@ -12,8 +14,8 @@ Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料�
 
 | 入口 | 职责 |
 | --- | --- |
-| `module.py` | 资源装配、生命周期和路由注册 |
-| `api/routes.py`、`api/chat_stream.py` | HTTP 契约及 SSE 生命周期 |
+| `module.py` | 资源装配和生命周期 |
+| [`api/search/`](../api/search/) | HTTP 路由、请求契约及 SSE 生命周期 |
 | `services/` | 搜索图、会话问答、附件上下文、记忆和恢复 |
 | `runtime.py` | 模型身份及实现指纹 |
 | `ports.py` | 应用层注入的会话命令、只读文档接口 |
@@ -24,7 +26,7 @@ Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料�
 
 默认存储位于仓库根 `data/search/`：本模块拥有 `search.sqlite3` 中的会话、skill、执行记录，以及 `checkpoints.sqlite3` 中的可恢复进度；同目录的 `citations.sqlite3` 由 Citations 管理。跨模块修改由根应用注入的协调器通过各模块仓储完成，不在 Search 中直接读写引用表。
 
-独立 MCP Tools 提供只读检索能力，Search 通过 MCP Client 调用，不导入其实现。`lunar_gateway` 是进程内无端口的共享传输库；Search 的提示词、输出校验与搜索策略留在本模块。Flows 是同进程的只读查询层，通过本模块仓储读取已保存步骤和结果，不创建投影数据库、不调用模型或触发新执行。
+独立 MCP Tools 提供只读检索能力，Search 通过 MCP Client 调用。`lunar_gateway` 提供进程内模型传输，Search 负责提示词、输出校验和搜索策略。对话与搜索的执行步骤可通过[执行日志](../../../../../docs/development/services.md#执行日志)按 `requestId` 查询。
 
 新一轮聊天生成须配置模型。无附件的新聊天会先取得 Tools manifest，因此即使只是问候，也需要 Tools 在线；已有附件时，文档问答可在 Tools 离线时执行，转为法律资料检索仍需 Tools。已完成请求可按原 requestId 和输入重放缓存，不重新调用模型或 Tools；会话读取、重命名和删除不调用模型。状态查询和含中断任务的历史读取会尝试获取 Tools 身份，离线时仍可读取历史及不可恢复原因，显式续跑将失败。
 

@@ -1,11 +1,13 @@
 """Exercise attachment context and archived user requirements through the platform API."""
 
 import json
+import logging
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from lunar_api.app import create_app
+from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.config import Settings
 from lunar_api.search.infrastructure.tools_client import ToolsUnavailable
 
@@ -63,7 +65,7 @@ class DocumentModel:
         return json.dumps({"content": content, "blockIds": ["b000001"]})
 
 
-def test_document_and_memory_survive_restart(tmp_path):
+def test_document_and_memory_survive_restart(tmp_path, caplog):
     settings = Settings(data_dir=tmp_path, environ={}, env_file=None, legacy=False)
     model = DocumentModel()
 
@@ -167,8 +169,23 @@ def test_document_and_memory_survive_restart(tmp_path):
         )
         assert stale.status_code == 409
         assert len(model.reads) == read_count
-        chosen = send(api, chat, "第2份", clarificationRequestId=invalid["id"])
+        with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+            chosen = send(api, chat, "第2份", clarificationRequestId=invalid["id"])
         assert chosen["attachmentContext"]["id"] == second["id"]
+        messages = [item.getMessage() for item in caplog.records if item.name == LOGGER_NAME]
+        metadata = [json.loads(line) for line in messages if chosen["id"] in line]
+        assert [item["event"] for item in metadata] == [
+            "request.started",
+            "step.finished",
+            "step.finished",
+            "request.finished",
+        ]
+        assert metadata[1]["step"] == "resolve_attachment"
+        assert metadata[1]["documentId"] == second["id"]
+        assert metadata[2]["step"] == "read_attachment"
+        assert metadata[2]["blockIds"] == ["b000001"]
+        for private in (question, second["filename"], chosen["text"].splitlines()[-1]):
+            assert private not in str(metadata)
         assert chosen["trace"][0]["input"] == {
             "index": 2,
             "questionMessageId": "user:" + ambiguous["id"],

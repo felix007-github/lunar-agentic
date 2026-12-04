@@ -1,6 +1,6 @@
 # 前端源码目录
 
-源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio 与法律搜索共用这些目录；不再建立 `features/`、`modules/` 或两套应用源码树。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [搜索与历史资料](../../docs/lunar-loop/README.md)。
+源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio 与法律搜索共用这些目录；不再建立 `features/`、`modules/` 或两套应用源码树。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [法律搜索和附件问答](../../services/lunar-api/src/lunar_api/search/README.md)。
 
 | 目录 | 职责 |
 | --- | --- |

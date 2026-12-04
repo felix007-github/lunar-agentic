@@ -1,4 +1,3 @@
-.loop-workspace { height: 100%; overflow: auto; }
-.loop-workspace .search-page { height: 100%; }
-.loop-workspace .search-page main { height: 100%; }
-.loop-workspace .flows-page { min-height: 100%; }
+.assistant-workspace { height: 100%; overflow: auto; background: transparent; }
+.assistant-workspace .search-page { height: 100%; }
+.assistant-workspace .search-page main { height: 100%; }

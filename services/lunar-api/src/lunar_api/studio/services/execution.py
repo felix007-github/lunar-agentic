@@ -34,7 +34,7 @@ class StudioExecution:
         return result
 
     def decorate(self, document, value, turn=None):
-        # Core remains the chat owner; run links are a read projection of this journal.
+        # Keep durable run identifiers in history for execution-log lookups.
         result = {**value, "items": []}
         latest = None
         for message in value["items"]:

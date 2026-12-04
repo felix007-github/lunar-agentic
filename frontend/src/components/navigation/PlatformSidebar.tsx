@@ -29,12 +29,6 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
       icon: "tips",
       active: pathname === "/search",
     },
-    {
-      to: "/flows",
-      label: "Process Monitor",
-      icon: "mindmap",
-      active: pathname === "/flows",
-    },
   ];
 
   return (

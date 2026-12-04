@@ -1,0 +1,25 @@
+from fastapi import APIRouter, FastAPI
+
+from .. import __version__
+from . import documents, search, studio
+from .citations.routes import router as citations_router
+
+router = APIRouter(tags=["platform"])
+
+
+@router.get("/health")
+async def health():
+    return {
+        "service": "lunar-api",
+        "status": "ok",
+        "version": __version__,
+        "modules": ["documents", "studio", "search", "citations"],
+    }
+
+
+def register_routes(app: FastAPI) -> None:
+    documents.register_routes(app)
+    studio.register_routes(app)
+    search.register_routes(app)
+    app.include_router(citations_router)
+    app.include_router(router)

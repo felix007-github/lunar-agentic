@@ -46,9 +46,8 @@ def test_migration_refuses_live_business_api_before_copy():
             migrate_data.require_stopped(18888)
 
 
-def test_archive_discovery_keeps_controlled_evidence_separate(tmp_path):
-    (tmp_path / "services/legal-search/.data-demo/from-review").mkdir(parents=True)
-    (tmp_path / "frontend/.cache/evaluations-browser").mkdir(parents=True)
-    result = migrate_data.discover_archives(tmp_path)
-    assert set(result) == {"demos/from-review/search", "reports/browser-evaluations"}
-    assert all(path.is_dir() for path in result.values())
+def test_archive_discovery_keeps_search_demos_separate(tmp_path):
+    assert migrate_data.discover_archives(tmp_path) == {}
+    demo = tmp_path / "services/legal-search/.data-demo/from-review"
+    demo.mkdir(parents=True)
+    assert migrate_data.discover_archives(tmp_path) == {"demos/from-review/search": demo}

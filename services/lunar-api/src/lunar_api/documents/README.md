@@ -26,7 +26,7 @@ Documents 是 [Lunar API](../../../README.md) 同一业务进程内的文档持�
 
 接受 AI 提案表示编辑器已应用修改，不是保存 HTML。用户保存操作才调用 HTML 写入接口；历史消息和 Run 不具有再次执行编辑操作的权限。
 
-本模块拥有文档文件、案例与文档聊天的数据；Studio 拥有模型执行日志，Search 与 Citations 分别拥有法律会话和上传 HTML 标注副本。Flows 是同进程的只读运行查询层，不执行编辑或写入本模块。Search/Citations 的会话事务和共享模型容量不属于 Documents；独立 MCP Tools 提供外部能力，`lunar-gateway` 是无端口的模型传输库。
+本模块管理文档文件、案例和文档聊天。Studio 管理模型运行记录，Search 与 Citations 分别管理法律会话和上传 HTML 标注副本。
 
 ## 验证
 

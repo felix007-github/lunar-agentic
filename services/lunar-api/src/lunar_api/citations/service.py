@@ -3,10 +3,12 @@
 import asyncio
 import json
 import re
+from time import monotonic
 from uuid import uuid4
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
+from lunar_api.common.execution_log import log_event
 from lunar_api.common.protocol import parse_object
 
 from .html import KINDS, TextBlock, index_html
@@ -143,6 +145,13 @@ class CitationService:
             )
 
         (await run_blocking(self.repository.update, identifier, start))
+        started = monotonic()
+        correlation = {
+            "documentId": identifier,
+            "conversationId": original.get("conversationId"),
+            "chunkCount": len(chunks),
+        }
+        log_event("citations", "analysis.started", **correlation, status="running")
         try:
             async with self.capacity:
                 found = []
@@ -191,7 +200,7 @@ class CitationService:
                     value["analysisMessage"] = result_message(value)
                     value.pop("analysisToken", None)
 
-                return await run_blocking(self.repository.update, identifier, finish)
+                result = await run_blocking(self.repository.update, identifier, finish)
         except (Exception, asyncio.CancelledError) as error:
             failure_message = (
                 error.message
@@ -204,7 +213,26 @@ class CitationService:
                     value.update(analysisStatus="failed", analysisMessage=failure_message)
                     value.pop("analysisToken", None)
 
-            (await run_blocking(self.repository.update, identifier, fail))
+            await run_blocking(self.repository.update, identifier, fail)
+            cancelled = isinstance(error, asyncio.CancelledError)
+            log_event(
+                "citations",
+                "analysis.finished",
+                **correlation,
+                status="cancelled" if cancelled else "failed",
+                durationMs=round((monotonic() - started) * 1000, 2),
+                errorCode="request-cancelled" if cancelled else "analysis-failed",
+                httpStatus=error.status if isinstance(error, ServiceError) else None,
+            )
             if isinstance(error, (ServiceError, asyncio.CancelledError)):
                 raise
             raise ServiceError(502, "引用识别暂未完成，请重试。") from error
+        log_event(
+            "citations",
+            "analysis.finished",
+            **correlation,
+            status="completed",
+            durationMs=round((monotonic() - started) * 1000, 2),
+            citationCount=len(result["candidates"]),
+        )
+        return result

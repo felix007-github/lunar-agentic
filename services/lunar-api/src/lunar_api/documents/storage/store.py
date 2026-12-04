@@ -25,8 +25,6 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fastapi import Request
-
 # Accepted upload extensions → canonical content type.
 ALLOWED_TYPES: dict[str, str] = {
     ".pdf": "application/pdf",
@@ -591,8 +589,3 @@ class Store:
         result = dict(row)
         result["metadata_json"] = json.loads(result["metadata_json"])
         return result
-
-
-def get_store(request: Request) -> Store:
-    """The process-wide Store, attached to app.state during app creation."""
-    return request.app.state.documents.store

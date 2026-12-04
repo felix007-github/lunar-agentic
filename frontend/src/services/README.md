@@ -1,15 +1,14 @@
 # 前端服务访问与请求编排
 
-`services/` 集中公开 API 地址、HTTP/SSE 传输和请求编排，不是一个单独的 Loop 应用或后端服务。React 页面与组件通过这些边界访问统一 Lunar API；浏览器不直接连接模型 Gateway 或 MCP Tools。
+`services/` 集中公开 API 地址、HTTP/SSE 传输和请求编排。React 页面与组件通过这些边界访问统一 Lunar API；浏览器不直接连接模型 Gateway 或 MCP Tools。
 
 | 入口 | 职责 |
 | --- | --- |
 | `api-config.ts` | 公共 API 基址与可选 endpoint 覆盖 |
 | `documents-base.ts`、`http-client.ts` | 文档 API 地址与共享 HTTP 访问 |
 | `documents-api.ts`、`chat-history-api.ts` | 文件、审阅案例和文档聊天访问 |
-| `operations-api.ts` | 搜索和执行详情共用的请求与错误处理 |
+| `operations-api.ts` | 搜索的请求与错误处理 |
 | `search-api.ts`、`search-stream.mjs` | 搜索请求与流事件 |
-| `flows-api.ts`、`runs-api.ts` | 通过 `/api/flows` 只读访问会话轨迹和跨应用运行日志 |
 | `citations-api.ts` | 通过 `/api/citations` 上传 HTML、显式识别引用、读取自动标注结果与导出 |
 | `ai-editor/` | 编辑请求、检索、响应校验、上下文与分块摘要请求编排 |
 
@@ -19,4 +18,4 @@
 
 AI 请求编排通过类型化编辑器接口获取上下文和展示提案，接受操作仍由编辑器完成版本、目标与权限校验后执行。服务层不绕过这些校验，也不把模型输出直接作为可执行编辑操作。
 
-目录边界见 [src](../README.md)。业务背景见 [Studio 集成](../../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [搜索与历史资料](../../../docs/lunar-loop/README.md)，后端配置和数据位置见 [Lunar API](../../../services/lunar-api/README.md)。
+目录边界见 [src](../README.md)。业务背景见 [Studio 集成](../../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [法律搜索和附件问答](../../../services/lunar-api/src/lunar_api/search/README.md)，后端配置和数据位置见 [Lunar API](../../../services/lunar-api/README.md)。

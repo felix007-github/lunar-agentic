@@ -20,7 +20,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         state=(await self.client.get('/api/legal/state')).json();head=self.repository.head()
         skill={**BASE_SKILL,'id':'legal-skill-chat-test','parentId':head['id'],'model':state['model'],'runtimeVersion':state['runtimeVersion'],
                'steps':[{'tool':'search_documents','bindConstraints':True,'limit':2},{'tool':'open_documents'},{'tool':'compose_summary'}]}
-        # Seed a previously stored skill; runtime RSI publication has been removed.
+        # Seed a saved skill and make it the current search strategy.
         with closing(self.repository.connect()) as db, db:
             db.execute('INSERT INTO skills VALUES (?,?)',(skill['id'],json.dumps(skill)))
             db.execute('UPDATE head SET skill_id=?,revision=revision+1 WHERE id=1',(skill['id'],))

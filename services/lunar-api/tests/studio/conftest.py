@@ -9,7 +9,6 @@ from lunar_api.studio.schemas.retrieval import IndexRequest, SearchRequest
 @pytest.fixture(autouse=True)
 def isolated_runtime_storage(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "orchestrator-data"))
-    monkeypatch.setenv("RSI_API_URL", "http://127.0.0.1:1")
 
 
 @pytest.fixture

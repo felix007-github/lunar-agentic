@@ -67,6 +67,7 @@ export type HtmlEditorProps = Partial<
   Handlers<HtmlEditorController, (typeof htmlEvents)[number]> & {
     className?: string;
     content: string;
+    codeToolbarContainer?: HTMLElement | null;
   };
 export const lunarEvents = [
   'tableStateChange',

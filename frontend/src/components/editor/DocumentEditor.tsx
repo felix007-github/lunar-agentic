@@ -4,6 +4,7 @@ import HtmlEditor, {
 } from "@/components/editor/HtmlEditor";
 import { HtmlEditorPanelBody } from "@/components/editor/HtmlEditorPanel";
 import { OverlayScrollbar } from "@/components/common/overlay-scrollbar";
+import { useEditorChromeScroll } from "@/hooks/useEditorChromeScroll";
 import { waitForDOMComplete } from "@/utils/dom-ready";
 import {
   WtHeatBar,
@@ -95,6 +96,9 @@ export function DocumentEditor({
   const [table, setTable] = useState(EMPTY_TABLE_STATE);
   const [heatItemData, setHeatItemData] = useState<HeatItemData[]>([]);
   const [heatBarRenderKey, setHeatBarRenderKey] = useState(0);
+  const [codeToolbarContainer, setCodeToolbarContainer] = useState<HTMLElement | null>(null);
+
+  useEditorChromeScroll(sectionRef, editorMode, !modeDisabled && !modeSwitching);
 
   const refreshHeatBar = useCallback(async () => {
     if (!content || editorMode !== "rich") {
@@ -216,6 +220,7 @@ export function DocumentEditor({
       onPointerDownCapture={handleEditorPointerDownCapture}
     >
       <EditorToolbar
+        codeToolbarRef={setCodeToolbarContainer}
         editorMode={editorMode}
         modeSwitching={modeSwitching}
         modeDisabled={modeDisabled}
@@ -240,6 +245,7 @@ export function DocumentEditor({
         >
           <HtmlEditor
             ref={editorRef}
+            codeToolbarContainer={codeToolbarContainer}
             richEditorClass="document-page__editor-document"
             content={content}
             selectionMenuVisible={false}

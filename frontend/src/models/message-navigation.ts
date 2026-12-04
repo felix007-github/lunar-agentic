@@ -9,8 +9,6 @@ export type MessageNavigationEntry = {
   filename?: string;
 };
 
-export const chatBookmarksKey = (conversationId: string) => 'loop-legal-bookmarks:' + conversationId;
-
 function excerpt(text: string, length: number) {
   return text.slice(0, 1600)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
