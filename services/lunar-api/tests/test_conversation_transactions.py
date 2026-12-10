@@ -1,27 +1,25 @@
 """Cross-module writes either commit together or leave both stores unchanged."""
 
-import sqlite3
-from contextlib import closing
+import asyncio
 from uuid import uuid4
 
+import psycopg
 import pytest
 
-from lunar_api.citations.repository import CitationRepository
-from lunar_api.common.errors import ServiceError
 from lunar_api.conversation_service import ConversationService
 from lunar_api.search.services.tools import BASE_SKILL
-from lunar_api.search.storage.repository import Repository
+from tests.database import CitationRepository, Repository
 
 
 @pytest.fixture
 def anyio_backend():
-    return "asyncio"
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.fixture
 def stores(tmp_path):
-    search = Repository(tmp_path / "search.sqlite3")
-    citations = CitationRepository(tmp_path / "citations.sqlite3")
+    search = Repository(tmp_path / "search-store")
+    citations = CitationRepository(tmp_path / "citation-store")
     return search, citations, ConversationService(search, citations)
 
 
@@ -49,10 +47,10 @@ async def test_failed_detach_rolls_back_deleted_history_and_citation_links(store
 
     def fail_after_write(*args, **kwargs):
         detach(*args, **kwargs)
-        raise sqlite3.OperationalError("Injected failure after both stores were changed")
+        raise psycopg.OperationalError("Injected failure after both stores were changed")
 
     monkeypatch.setattr(citations, "detach_conversation", fail_after_write)
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(psycopg.OperationalError):
         await service.delete(chat["id"])
     assert search.conversation(chat["id"]) == before
     assert search.execution(request) == execution
@@ -108,14 +106,18 @@ async def test_failed_reattach_rolls_back_new_chat_and_can_retry_idempotently(st
 
 
 @pytest.mark.anyio
-async def test_wal_mode_cannot_silently_weaken_multi_file_atomicity(stores):
+async def test_mismatched_databases_cannot_weaken_cross_schema_atomicity(stores):
+    from tests.database import database_for
+
     search, citations, service = stores
     chat = search.create_conversation()
     document = await service.upload("sample.html", "<p>Sample</p>", 6, 0, chat["id"], "")
-    with closing(search.connect()) as db:
-        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
-    with pytest.raises(ServiceError) as error:
-        await service.delete(chat["id"])
-    assert error.value.status == 503
+    original = citations.database
+    citations.database = database_for(search.path.parent / "different-target")
+    try:
+        with pytest.raises(ValueError, match="share"):
+            await service.delete(chat["id"])
+    finally:
+        citations.database = original
     assert search.conversation(chat["id"])["messages"]
     assert citations.get(document["id"])["conversationId"] == chat["id"]

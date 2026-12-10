@@ -6,6 +6,8 @@
 > smoke 已完成；`P6-007` 剩余项仅指真实外部检索环境下的浏览器页面验收。
 > 因此“功能已实现”与“外部浏览器验收仍在进行”并不矛盾。
 
+> **当前存储补充（2026-12-10）。** Embedding 缓存和索引发布记录使用 PostgreSQL 的 `lunar_retrieval`（前缀可配置），运行、维护和数据库测试已移除 SQLite 实现；Qdrant、BM25+ 与 RRF 不变。下文“Core 使用 SQLite”、SQLite 发布记录、旧路径及阶段验收数字保留为历史证据；旧数据与退役工具仅存于 `data/backups/`。当前启动、初始化与完整测试入口见 [Lunar API](../services/lunar-api/README.md#配置与数据)和[后端开发](development/services.md)。
+
 > 2026-10-31 运行时更新：检索已迁至 Python Orchestrator，当前为 Qdrant + BM25+
 > + RRF，文本向量缓存和索引发布记录保存在独立 SQLite。旧 Node 目录及部署资源已删除。
 > 原阶段百分比、远程环境信息和下方 `pnpm` 测试数字均为历史证据；当前启动与 smoke

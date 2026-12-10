@@ -2,16 +2,17 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from lunar_api import config
-from lunar_api.app import create_app as platform_app
-from lunar_api.documents.app import create_app
 from lunar_api.documents.cleanup_files import main as cleanup_files
+from tests.database import TestClient
+from tests.factories import create_app as platform_app
+from tests.factories import documents_app as create_app
 
 
 @pytest.mark.parametrize(
@@ -21,26 +22,47 @@ from lunar_api.documents.cleanup_files import main as cleanup_files
         '["http://127.0.0.1:5100","http://localhost:5100"]',
     ],
 )
-def test_fresh_module_import_and_explicit_tools_never_load_deployment_settings(tmp_path, origins):
+def test_fresh_module_import_and_explicit_document_app_stay_configuration_isolated(
+    tmp_path, origins
+):
     (tmp_path / ".env").write_text("CORS_ORIGINS=" + origins + "\n", encoding="utf-8")
     script = """
 from pathlib import Path
+from types import SimpleNamespace
 import pydantic_settings
 import lunar_gateway
+import pytest
 
 def forbidden(*args, **kwargs):
     raise AssertionError('Module import or an explicit directory must not read deployment settings')
 
 pydantic_settings.BaseSettings.__init__ = forbidden
 lunar_gateway.load_config = forbidden
-from lunar_api.documents.app import create_app
+from tests.factories import documents_app as create_app
 from lunar_api.documents.cleanup_files import main
+from lunar_api.documents import cleanup_files
+assert not Path('data').exists()
+with pytest.raises(TypeError):
+    create_app()
 assert not Path('data').exists()
 app = create_app(data_dir='explicit-documents')
-assert app.state.documents.store.db_path == Path('explicit-documents/lunar-agent.db')
-assert main(['--data-dir', 'explicit-documents']) == 0
+assert app.state.documents.store.data_dir == Path('explicit-documents')
+# Maintenance requires the active PostgreSQL backend even if an old SQLite
+# database exists beside the document contents.
+cleanup_files.config.Settings = lambda: SimpleNamespace(
+    database_url=None, paths={'documents': Path('explicit-documents')}
+)
+with pytest.raises(SystemExit) as error:
+    main(['--data-dir', 'explicit-documents'])
+assert error.value.code == 2
 assert not Path('data').exists()
 """
+    script = (
+        "import sys; sys.path.insert(0, "
+        + repr(str(Path(__file__).resolve().parents[2]))
+        + ")\n"
+        + script
+    )
     result = subprocess.run(
         [sys.executable, "-I", "-B", "-c", script],
         cwd=tmp_path,
@@ -54,19 +76,32 @@ assert not Path('data').exists()
     assert result.returncode == 0, result.stderr
 
 
-def test_default_document_tools_delegate_to_unified_path_configuration(tmp_path, monkeypatch):
+def test_document_test_factory_requires_explicit_directory_without_deployment_lookup(
+    tmp_path, monkeypatch
+):
     directory = tmp_path / "unified" / "documents"
-    calls = []
 
     def settings():
-        calls.append(True)
-        return SimpleNamespace(paths={"documents": directory})
+        raise AssertionError("Focused document tests must not read deployment settings")
 
     monkeypatch.setattr(config, "Settings", settings)
-    app = create_app()
+    with pytest.raises(TypeError):
+        create_app()
+    assert not directory.exists()
+    app = create_app(directory)
     assert app.state.documents.store.data_dir == directory
-    assert cleanup_files([]) == 0
-    assert len(calls) == 2
+
+
+def test_document_cleanup_rejects_missing_postgres_configuration(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        config,
+        "Settings",
+        lambda: SimpleNamespace(database_url=None, paths={"documents": tmp_path}),
+    )
+    with pytest.raises(SystemExit) as error:
+        cleanup_files([])
+    assert error.value.code == 2
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("serialized", [False, True])
@@ -87,7 +122,6 @@ def test_legacy_cors_value_does_not_override_unified_frontend_origin_policy(
         data_dir=tmp_path / "isolated-data",
         env_file=deployment,
         environ={},
-        legacy=False,
         frontend_port=5100,
     )
     expected = ["http://127.0.0.1:5100", "http://localhost:5100"]

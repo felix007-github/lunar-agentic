@@ -1,14 +1,16 @@
 """Async document-chat adapter; synchronous storage always runs off the event loop."""
 
-import sqlite3
-
 from pydantic import ValidationError
+
+from lunar_api.storage.database import DATABASE_ERRORS
 
 from ...common.blocking import run_blocking
 from ...documents.schemas.chat_messages import ChatMessageWrite
 from ...documents.storage import ReviewCaseNotFound
 from ..core.errors import ServiceError
 from ..schemas.contracts import validate
+
+_STORAGE_ERRORS = (*DATABASE_ERRORS, OSError, ValueError)
 
 
 class LocalChatStore:
@@ -20,7 +22,7 @@ class LocalChatStore:
             return await run_blocking(operation, *args, **kwargs)
         except ReviewCaseNotFound:
             raise ServiceError(404, "chat-storage-unavailable", "文档不存在。") from None
-        except (sqlite3.Error, OSError, ValueError):
+        except _STORAGE_ERRORS:
             raise ServiceError(
                 503, "chat-storage-unavailable", "聊天记录存储暂不可用，请稍后重试。"
             ) from None

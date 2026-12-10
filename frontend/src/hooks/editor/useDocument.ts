@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/services/authenticated-fetch.mjs";
 import {
   getFileDownloadUrl,
   getTaskDetail,
@@ -19,7 +20,7 @@ type DocumentState = Readonly<{
 }>;
 
 async function fetchHtmlFile(url: string) {
-  const response = await fetch(url);
+  const response = await authenticatedFetch(url);
   if (!response.ok) {
     throw new Error(
       `Failed to download HTML: ${response.status} ${response.statusText}`,

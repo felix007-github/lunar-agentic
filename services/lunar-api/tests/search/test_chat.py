@@ -3,7 +3,7 @@ import json
 from tests.search import recorded_executions
 import unittest
 from uuid import uuid4
-from lunar_api.search.storage.repository import Repository
+from tests.database import Repository
 from lunar_api.search.services.tools import BASE_SKILL
 from tests.search import test_agent as fixtures
 

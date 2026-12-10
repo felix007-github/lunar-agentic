@@ -14,6 +14,10 @@ const frontend = fileURLToPath(new URL("..", import.meta.url));
 const service = fileURLToPath(
   new URL("../../services/lunar-api/", import.meta.url)
 );
+const python =
+  service +
+  (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+const testSchema = "test_case_" + randomUUID().replaceAll("-", "").slice(0, 20);
 const directory = fileURLToPath(
   new URL(`../../.codex-temp/citations-e2e/${randomUUID()}/`, import.meta.url)
 );
@@ -49,17 +53,13 @@ let backend,
   browser,
   logs = "";
 const errors = [];
+let sessionCookie = "";
 try {
   await vite.listen();
   const ui = new URL(vite.resolvedUrls.local[0]).origin;
   const uiPort = new URL(ui).port;
   async function startBackend() {
-    const python =
-      service +
-      (process.platform === "win32"
-        ? ".venv/Scripts/python.exe"
-        : ".venv/bin/python");
-    const child = spawn(python, ["tests/citations/browser_server.py"], {
+    const child = spawn(python, ["-m", "tests.citations.browser_server"], {
       cwd: service,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -69,6 +69,7 @@ try {
         CITATION_TEST_API_PORT: String(apiPort),
         CITATION_TEST_WEB_PORT: uiPort,
         CITATION_TEST_DATA: directory + "data",
+        CITATION_TEST_SCHEMA: testSchema,
       },
     });
     child.stdout.on("data", (data) => {
@@ -91,7 +92,9 @@ try {
   }
   backend = await startBackend();
   const get = async (path) => {
-    const response = await fetch(`http://127.0.0.1:${apiPort}` + path);
+    const response = await fetch(`http://127.0.0.1:${apiPort}` + path, {
+      headers: sessionCookie ? { Cookie: sessionCookie } : {},
+    });
     assert.equal(response.status, 200);
     return response.json();
   };
@@ -101,8 +104,23 @@ try {
   await page.setViewport({ width: 1600, height: 1050 });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(ui + "/search", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#auth-username");
+  assert.match(page.url(), /\/login\?/);
+  assert.equal(await page.$("#message"), null, "Private chat must not mount before login");
+  assert.equal((await fetch(`http://127.0.0.1:${apiPort}/api/legal/state`)).status, 401);
+  await page.click("#auth-switch-mode");
+  await page.waitForSelector("#auth-confirm-password");
+  await page.screenshot({ path: directory + "registration.png", fullPage: true });
+  await page.type("#auth-username", "citation-admin");
+  await page.type("#auth-password", "Citation-test-password-2026");
+  await page.type("#auth-confirm-password", "Citation-test-password-2026");
+  await page.click("#auth-submit");
   const addAttachment = 'button[aria-label="添加附件"]';
   await page.waitForSelector(`${addAttachment}:enabled`);
+  sessionCookie = (await page.cookies()).filter(cookie => cookie.name === "lunar_session")
+    .map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
+  assert.ok(sessionCookie, "Registration must create a server-side session cookie");
+  assert.equal((await get("/api/auth/me")).user.role, "admin");
   assert.equal(await page.$("#upload-html"), null, "The upload option starts hidden");
   await page.waitForSelector(`${addAttachment} wt-icon svg`, { visible: true });
   const alignment = await page.$eval(addAttachment, (button) => {
@@ -190,7 +208,7 @@ try {
   const value = await get(endpoint);
   assert.deepEqual(value.counts, { pending: 0, accepted: 3, rejected: 0 });
   const exported = await (
-    await fetch(`http://127.0.0.1:${apiPort}${endpoint}/export`)
+    await fetch(`http://127.0.0.1:${apiPort}${endpoint}/export`, { headers: { Cookie: sessionCookie } })
   ).text();
   for (const candidate of value.candidates)
     assert.ok(exported.includes(`data-citation-id="${candidate.id}"`));
@@ -383,10 +401,65 @@ try {
   await page.click(previewClose);
   await waitForPreviewClosed();
   assert.equal((await get("/_test/citation-model")).calls, 0);
+  await page.setViewport({ width: 1600, height: 1050 });
+  await page.goto(ui + "/search?conversation=" + chatId, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#account-menu-button");
+
+  async function signOut() {
+    await page.click("#account-menu-button");
+    const logout = '.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"].ant-dropdown-menu-item-danger';
+    await page.waitForSelector(logout, { visible: true });
+    await page.locator(logout).click();
+    await page.waitForSelector("#auth-username", { visible: true });
+    assert.equal(await page.$("#message"), null);
+  }
+
+  async function signIn(username, register = false) {
+    if (register) {
+      await page.click("#auth-switch-mode");
+      await page.waitForSelector("#auth-confirm-password");
+    }
+    for (const [selector, value] of [
+      ["#auth-username", username],
+      ["#auth-password", "Citation-test-password-2026"],
+    ]) {
+      await page.focus(selector);
+      const modifier = process.platform === "darwin" ? "Meta" : "Control";
+      await page.keyboard.down(modifier);
+      await page.keyboard.press("KeyA");
+      await page.keyboard.up(modifier);
+      await page.keyboard.press("Backspace");
+      await page.type(selector, value);
+    }
+    if (register) await page.type("#auth-confirm-password", "Citation-test-password-2026");
+    await page.click("#auth-submit");
+    await page.waitForSelector(`${addAttachment}:enabled`);
+    sessionCookie = (await page.cookies()).filter(cookie => cookie.name === "lunar_session")
+      .map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
+  }
+
+  const originalSession = sessionCookie;
+  await signOut();
+  assert.equal((await fetch(`http://127.0.0.1:${apiPort}${endpoint}/export`, {
+    headers: { Cookie: originalSession },
+  })).status, 401, "Logout must revoke the server-side session");
+  await signIn("citation-member", true);
+  assert.equal((await get("/api/auth/me")).user.role, "member");
+  const privateState = await get("/api/legal/state");
+  assert.equal(JSON.stringify(privateState).includes(chatId), false);
+  for (const path of [endpoint, endpoint + "/export", "/api/legal/conversations/" + chatId]) {
+    assert.equal((await fetch(`http://127.0.0.1:${apiPort}` + path, {
+      headers: { Cookie: sessionCookie },
+    })).status, 404, "Other accounts must not access copied document or chat links");
+  }
+  await signOut();
+  await signIn("citation-admin");
+  assert.equal((await get("/api/legal/conversations/" + chatId)).messages.length, 2);
+  await page.screenshot({ path: directory + "authenticated-workspace.png", fullPage: true });
   assert.equal(trapRequests, 0);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: in-chat citation annotation, read-only editor preview with focus, blocked external content, WT UI keyboard actions, actual download, persisted restart and mobile layout. No real model calls."
+    "PASS: registration/login/logout, cross-user isolation, in-chat citations, downloads, persisted restart and mobile layout. No real model calls."
   );
   console.log("Artifacts: " + directory);
 } catch (error) {
@@ -407,4 +480,18 @@ try {
   if (backend) await stopFixtureProcess(backend);
   await vite.close();
   await new Promise((resolve) => trap.close(resolve));
+  await new Promise((resolve, reject) => {
+    const cleanup = spawn(
+      python,
+      ["-m", "tests.database", "--cleanup-schema", testSchema],
+      { cwd: service, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }
+    );
+    let errorOutput = "";
+    cleanup.stderr.on("data", (data) => { errorOutput += data; });
+    cleanup.once("error", reject);
+    cleanup.once("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error("Citation test database cleanup failed: " + errorOutput));
+    });
+  });
 }

@@ -68,7 +68,7 @@ class LegalTools:
                 year_from=filters.get("yearFrom", 0), limit=step["limit"],
             )
             selected = result['documents']
-            inputs = {"query": result['queryExpression'], "filters": filters, "limit": step["limit"], "engine": "SQLite FTS5"}
+            inputs = {"query": result['queryExpression'], "filters": filters, "limit": step["limit"], "engine": "In-memory BM25"}
             output = {"documents": [{k:d[k] for k in ("id","title","jurisdiction","year")} for d in selected]}
         elif name == "open_documents":
             inputs = {"documentIds": [d["id"] for d in selected]}

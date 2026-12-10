@@ -4,7 +4,7 @@
 
 后端保持**两个服务和一个进程内共享库**：业务服务 [Lunar API](services/lunar-api/README.md)、能力服务 [MCP Tools](services/tools/README.md)，以及模型传输库 [Lunar Gateway](services/lunar-gateway/README.md)。Lunar API 采用模块化单体，documents、studio、search、citations 四个业务模块在同一 Python 环境和进程内协作。
 
-默认开发组合共三个进程：前端 **5100**、Lunar API **8000**、MCP Tools **4322**。Gateway 库由 API 导入，无需启动。Tools 当前提供十条固定合成法律资料，保留独立边界用于 MCP 接入、独立发行和其他客户端复用。DEX 留在独立实验区。
+默认开发组合共三个应用进程：前端 **5100**、Lunar API **8000**、MCP Tools **4322**；PostgreSQL 是单独管理的数据基础设施，不改变业务服务划分。Gateway 库由 API 导入，无需启动。Tools 当前提供十条固定合成法律资料，保留独立边界用于 MCP 接入、独立发行和其他客户端复用。DEX 留在独立实验区。
 
 ## 应用入口
 
@@ -22,12 +22,27 @@ Studio 与法律搜索的关键步骤写入[结构化执行日志](docs/developm
 
 ```powershell
 uv run --locked scripts/setup.py
+```
+
+Windows 可使用项目独立的 PostgreSQL，运行文件和数据均不进入 Git：
+
+```powershell
+uv run scripts/postgres.py install
+uv run scripts/postgres.py init
+```
+
+本机已有数据已迁移到 PostgreSQL。新工作副本完成初始化后写入连接配置，再启动 API：
+
+```powershell
+uv run scripts/postgres.py configure
 uv run lunar-dev
 ```
 
+其他平台可自行准备 PostgreSQL 并在服务端设置 `DATABASE_URL`。正式 API 必须配置 PostgreSQL，缺失或不可用时会明确报错。本地 PostgreSQL 默认为 `127.0.0.1:55432`；日常 `uv run lunar-dev` 在将启动 API 且数据库配置与本项目记录一致时自动确保它已启动，`--check` 不启动数据库，远程或其他 PostgreSQL 实例不由它启停。退出启动器只停止本次应用进程，保留 PG；仍可用 `uv run scripts/postgres.py start` 独立管理。
+
 `uv run lunar-dev` 是平台启动器的正式入口；`pnpm dev:platform` 保留为等价别名，供前端优先的工作流使用。二者最终都运行 `scripts/dev.py`。
 
-安装命令同步前后端锁定依赖，并在本仓 Git 工作副本的非 CI/production 环境安装本地 pre-commit；CI、production 或没有 Git 工作副本时跳过钩子安装。安装不创建 `.env` 或模型凭据，新安装需参考 [API 配置模板](services/lunar-api/.env.example) 创建本地配置。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的进程。
+`setup.py` 同步前后端锁定依赖，并在本仓 Git 工作副本的非 CI/production 环境安装本地 pre-commit；CI、production 或没有 Git 工作副本时跳过钩子安装。它不创建 `.env` 或模型凭据；PostgreSQL 配置由后续 `configure` 写入，模型设置需参考 [API 配置模板](services/lunar-api/.env.example) 另行提供。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的应用进程。
 
 也可分别启动，每条命令使用独立终端：
 
@@ -38,6 +53,14 @@ uv run --directory services/tools tools
 ```
 
 只用 Studio 时可通过 `uv run lunar-dev --profile studio` 省略 Tools。Assistant 的法律资料检索使用默认组合启动的 Tools。检查端口、隔离数据和自定义端口见[服务开发说明](docs/development/services.md)。
+
+## 用户与登录
+
+未登录访问业务页面会进入 `/login`。本地通过 `uv run lunar-dev` 启动且尚无账号时，会初始化管理员 **`admin` / `Abc123`**，沿用现有工作区数据；已有任何账号时不会新增或重置默认账号。可用 `uv run lunar-dev --no-local-admin` 关闭该初始化。未启用初始化的空库，首个自行注册的账号成为管理员；后续账号从独立的空工作区开始。聊天、文档、引用标注、运行记录与文件下载均按用户隔离，管理员的额外权限限于账号管理，不代表可以读取其他用户的业务数据。
+
+自行注册、创建账号和改密的密码仍需 10—128 个字符；六位默认密码仅用于上述本地初始化，登录后仍经过正常认证。开关及已有账号的处理见 [本地默认管理员](services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。登录使用 HttpOnly Cookie 和数据库中的会话摘要，固定有效期默认 12 小时。退出撤销当前会话，改密撤销其他会话，停用或变更角色撤销该账号全部会话。业务 API、流式接口、下载和 API 文档由后端认证；账号管理与改密在事务内复验当前会话和权限，用户工作区初始化后也会再次认证。前端在账号切换时清理旧状态，并拒绝迟到的旧请求结果。
+
+公开健康检查、注册状态、注册、登录和退出的范围，以及账号规则、配置和实现边界，见 [Auth 说明](services/lunar-api/src/lunar_api/auth/README.md)；前后端职责见[架构说明](docs/ARCHITECTURE.md)。
 
 ## 清理依赖与缓存
 
@@ -63,11 +86,15 @@ lunar-agentic/
 │   │       ├── studio/               文档 AI、提案、检索和运行记录
 │   │       ├── search/               法律搜索 Agent、LangGraph 与 checkpoint
 │   │       ├── citations/            HTML 引用识别、自动标注和只读正文接口
-│   │       ├── application/          跨模块会话与文件关联事务
+│   │       ├── auth/                 用户、密码哈希与服务端登录会话
+│   │       ├── tenancy.py            按用户分派业务资源、数据库与文件目录
+│   │       ├── conversation_service.py  跨模块会话与文件关联事务
+│   │       ├── storage/              PostgreSQL 连接池与事务
 │   │       └── common/               协议、并发、线程卸载与共享契约
 │   ├── tools/                        独立 MCP 服务，内部包含能力实现
 │   └── lunar-gateway/                Python 模型 HTTP/SSE 库，无端口
-├── data/                             三个数据分区；Citations 使用 search 分区
+├── data/                             内容文件、PostgreSQL 集群与备份（忽略）
+├── .runtime/postgresql/              项目独立 PostgreSQL 运行文件（忽略）
 ├── contracts/                        编辑与运行契约
 ├── docs/                             当前说明、研究与历史归档
 ├── scripts/                          安装、开发启动与全仓检查
@@ -80,17 +107,19 @@ lunar-agentic/
 
 统一配置入口为 `services/lunar-api/.env`，模板见 [.env.example](services/lunar-api/.env.example)。公共 `AI_*` 提供模型默认值，`STUDIO_`、`SEARCH_` 前缀可覆盖对应角色；浏览器只接收公开地址。`VITE_` 变量会进入前端产物，不用于凭据。
 
-源码仓库的默认业务数据根为 Git 忽略的 `data/`，包含 `documents/`、`studio/`、`search/` 三个子目录。显式 `DATA_DIR`、API 的 `--data-dir` 或启动器的绝对路径 `--data-root` 可选择另一份隔离数据；相对 `DATA_DIR` 以 `services/lunar-api` 为基准，模板中的 `../../data` 指向仓库根目录。
+正式业务元数据与 Agent 检查点统一使用 PostgreSQL，必须设置 `DATABASE_URL`；默认基础前缀 `DATABASE_SCHEMA_PREFIX=lunar` 用于全局账号和原工作区，后续用户的业务前缀由服务端独立分配。Documents、Studio、Search、Citations、检索缓存和检查点均按用户隔离。运行、维护和数据库测试统一使用 PostgreSQL，已移除 SQLite 存储实现、驱动和兼容分支。缺少配置或连接失败会明确报错。
 
-统一根的三个模块目录齐全后，默认读取优先于旧路径兼容发现。迁移器复制既有数据并保留源，旧布局清理由验证压缩备份后的独立操作完成，不是迁移命令的自动行为。本机业务数据已集中到统一根，旧业务服务目录及重复缓存已清理；原始数据和本地配置的已验证压缩备份位于 Git 忽略的 `data/backups/`。日常启动读取统一 API `.env` 中的 `DATA_DIR=../../data`。迁移步骤、路径优先级和归档说明见 [Lunar API](services/lunar-api/README.md#配置与数据)。
+源码仓库的默认文件数据根为 Git 忽略的 `data/`；原工作区 PDF/HTML 仍在 `data/documents/files/`，后续用户分别位于 `data/users/<用户 ID>/documents/files/`。相对 `DATA_DIR` 以 `services/lunar-api` 为基准，模板中的 `../../data` 指向仓库根目录。`DATA_DIR`、`--data-dir` 或启动器的 `--data-root` 选择整个实例的本地文件根，不会切换 PostgreSQL；每个用户的 Documents 文件根都会与其数据库绑定。独立实例验收还需独立数据库或基础前缀及匹配初始化，不能任意切换已有库的文件目录。
+
+迁移前的 SQLite 快照、校验报告和退役工具代码仅保存在 Git 忽略的 `data/backups/` 中，运行目录不再保留旧库。项目本地集群和连接配置位于 `data/postgres/`，凭据不提交。初始化、日常启停和备份说明见 [Lunar API](services/lunar-api/README.md#配置与数据)。
 
 ## 验证与资料
 
 ```powershell
-uv run --directory services/lunar-api pytest -q
+uv run scripts/postgres.py test
 uv run --directory services/lunar-gateway pytest -q
 uv run --directory services/tools python -m unittest discover -s tests -q
 uv run --locked pre-commit run --all-files
 ```
 
-钩子检查不代替全部浏览器与发行产物验证。完整入口见[服务开发说明](docs/development/services.md)与[前端说明](docs/development/frontend.md)。[文档导航](docs/README.md)区分当前说明、设计参考与历史证据；归档中的路径和测试数量只描述记录时的版本。
+`postgres.py init` 同时准备独立的 `lunar_agentic_test`。`postgres.py test` 将 `TEST_DATABASE_URL` 指向该测试库，并为测试子进程清空 `DATABASE_URL` 后运行 API 全量 pytest，避免读取已配置的业务库；数据库测试另外使用随机 schema。pre-commit 的 API 测试也走这个完整 PG 入口，需先安装和初始化项目实例，已有实例会按需启动。数据库用例需要可用的隔离 PostgreSQL 测试库；钩子检查也不代替全部浏览器与发行产物验证。完整入口见[服务开发说明](docs/development/services.md)与[前端说明](docs/development/frontend.md)。[文档导航](docs/README.md)区分当前说明、设计参考与历史证据；归档中的路径和测试数量只描述记录时的版本。

@@ -6,31 +6,33 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from lunar_api.storage.database import PostgresDatabase
+
 from ..api.studio import register_routes
 from ..api.studio.handlers import register_exception_handlers
 from ..api.studio.routes import health
 from ..common.limits import RequestSizeLimit
 from ..documents.module import resources as document_resources
-from .core.config import Settings
 from .module import resources
 
 
 def create_app(
-    settings=None,
+    settings,
     retrieval=None,
     provider=None,
     chat_service=None,
     run_store=None,
     *,
+    database: PostgresDatabase,
     document_store=None,
 ):
-    settings = settings or Settings()
-
     @asynccontextmanager
     async def lifespan(app):
         async with (
             httpx.AsyncClient() as client,
-            document_resources(settings.data_dir / "documents", store=document_store) as documents,
+            document_resources(
+                settings.data_dir / "documents", database=database, store=document_store
+            ) as documents,
             resources(
                 settings,
                 documents,
@@ -39,6 +41,7 @@ def create_app(
                 retrieval=retrieval,
                 chat_service=chat_service,
                 run_store=run_store,
+                database=database,
             ) as studio,
         ):
             app.state.documents, app.state.studio = documents, studio

@@ -17,6 +17,13 @@ from lunar_tools.capabilities.legal import fingerprint as fingerprint_module
 
 
 class FingerprintTests(unittest.TestCase):
+    def test_engine_identity_is_part_of_recovery_fingerprint(self):
+        before = implementation_fingerprint()
+        with patch.object(
+            catalog, "SEARCH_ENGINE", {**catalog.SEARCH_ENGINE, "version": 2}
+        ):
+            self.assertNotEqual(before, implementation_fingerprint())
+
     def test_stable_fingerprint_tracks_data_content_and_corpus_order(self):
         original = implementation_fingerprint()
         self.assertEqual(original, implementation_fingerprint())

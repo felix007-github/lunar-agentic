@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
+from tests.database import TestClient
 
 PDF_BYTES = b"%PDF-1.4 fake pdf bytes"
 HTML_BYTES = b"<html><body>hi</body></html>"

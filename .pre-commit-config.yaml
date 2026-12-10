@@ -34,10 +34,10 @@ repos:
     files: ^services/lunar-api/.*\.py$
     pass_filenames: false
   - id: lunar-api-tests
-    name: lunar api - all module tests
-    entry: uv run --directory services/lunar-api pytest -q
+    name: lunar api - all module and PostgreSQL tests
+    entry: uv run --locked python scripts/postgres.py test
     language: system
-    files: ^services/(?:lunar-api|lunar-gateway|tools)/.*(?:\.py|pyproject\.toml|uv\.lock)$
+    files: ^(?:services/(?:lunar-api|lunar-gateway|tools)/.*(?:\.py|pyproject\.toml|uv\.lock)|scripts/postgres\.py)$
     pass_filenames: false
   - id: frontend-app-eslint
     name: frontend app · eslint
@@ -73,7 +73,7 @@ repos:
     name: platform launcher · tests
     entry: uv run --locked python -m unittest discover -s scripts/tests -q
     language: system
-    files: ^scripts/(?:dev\.py|tests/)
+    files: ^scripts/(?:(?:dev|postgres)\.py|tests/)
     pass_filenames: false
   - id: dex-api-tests
     name: dex api · tests

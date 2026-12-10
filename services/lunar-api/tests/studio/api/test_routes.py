@@ -1,8 +1,7 @@
-from fastapi.testclient import TestClient
-
 from lunar_api.common.limits import RequestSizeLimit
-from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
+from tests.database import TestClient
+from tests.factories import studio_app as create_app
 from tests.studio.unit.test_retrieval import service
 
 
@@ -19,7 +18,7 @@ def test_disabled_health_configuration_and_migration_boundary(tmp_path, contract
         for path in ("/chat", "/retrieval/index/start"):
             response = client.post("/api/ai-editor" + path, json={})
             assert response.status_code == 400
-    assert not (unused / "runs.sqlite3").exists()
+    assert not (unused / "run-store").exists()
     assert not (unused / "retrieval.db").exists()
 
 

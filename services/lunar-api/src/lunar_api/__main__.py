@@ -46,6 +46,11 @@ def main():
         port=arguments.port,
         reload=arguments.reload,
         log_config=logging_config(),
+        loop=(
+            "lunar_api.common.event_loop:selector_loop_factory"
+            if defaults.database_url and os.name == "nt"
+            else "auto"
+        ),
     )
 
 

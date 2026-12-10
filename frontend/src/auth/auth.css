@@ -1,0 +1,92 @@
+.auth-page {
+  --wt-color-primary: #31584f;
+  --wt-color-primary-500: #274a42;
+  --wt-color-primary-600: #203f38;
+  --wt-button-border-radius: 10px;
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100dvh;
+  height: 100dvh;
+  place-content: center;
+  align-content: safe center;
+  overflow-y: auto;
+  padding: 36px 20px;
+  background: #faf9f5;
+  color: #293e38;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.auth-card {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 40px));
+  padding: 36px;
+  border: 1px solid rgb(49 88 79 / 9%);
+  border-radius: 22px;
+  background: rgb(255 255 255 / 62%);
+  box-shadow: 0 22px 80px rgb(41 62 56 / 4%);
+}
+
+.auth-brand { display: inline-flex; align-items: baseline; gap: 12px; color: #31584f; font-size: 17px; font-weight: 650; text-decoration: none; }
+.auth-brand span { color: #7a8882; font-size: 9px; font-weight: 500; letter-spacing: 1.5px; }
+.auth-introduction { margin: 38px 0 26px; }
+.auth-eyebrow { margin: 0 0 8px; color: #7a8882; font-size: 12px; letter-spacing: 1px; }
+.auth-introduction h1 { margin: 0; color: #293e38; font-size: 29px; font-weight: 580; letter-spacing: -0.7px; }
+.auth-introduction > p:last-child { margin: 12px 0 0; color: #76847e; font-size: 13px; line-height: 1.75; }
+.auth-notice { margin-bottom: 20px; font-size: 12px; }
+.auth-form { display: flex; flex-direction: column; gap: 9px; }
+.auth-form label { margin-top: 9px; color: #41564e; font-size: 12px; font-weight: 550; }
+.auth-form label span, .user-management-form label span { color: #909a95; font-size: 11px; font-weight: 400; }
+.auth-form .ant-input, .auth-form .ant-input-affix-wrapper { min-height: 42px; border-color: #dfe6df; border-radius: 9px; background: rgb(255 255 255 / 64%); font-size: 13px; }
+.auth-form .ant-input-affix-wrapper .ant-input { min-height: 30px; background: transparent; }
+.auth-form .ant-input-affix-wrapper:hover, .auth-form .ant-input:hover { border-color: #82978b; }
+.auth-form .ant-input-affix-wrapper-focused, .auth-form .ant-input:focus { border-color: #6f8d7f; box-shadow: 0 0 0 2px rgb(49 88 79 / 7%); }
+.auth-submit { display: flex; justify-content: center; width: 100%; margin-top: 20px; }
+.auth-switch { margin: 24px 0 0; color: #7a8882; font-size: 12px; text-align: center; }
+.auth-switch a { margin-left: 6px; color: #31584f; text-underline-offset: 4px; }
+.auth-privacy { margin: 24px -8px 0; padding-top: 20px; border-top: 1px solid rgb(49 88 79 / 7%); color: #89958e; font-size: 11px; line-height: 1.7; text-align: center; }
+.auth-page-caption { margin-top: 26px; color: #a0aaa4; font-size: 10px; letter-spacing: 1px; text-align: center; }
+.auth-status-card { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+.auth-status-card h1 { margin: 0; font-size: 20px; font-weight: 550; }
+.auth-status-card p { margin: 0; color: #7a8882; font-size: 13px; }
+.auth-page .ant-spin-dot-item { background: #31584f; }
+
+.app-sidebar-account { margin-top: auto; padding: 8px 12px; }
+.app-sidebar .app-sidebar-footer { margin-top: 0; }
+.account-menu-trigger.ant-btn { display: flex; justify-content: flex-start; align-items: center; gap: 10px; width: 100%; height: 46px; padding: 6px 10px; border-radius: 9px; color: #31584f; text-align: left; }
+.account-menu-trigger .ant-avatar { flex: none; background: #e5ebe3; color: #31584f; font-size: 12px; }
+.account-menu-identity { display: flex; flex-direction: column; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; text-overflow: ellipsis; }
+.account-menu-identity small { color: #88958e; font-size: 10px; }
+.account-menu-summary { display: flex; flex-direction: column; min-width: 150px; color: #41564e; }
+.account-menu-summary small { color: #89958e; font-size: 11px; }
+.is-navigation-collapsed .account-menu-identity { display: none; }
+.is-navigation-collapsed .account-menu-trigger.ant-btn { padding-inline: 10px; }
+.user-management-drawer .ant-drawer-header { border-color: #edf0eb; }
+.user-management-drawer .ant-drawer-body { background: #fafbf8; }
+.user-management-intro { margin: 0 0 22px; color: #7a8882; font-size: 12px; line-height: 1.8; }
+.user-management-drawer .ant-alert { margin-bottom: 18px; }
+.user-management-section + .user-management-section { margin-top: 32px; }
+.user-management-section h3 { margin: 0 0 16px; color: #41564e; font-size: 13px; font-weight: 600; }
+.user-management-section h3 > span { margin-left: 7px; color: #89958e; font-size: 11px; font-weight: 400; }
+.user-management-form { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 14px 12px; }
+.user-management-form label { color: #64756c; font-size: 12px; }
+.user-management-create { grid-column: 2; justify-self: start; }
+.account-list-name { display: flex; flex-direction: column; color: #41564e; font-size: 12px; }
+.account-list-name small { margin-top: 4px; color: #89958e; font-size: 10px; }
+.user-management-section .ant-table { background: transparent; }
+.user-management-drawer { --wt-color-primary: #31584f; --wt-color-primary-500: #274a42; --wt-color-primary-600: #203f38; --wt-button-border-radius: 8px; }
+
+@media (max-width: 900px) {
+  .app-sidebar { position: relative; }
+  .app-sidebar-account { position: absolute; top: 5px; right: 58px; margin: 0; padding: 0; }
+  .account-menu-trigger.ant-btn { width: 38px; padding: 5px; }
+  .account-menu-identity { display: none; }
+}
+
+@media (max-width: 480px) {
+  .auth-page { padding: 20px 16px; }
+  .auth-card { width: calc(100vw - 32px); padding: 28px 24px; border-radius: 18px; }
+  .auth-introduction { margin-top: 30px; }
+  .user-management-form { grid-template-columns: 1fr; gap: 9px; }
+  .user-management-form label:not(:first-child) { margin-top: 8px; }
+  .user-management-create { grid-column: 1; margin-top: 8px; }
+}

@@ -1,12 +1,12 @@
 import asyncio
-import sqlite3
 import threading
 
+import psycopg
 import pytest
 
-from lunar_api.documents.storage import Store
 from lunar_api.studio.core.errors import ServiceError
 from lunar_api.studio.infrastructure.local_chat import LocalChatStore
+from tests.database import Store
 
 
 def document_store(tmp_path):
@@ -44,7 +44,7 @@ def test_local_chat_persists_to_document_owner_and_filters_nonmessage_fields(tmp
     asyncio.run(scenario())
 
 
-def test_document_sqlite_runs_in_worker_thread_and_remaps_safe_errors():
+def test_document_database_runs_in_worker_thread_and_remaps_safe_errors():
     owner = threading.get_ident()
 
     class Storage:
@@ -54,7 +54,7 @@ def test_document_sqlite_runs_in_worker_thread_and_remaps_safe_errors():
 
         def list_chat_messages(self, document, limit, before):
             assert threading.get_ident() != owner
-            raise sqlite3.OperationalError("private database path")
+            raise psycopg.OperationalError("private database path")
 
     async def scenario():
         store = LocalChatStore(Storage())
@@ -88,7 +88,7 @@ def test_local_adapter_keeps_document_ownership_validation():
     asyncio.run(scenario())
 
 
-def test_cancel_waits_for_inflight_sqlite_before_releasing_turn_lock():
+def test_cancel_waits_for_inflight_database_before_releasing_turn_lock():
     entered, finish, completed = threading.Event(), threading.Event(), threading.Event()
 
     class Storage:

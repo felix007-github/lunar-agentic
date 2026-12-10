@@ -22,7 +22,7 @@ export const fetchFileList = createAsyncThunk<{
   }
 );
 
-const initialState: DocumentListState = {
+const initialState: DocumentListState & { requestId?: string } = {
   loading: false,
   tabledata: [],
   total: 0,
@@ -38,10 +38,13 @@ const filesCenterSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchFileList.pending, (state) => {
+      .addCase(fetchFileList.pending, (state, action) => {
+        state.requestId = action.meta.requestId;
         state.loading = true;
       })
       .addCase(fetchFileList.fulfilled, (state, action) => {
+        if (state.requestId !== action.meta.requestId) return;
+        state.requestId = undefined;
         state.loading = false;
         // 把接口返回的数据转化为表格需要的格式
         const items = action.payload?.items ?? [];
@@ -60,7 +63,9 @@ const filesCenterSlice = createSlice({
         state.tabledata = transformedData as DocumentListState['tabledata'];
         state.total = action.payload?.total ?? 0;
       })
-      .addCase(fetchFileList.rejected, (state) => {
+      .addCase(fetchFileList.rejected, (state, action) => {
+        if (state.requestId !== action.meta.requestId) return;
+        state.requestId = undefined;
         state.loading = false;
       });
   }

@@ -27,7 +27,7 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertEqual(len(catalog.search("合同", limit=10)), 10)
 
-    def test_fts_operators_and_sql_fragments_are_literal_keywords(self):
+    def test_operator_names_and_sql_fragments_are_literal_keywords(self):
         rows = documents()[:2]
         rows[0]["topic"] = "合同 OR 交付"
         rows[1]["topic"] = "合同 付款"
@@ -47,6 +47,52 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertEqual(catalog.search(query), [])
         self.assertEqual(catalog.get(rows[1]["id"])["topic"], "合同 付款")
+
+    def test_unicode_words_are_case_and_accent_insensitive_without_substring_matches(
+        self,
+    ):
+        rows = documents()[:2]
+        rows[0]["topic"] = "Café CONTRACT"
+        rows[1]["topic"] = "Cafeteria contracts"
+        catalog = DocumentCatalog(rows)
+        for query in ("cafe contract", "CAFÉ", "cafe-contract"):
+            with self.subTest(query=query):
+                self.assertEqual(
+                    [row["id"] for row in catalog.search(query)], [rows[0]["id"]]
+                )
+        for query in ("caf", "contr", "contract-cafe", "---"):
+            with self.subTest(query=query):
+                self.assertEqual(catalog.search(query), [])
+
+    def test_chinese_words_and_punctuated_phrases_preserve_token_boundaries(self):
+        rows = documents()[:2]
+        rows[0]["topic"] = "合同 交付"
+        rows[1]["topic"] = "合同交付"
+        catalog = DocumentCatalog(rows)
+        self.assertEqual([row["id"] for row in catalog.search("合同")], [rows[0]["id"]])
+        self.assertEqual(
+            [row["id"] for row in catalog.search("合同-交付")], [rows[0]["id"]]
+        )
+        self.assertEqual(
+            [row["id"] for row in catalog.search("合同交付")], [rows[1]["id"]]
+        )
+        self.assertEqual(catalog.search("交付-合同"), [])
+
+    def test_bm25_uses_frequency_and_length_then_stable_corpus_order(self):
+        rows = documents()[:3]
+        rows[0]["topic"] = "contract payment"
+        rows[1]["topic"] = "contract contract payment"
+        rows[2]["topic"] = "contract warranty warranty warranty payment"
+        catalog = DocumentCatalog(rows)
+        self.assertEqual(
+            [row["id"] for row in catalog.search("contract", limit=3)],
+            [rows[1]["id"], rows[0]["id"], rows[2]["id"]],
+        )
+        rows[1]["topic"] = rows[0]["topic"]
+        self.assertEqual(
+            [row["id"] for row in catalog.search("contract", limit=3)],
+            [rows[0]["id"], rows[1]["id"], rows[2]["id"]],
+        )
 
     def test_reads_are_independent_copies_and_open_preserves_order_and_duplicates(self):
         rows = documents()

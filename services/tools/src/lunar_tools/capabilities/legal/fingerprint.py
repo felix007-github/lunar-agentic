@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import sqlite3
 from importlib.metadata import version
 from importlib.resources import files
 
@@ -31,9 +30,9 @@ def implementation_fingerprint(rows=None) -> str:
     manifest = {
         "contract": LEGAL_CONTRACT,
         "version": version("lunar-tools-service"),
-        "sqlite": sqlite3.sqlite_version,
+        "engine": catalog.SEARCH_ENGINE,
         "sources": sources,
-        # Keep list order: equal-ranked FTS results use corpus row order.
+        # Keep list order: equal-ranked results use corpus row order.
         "documents": catalog.documents() if rows is None else rows,
     }
     serialized = json.dumps(

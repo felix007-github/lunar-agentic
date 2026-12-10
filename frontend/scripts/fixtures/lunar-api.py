@@ -7,17 +7,110 @@ import json
 import os
 import re
 import socket
+import sys
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+from uuid import uuid4
 
 import httpx
+import psycopg
 import uvicorn
 from lunar_api.app import create_app
-from lunar_api.config import Settings
 from lunar_api.common.errors import ServiceError as SearchError
+from lunar_api.config import Settings
+from lunar_api.storage.database import PostgresDatabase
 from lunar_api.studio.core.errors import ServiceError as StudioError
 from lunar_api.studio.schemas.contracts import validate
 from lunar_api.studio.services.chat.service import ChatService
+from psycopg import sql
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPOSITORY / "services/lunar-api"))
+from tests.database import ensure_browser_database_url
+
+STATE_FILE = ".lunar-browser-postgres.json"
+PREFIX = re.compile(r"test_case_[0-9a-f]{20}\Z")
+
+
+def fixture_directory(path):
+    absolute = path.expanduser().absolute()
+    for candidate in (absolute, *absolute.parents):
+        if candidate.is_symlink() or candidate.is_junction():
+            raise ValueError("Browser fixture paths cannot contain links or junctions")
+    directory = absolute.resolve()
+    roots = (
+        REPOSITORY / "frontend/.cache",
+        REPOSITORY / "services/lunar-api/.cache",
+        REPOSITORY / ".codex-temp",
+    )
+    if not any(directory.is_relative_to(root) and directory != root for root in roots):
+        raise ValueError(
+            "Browser persistence must use a marked, project-local temporary directory"
+        )
+    return directory
+
+
+def fixture_state(directory, *, create=False):
+    path = directory / STATE_FILE
+    if not path.exists():
+        if not create:
+            return None
+        directory.mkdir(parents=True, exist_ok=True)
+        value = {
+            "owner": "lunar-browser-fixture",
+            "directory": str(directory),
+            "schemaPrefix": "test_case_" + uuid4().hex[:20],
+        }
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(value, stream)
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        value.get("owner") != "lunar-browser-fixture"
+        or value.get("directory") != str(directory)
+        or not PREFIX.fullmatch(value.get("schemaPrefix", ""))
+    ):
+        raise ValueError("Invalid browser fixture ownership record")
+    return value
+
+
+def cleanup(directory):
+    state = fixture_state(directory)
+    if state is None:
+        return
+    prefix = state["schemaPrefix"]
+    ensure_browser_database_url()
+    with psycopg.connect(
+        os.environ["TEST_DATABASE_URL"], autocommit=True
+    ) as connection:
+        connection.execute("SET statement_timeout='10s'")
+        users = sql.Identifier(prefix + "_auth", "users")
+        exists = connection.execute(
+            "SELECT to_regclass(%s)", (prefix + "_auth.users",)
+        ).fetchone()[0]
+        private = (
+            [
+                row[0]
+                for row in connection.execute(
+                    sql.SQL("SELECT storage_prefix FROM {}").format(users)
+                )
+            ]
+            if exists is not None
+            else []
+        )
+        for namespace in {prefix, *private}:
+            if namespace != prefix and not re.fullmatch(
+                r"user_[0-9a-f]{24}", namespace
+            ):
+                raise ValueError("Invalid private browser fixture namespace")
+            schemas = connection.execute(
+                "SELECT nspname FROM pg_namespace WHERE left(nspname,%s)=%s",
+                (len(namespace) + 1, namespace + "_"),
+            ).fetchall()
+            for (name,) in schemas:
+                connection.execute(
+                    sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name))
+                )
+    (directory / STATE_FILE).unlink()
 
 
 def local_url(value):
@@ -206,27 +299,32 @@ def main():
     parser.add_argument(
         "--mode",
         choices=("studio", "search", "stream", "recovery"),
-        required=True,
     )
-    parser.add_argument("--origin", type=local_url, required=True)
+    parser.add_argument("--origin", type=local_url)
     parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--cleanup", action="store_true")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--tools-url", type=local_url, default="http://127.0.0.1:1/mcp")
     parser.add_argument("--provider-url", type=local_url)
     parser.add_argument("--legacy-chat", action="store_true")
     args = parser.parse_args()
-    directory = args.data_dir.resolve()
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = fixture_directory(args.data_dir)
+    if args.cleanup:
+        cleanup(directory)
+        return
+    if not args.mode or not args.origin:
+        parser.error("--mode and --origin are required when starting a fixture")
+    if args.legacy_chat and not args.provider_url:
+        parser.error("The controlled chat store requires --provider-url")
+    state = fixture_state(directory, create=True)
+    ensure_browser_database_url()
+    database = PostgresDatabase(os.environ["TEST_DATABASE_URL"], state["schemaPrefix"])
     overrides = {
         "search_provider": SearchModel(args.mode, directory),
     }
     studio = {"AI_PROVIDER": "none", "RETRIEVAL_PROVIDER": "none"}
     if args.provider_url:
         overrides["studio_provider"] = ControlledStudioModel(args.provider_url)
-        if args.legacy_chat:
-            overrides["studio_chat_service"] = ChatService(
-                HttpFixtureChatStore(args.provider_url)
-            )
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", args.port))
         listener.listen(128)
@@ -240,15 +338,43 @@ def main():
             search_config={},
             env_file=None,
             environ={},
-            legacy=False,
         )
+        try:
+            app = create_app(settings, overrides={**overrides, "database": database})
+            if args.legacy_chat:
+                original_application_for = app.state.tenants.application_for
 
-        app = create_app(settings, overrides=overrides)
-        print(
-            json.dumps({"url": f"http://127.0.0.1:{port}", "pid": os.getpid()}),
-            flush=True,
-        )
-        uvicorn.Server(uvicorn.Config(app, log_level="error")).run(sockets=[listener])
+                async def controlled_application_for(user):
+                    # Authentication and tenant selection stay real. Only this
+                    # fixture's legacy transport fault double is installed afterward.
+                    application = await original_application_for(user)
+                    if not getattr(application.state, "controlled_chat_store", False):
+                        application.state.studio.chat = ChatService(
+                            HttpFixtureChatStore(args.provider_url)
+                        )
+                        application.state.controlled_chat_store = True
+                    return application
+
+                app.state.tenants.application_for = controlled_application_for
+            print(
+                json.dumps(
+                    {
+                        "url": f"http://127.0.0.1:{port}",
+                        "pid": os.getpid(),
+                        "schemaPrefix": state["schemaPrefix"],
+                    }
+                ),
+                flush=True,
+            )
+            uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    log_level="error",
+                    loop="lunar_api.common.event_loop:selector_loop_factory",
+                )
+            ).run(sockets=[listener])
+        finally:
+            database.close()
 
 
 if __name__ == "__main__":

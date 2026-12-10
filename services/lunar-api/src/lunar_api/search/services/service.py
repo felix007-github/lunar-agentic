@@ -34,7 +34,9 @@ class SearchService:
         self.conversations = conversations
         self.document_reader = document_reader
         self.model_capacity = model_capacity
-        self.local_runtime = implementation_version(document_reader)
+        self.local_runtime = implementation_version(
+            document_reader, checkpoint_target=agent.checkpoint_path,
+        )
 
     def limit_provider(self, provider):
         return LimitedProvider(provider, self.model_capacity)

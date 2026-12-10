@@ -7,7 +7,6 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from lunar_api.api.documents import register_routes as install_documents
 from lunar_api.api.studio import register_routes as install_studio
@@ -16,10 +15,12 @@ from lunar_api.documents.module import resources as document_resources
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.module import resources as studio_resources
 from lunar_api.studio.services.gateway.provider import GatewayProvider
+from tests.database import TestClient, database_for
 from tests.studio.fakes import StreamingModel
 
 
 def test_local_document_chat_proposal_and_restart(tmp_path):
+    database = database_for(tmp_path)
     settings = Settings(_env_file=None, data_dir=tmp_path / "studio")
     model = StreamingModel(
         json.dumps(
@@ -36,9 +37,9 @@ def test_local_document_chat_proposal_and_restart(tmp_path):
 
             async with (
                 httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as http,
-                document_resources(tmp_path / "documents") as documents,
+                document_resources(tmp_path / "documents", database=database) as documents,
                 studio_resources(
-                    settings, documents, http, provider=GatewayProvider(model)
+                    settings, documents, http, provider=GatewayProvider(model), database=database
                 ) as studio,
             ):
                 app.state.documents, app.state.studio = documents, studio

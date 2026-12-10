@@ -1,14 +1,16 @@
 """Document resources for the single business application."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+
+from lunar_api.common.blocking import run_blocking
+from lunar_api.storage.database import PostgresDatabase
 
 from .storage import Store
 
 
 @asynccontextmanager
-async def resources(data_dir, *, store=None):
+async def resources(data_dir, *, database: PostgresDatabase, store=None):
     yield SimpleNamespace(
-        store=store if store is not None else await asyncio.to_thread(Store, data_dir)
+        store=store if store is not None else await run_blocking(Store, data_dir, database=database)
     )

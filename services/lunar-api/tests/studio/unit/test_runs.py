@@ -5,18 +5,18 @@ import logging
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
 from lunar_api.common.execution_log import LOGGER_NAME
-from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.core.errors import ServiceError
 from lunar_api.studio.infrastructure.local_chat import LocalChatStore
-from lunar_api.studio.infrastructure.runs import MAX_SNAPSHOT_BYTES, RunStore, encoded
+from lunar_api.studio.infrastructure.runs import MAX_SNAPSHOT_BYTES, encoded
 from lunar_api.studio.services.chat.service import ChatService
 from lunar_api.studio.services.execution import StudioExecution
 from lunar_api.studio.services.gateway.provider import GatewayProvider
+from tests.database import RunStore, TestClient
+from tests.factories import studio_app as create_app
 from tests.studio.fakes import MemoryChatStore, StreamingModel
 
 CASES = json.loads((Path(__file__).parents[1] / "fixtures/provider-parity.json").read_text("utf-8"))
@@ -79,7 +79,7 @@ def assert_wire(snapshot):
 
 
 def test_sixty_four_map_steps_keep_full_event_prefix_and_bounded_schema(tmp_path):
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     identifier = store.begin_turn(BODY["documentId"], "summary-turn", chunk(1)["instruction"])
     for index in range(1, 65):
         request = chunk(index, 64)
@@ -112,7 +112,7 @@ def test_sixty_four_map_steps_keep_full_event_prefix_and_bounded_schema(tmp_path
 
 def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     identifier = store.begin_turn(BODY["documentId"], "turn", chunk(1)["instruction"])
     for index in range(1, 4):
         store.reserve(chunk(index, 3), "turn")
@@ -141,7 +141,7 @@ def test_failed_parent_is_sticky_and_restart_closes_late_running_steps(tmp_path,
 
 
 def test_complete_generation_and_revision_are_bound_and_forged_reduce_is_rejected(tmp_path):
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     store.reserve(chunk(1), "turn")
     store.finish("map-1", part(1))
     changed = chunk(2)
@@ -160,7 +160,7 @@ def test_complete_generation_and_revision_are_bound_and_forged_reduce_is_rejecte
 
 def test_request_idempotence_conflict_and_real_task_cancellation(tmp_path):
     async def scenario():
-        store = RunStore(tmp_path / "runs.sqlite3")
+        store = RunStore(tmp_path / "run-store")
         execution = StudioExecution(store)
         started, release = asyncio.Event(), asyncio.Event()
 
@@ -203,7 +203,7 @@ def test_request_idempotence_conflict_and_real_task_cancellation(tmp_path):
 
 @pytest.mark.parametrize("decision", ["accepted", "rejected", "obsolete"])
 def test_waiting_restart_and_core_failure_retry_keep_one_decision(tmp_path, decision):
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     chat = MemoryChatStore()
     model = StreamingModel(
         json.dumps(
@@ -261,19 +261,23 @@ def test_waiting_restart_and_core_failure_retry_keep_one_decision(tmp_path, deci
 
 
 def test_source_run_journal_no_longer_creates_a_delivery_outbox(tmp_path):
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     identifier, _ = store.reserve(BODY)
     store.finish(BODY["requestId"], {"kind": "message", "message": "Done"})
     assert RunStore(store.path).get(identifier)["status"] == "completed"
     with store.transaction() as db:
         assert (
-            db.execute("SELECT name FROM sqlite_master WHERE name='run_outbox'").fetchone() is None
+            db.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema=current_schema() AND table_name='run_outbox'"
+            ).fetchone()
+            is None
         )
 
 
 @pytest.mark.parametrize("outcome,status", [("stopped", "cancelled"), ("error", "failed")])
 def test_nonhuman_failure_invalidates_preview_without_faking_a_rejection(tmp_path, outcome, status):
-    store = RunStore(tmp_path / "runs.sqlite3")
+    store = RunStore(tmp_path / "run-store")
     identifier, _ = store.reserve(BODY, "turn")
     store.finish(BODY["requestId"], proposal(BODY))
     value = {"outcome": outcome}

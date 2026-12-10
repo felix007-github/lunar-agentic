@@ -13,7 +13,8 @@ from time import monotonic
 from unittest.mock import patch
 from uuid import uuid4
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from tests.database import checkpoint_target
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.services.agent import SearchAgent
@@ -46,7 +47,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.directory = self.root / str(uuid4())
         self.directory.mkdir(parents=True)
         self.addCleanup(self.cleanup_directory)
-        self.path = self.directory / 'checkpoints.sqlite3'
+        self.path = checkpoint_target(self.directory)
 
     def cleanup_directory(self):
         self.assertEqual(self.directory.resolve().parent, self.root.resolve())
@@ -145,7 +146,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await agent.snapshot('unknown-thread-in-existing-database'))
 
     async def test_input_checkpoint_before_step_zero_can_resume_unstarted_tools(self):
-        original_aput = AsyncSqliteSaver.aput
+        original_aput = AsyncPostgresSaver.aput
         task = task_for('ny-delivery')
         skill = scoped_skill()
 
@@ -165,7 +166,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
                     self.fail('The model must not run before the step zero checkpoint.')
 
                 first = SearchAgent(checkpoint_path=self.path)
-                with patch.object(AsyncSqliteSaver, 'aput', interrupted_put), patch.object(
+                with patch.object(AsyncPostgresSaver, 'aput', interrupted_put), patch.object(
                     LegalTools, 'execute_step', side_effect=AssertionError(
                         'No tool may run before the step zero checkpoint is committed.'
                     ),
@@ -268,6 +269,9 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
             import copy
             import sys
             from pathlib import Path
+            import os
+            from lunar_api.common.event_loop import run_async
+            from lunar_api.search.storage.checkpoints import PostgresCheckpointTarget
             from lunar_api.search.services.agent import SearchAgent
             from lunar_api.search.services.tools import BASE_SKILL, task_for
 
@@ -277,11 +281,11 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
                 async def blocked_model(_messages):
                     Path(sys.argv[2]).write_text('summary-node-entered', encoding='utf-8')
                     await asyncio.Event().wait()
-                await SearchAgent(checkpoint_path=Path(sys.argv[1])).execute(
+                await SearchAgent(checkpoint_path=PostgresCheckpointTarget(os.environ["TEST_DATABASE_URL"], sys.argv[1])).execute(
                     task_for('ny-delivery'), skill, blocked_model, run_id='killed-run',
                 )
 
-            asyncio.run(main())
+            run_async(main())
         ''')
         ready_path = self.directory / 'summary.ready'
         log_path = self.directory / 'worker.log'
@@ -289,7 +293,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
         # separately killable interpreter and an observable durable boundary.
         with log_path.open('wb') as output:
             process = subprocess.Popen(
-                [sys.executable, '-B', '-c', script, str(self.path), str(ready_path)],
+                [sys.executable, '-B', '-c', script, self.path.schema, str(ready_path)],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
             )

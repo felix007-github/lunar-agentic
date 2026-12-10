@@ -44,6 +44,31 @@ def fixture_service(name, code, directory, port=None):
 
 
 class PlanTests(unittest.TestCase):
+    def test_local_admin_is_only_defaulted_for_the_api_and_can_be_disabled(self):
+        def plan(arguments=(), inherited=None):
+            return {
+                item.name: item
+                for item in dev.build_services(
+                    dev.arguments(list(arguments)), inherited=inherited or {}
+                )
+            }
+
+        default = plan()
+        self.assertEqual(default["api"].env["AUTH_LOCAL_ADMIN"], "true")
+        self.assertNotIn("AUTH_LOCAL_ADMIN", default["web"].env)
+        self.assertNotIn("AUTH_LOCAL_ADMIN", default["tools"].env)
+        inherited = {"AUTH_LOCAL_ADMIN": "false"}
+        self.assertEqual(
+            plan(inherited=inherited)["api"].env["AUTH_LOCAL_ADMIN"], "false"
+        )
+        self.assertEqual(inherited, {"AUTH_LOCAL_ADMIN": "false"})
+        self.assertEqual(
+            plan(["--no-local-admin"])["api"].env["AUTH_LOCAL_ADMIN"], "false"
+        )
+        self.assertEqual(
+            plan(["--local-admin"], inherited)["api"].env["AUTH_LOCAL_ADMIN"], "true"
+        )
+
     def test_profiles_use_one_api_venv_and_preserve_tools_boundary(self):
         with tempfile.TemporaryDirectory(prefix="platform plan ") as directory:
             root = Path(directory)
@@ -512,6 +537,45 @@ class StartupOrderTests(unittest.TestCase):
         children, events = {}, []
         self.run_startup(["web"], children, events, lambda _service: True)
         self.assertEqual(events, [("start", "web"), ("stop", "web")])
+
+
+class LocalPostgresStartupTests(unittest.TestCase):
+    def test_no_local_state_or_remote_selection_never_starts_a_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            api = fixture_service("api", "pass", directory)
+            with patch.object(dev.subprocess, "run") as run:
+                dev.ensure_project_database([api], root)
+            run.assert_not_called()
+            state = root / "data/postgres/connection.json"
+            state.parent.mkdir(parents=True)
+            state.write_text("{}")
+            with patch.object(
+                dev.subprocess, "run", return_value=subprocess.CompletedProcess([], 3)
+            ) as run:
+                dev.ensure_project_database([api], root)
+            self.assertEqual(run.call_count, 1)
+
+    def test_selected_project_database_starts_before_application_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "data/postgres/connection.json"
+            state.parent.mkdir(parents=True)
+            state.write_text("{}")
+            api = fixture_service("api", "pass", directory)
+            with patch.object(
+                dev.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+            ) as run:
+                dev.ensure_project_database([api], root)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].args[0][0], api.argv[0])
+            self.assertEqual(
+                run.call_args_list[1].args[0][-2:],
+                [
+                    str(root / "scripts/postgres.py"),
+                    "start",
+                ],
+            )
 
 
 if __name__ == "__main__":

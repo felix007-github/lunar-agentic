@@ -1,10 +1,83 @@
 """Read-only document capabilities shared by the graph and transport adapters."""
 
 import copy
-import sqlite3
-from contextlib import closing
+import math
+import unicodedata
 
 from .errors import CatalogValidationError, DocumentNotFoundError
+
+SEARCH_ENGINE = {
+    "name": "In-memory BM25",
+    "version": 1,
+    "tokenizer": "unicode-letters-numbers-private-use",
+    "unicodeVersion": unicodedata.unidata_version,
+    "normalization": "lowercase-NFD-without-combining-marks",
+    "query": "whitespace-separated-literal-phrases-AND",
+    "k1": 1.2,
+    "b": 0.75,
+}
+
+
+def _tokens(text):
+    """Normalize complete words; punctuation separates words, never operators."""
+    result, current = [], []
+    for character in unicodedata.normalize("NFD", text.lower()):
+        category = unicodedata.category(character)
+        if category.startswith("M"):
+            continue
+        if category.startswith(("L", "N")) or category == "Co":
+            current.append(character)
+        elif current:
+            result.append("".join(current))
+            current.clear()
+    if current:
+        result.append("".join(current))
+    return tuple(result)
+
+
+def _phrase_frequency(words, phrase):
+    return sum(
+        words[index : index + len(phrase)] == phrase
+        for index in range(len(words) - len(phrase) + 1)
+    )
+
+
+def _rank(rows, query):
+    phrases = [_tokens(part) for part in query.split()]
+    if any(not phrase for phrase in phrases):
+        return []
+    corpus = [_tokens(row["topic"]) for row in rows]
+    average = sum(map(len, corpus)) / len(corpus) if corpus else 0
+    if not average:
+        return []
+    frequencies = [
+        [_phrase_frequency(words, phrase) for words in corpus] for phrase in phrases
+    ]
+    weights = [
+        max(
+            math.log(
+                (len(rows) - sum(value > 0 for value in counts) + 0.5)
+                / (sum(value > 0 for value in counts) + 0.5)
+            ),
+            1e-6,
+        )
+        for counts in frequencies
+    ]
+    ranked = []
+    for index, words in enumerate(corpus):
+        counts = [frequency[index] for frequency in frequencies]
+        if not all(counts):
+            continue
+        normalization = SEARCH_ENGINE["k1"] * (
+            1 - SEARCH_ENGINE["b"] + SEARCH_ENGINE["b"] * len(words) / average
+        )
+        score = sum(
+            weight * count * (SEARCH_ENGINE["k1"] + 1) / (count + normalization)
+            for weight, count in zip(weights, counts)
+        )
+        ranked.append((-score, index))
+    # Stable corpus order resolves ties without a database-generated row id.
+    return [rows[index] for _score, index in sorted(ranked)]
 
 
 def documents():
@@ -33,7 +106,7 @@ def documents():
 
 
 def literal_query(query):
-    """Interpret whitespace-separated keywords as literals, never FTS operators."""
+    """Describe the literal phrase AND expression actually evaluated by search."""
     if (
         not isinstance(query, str)
         or not query.strip()
@@ -49,7 +122,7 @@ class DocumentCatalog:
         self.rows = documents() if rows is None else rows
 
     def search(self, query, *, jurisdiction=None, year_from=0, limit=2):
-        expression = literal_query(query)
+        literal_query(query)
         if jurisdiction is not None and (
             not isinstance(jurisdiction, str)
             or not jurisdiction.strip()
@@ -60,25 +133,7 @@ class DocumentCatalog:
             raise CatalogValidationError("起始年份需为 0—2100 的整数。")
         if type(limit) is not int or not 1 <= limit <= 10:
             raise CatalogValidationError("资料数量需为 1—10 的整数。")
-        with closing(sqlite3.connect(":memory:")) as db:
-            db.execute(
-                "CREATE VIRTUAL TABLE docs USING fts5(doc_id UNINDEXED, content)"
-            )
-            db.executemany(
-                "INSERT INTO docs VALUES (?,?)",
-                [(row["id"], row["topic"]) for row in self.rows],
-            )
-            identifiers = [
-                row[0]
-                for row in db.execute(
-                    "SELECT doc_id FROM docs WHERE docs MATCH ? ORDER BY bm25(docs),rowid",
-                    (expression,),
-                )
-            ]
-        selected = [
-            next(row for row in self.rows if row["id"] == identifier)
-            for identifier in identifiers
-        ]
+        selected = _rank(self.rows, query)
         selected = [
             row
             for row in selected

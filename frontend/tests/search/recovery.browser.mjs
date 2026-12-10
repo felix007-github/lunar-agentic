@@ -43,10 +43,11 @@ const calls = () => existsSync(join(directory, 'calls.jsonl')) ? readFileSync(jo
 try {
   await startTools(launch, toolsPort);
   backend = await startBackend();
-  const runtime = (await fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion;
+  const runtime = (await backend.fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion;
   const frontend = launch(process.execPath, viteFixtureArgs('search-recovery'), app); await ready(ui, frontend);
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 30000 });
   const page = await browser.newPage(), errors = [], resumes = [];
+  await backend.authenticatePage(page);
   page.setDefaultTimeout(30000); await page.setViewport({ width: 1440, height: 1000 });
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/resume')) resumes.push({ method: request.method(), body: request.postData() }); });
@@ -60,10 +61,11 @@ try {
   await backend.close({ force: true }); // A hard process stop preserves checkpoints, unlike explicit HTTP cancellation.
   writeFileSync(join(directory, 'allow-summary'), 'continue');
   backend = await startBackend();
-  assert.equal((await fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion, runtime);
+  await backend.authenticatePage(page);
+  assert.equal((await backend.fetch(api + '/api/legal/state').then(response => response.json())).runtimeVersion, runtime);
   await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForSelector('[data-resume-request]');
   await page.waitForNetworkIdle({ idleTime: 200 });
-  const run = await fetch(api + '/api/legal/chat/requests/' + encodeURIComponent(requestId) + '/run').then(response => response.json());
+  const run = await backend.fetch(api + '/api/legal/chat/requests/' + encodeURIComponent(requestId) + '/run').then(response => response.json());
   assert.equal(run.status, 'interrupted'); assert.equal(run.resumable, true);
   assert.ok(run.completedSteps.includes('understand_question')); assert.ok(run.completedSteps.includes('open_documents'));
   assert.equal(await page.$eval('[data-saved-stage]', element => element.textContent), '已保存进度：' + run.stage.text);
@@ -108,7 +110,7 @@ try {
   failReadRefresh = false;
   assert.equal(resumes.length, 2); assert.ok(resumes.every(request => request.method === 'POST' && request.body === '{}'));
   assert.deepEqual(calls(), ['understand', 'summary', 'summary'], 'resume may redo uncommitted summary but never repeats completed understanding');
-  const chat = await fetch(api + '/api/legal/chat/requests/' + encodeURIComponent(requestId)).then(response => response.json());
+  const chat = await backend.fetch(api + '/api/legal/chat/requests/' + encodeURIComponent(requestId)).then(response => response.json());
   assert.equal(chat.messages.length, 2); assert.equal(chat.messages[1].requestId, requestId);
   assert.equal(chat.messages[1].run.status, 'complete');
   assert.equal(await page.$$('.message').then(elements => elements.length), 2);
@@ -136,5 +138,5 @@ try {
   throw error;
 } finally {
   if (browser) { await Promise.race([browser.close().catch(() => {}), delay(5000)]); browser.process()?.kill(); }
-  await backend?.close();await Promise.all(children.map(stop));
+  await backend?.cleanup();await Promise.all(children.map(stop));
 }

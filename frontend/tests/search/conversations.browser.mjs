@@ -50,13 +50,14 @@ try {
   const frontend = launch(process.execPath, viteFixtureArgs('conversation-actions'), app);
   await ready(ui, frontend);
   async function create() {
-    const response = await fetch(api + '/api/legal/conversations', { method: 'POST', headers: { Origin: ui } });
+    const response = await backend.fetch(api + '/api/legal/conversations', { method: 'POST', headers: { Origin: ui } });
     assert.equal(response.status, 200);
     return (await response.json()).id;
   }
   const first = await create(), second = await create(), third = await create();
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 30000 });
   const page = await browser.newPage(), errors = [];
+  await backend.authenticatePage(page);
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewport({ width: 1440, height: 1000 });
   const row = id => `[data-conversation="${id}"]`;
@@ -89,17 +90,18 @@ try {
     await page.keyboard.press('Backspace');
     if (value) await page.keyboard.type(value);
   }
-  const initialStorage = await page.evaluateOnNewDocument(id => {
-    localStorage.setItem('loop-legal-conversation', id);
-  }, first);
+  const preferencePrefix = `lunar-user:${backend.user.id}:`;
+  const initialStorage = await page.evaluateOnNewDocument((id, prefix) => {
+    localStorage.setItem(prefix + 'loop-legal-conversation', id);
+  }, first, preferencePrefix);
   await page.goto(ui + '/search', { waitUntil: 'domcontentloaded' });
   await loaded();
   await page.removeScriptToEvaluateOnNewDocument(initialStorage.identifier);
   assert.equal(new URL(page.url()).searchParams.get('conversation'), first);
-  assert.deepEqual(await page.evaluate(() => [
-    localStorage.getItem('assistant-conversation'),
-    localStorage.getItem('loop-legal-conversation'),
-  ]), [first, null], 'the remembered conversation migrates from its previous storage key');
+  assert.deepEqual(await page.evaluate(prefix => [
+    localStorage.getItem(prefix + 'assistant-conversation'),
+    localStorage.getItem(prefix + 'loop-legal-conversation'),
+  ], preferencePrefix), [first, null], 'the remembered conversation migrates within its account scope');
   await page.$eval(row(second), element => element.dispatchEvent(new MouseEvent('contextmenu', {
     bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1,
   })));
@@ -170,7 +172,7 @@ try {
   await page.click(row(second)); await loaded();
   await menu(second, 'delete'); await page.click('#conversation-dialog-submit'); await dialogClosed(); await loaded();
   assert.equal(new URL(page.url()).searchParams.get('conversation'), null);
-  assert.equal(await page.evaluate(() => localStorage.getItem('assistant-conversation')), null);
+  assert.equal(await page.evaluate(prefix => localStorage.getItem(prefix + 'assistant-conversation'), preferencePrefix), null);
   assert.ok(await page.$('.welcome'));
   assert.ok(await page.$(row(first)));
   await menu(first, 'delete'); await page.click('#conversation-dialog-submit'); await dialogClosed(); await loaded();
@@ -194,6 +196,6 @@ try {
   throw error;
 } finally {
   if (browser) { await Promise.race([browser.close().catch(() => {}), delay(5000)]); browser.process()?.kill(); }
-  await backend?.close();
+  await backend?.cleanup();
   await Promise.all(children.map(stopFixtureProcess));
 }

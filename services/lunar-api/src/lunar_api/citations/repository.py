@@ -1,43 +1,39 @@
 """Persist source HTML and automatically generated citation results."""
 
 import json
-import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.storage.database import PostgresDatabase
 
 
 def now():
     return datetime.now(UTC).isoformat()
 
 
-def document_table(schema):
-    if schema not in {"main", "citations"}:
-        raise ValueError("Invalid citation storage schema")
-    return schema + ".citation_documents"
-
-
 class CitationRepository:
-    def __init__(self, path: Path):
-        self.path = Path(path)
+    def __init__(self, database: PostgresDatabase):
+        self.database = database
+        with self.transaction():
+            pass
 
-    def detach_conversation(self, conversation_id, *, connection=None, schema="main"):
+    def _table(self):
+        return self.database.schema_name("citations") + ".citation_documents"
+
+    def detach_conversation(self, conversation_id, *, connection=None):
         """Keep uploaded documents available after their chat history is deleted."""
         with self.transaction(connection) as db:
-            for (raw,) in db.execute(f"SELECT data FROM {document_table(schema)}").fetchall():
+            for (raw,) in db.execute(f"SELECT data FROM {self._table()}").fetchall():
                 value = json.loads(raw)
                 if value.get("conversationId") == conversation_id:
                     value.update(conversationId=None, updatedAt=now())
-                    self.save(db, value, schema=schema)
+                    self.save(db, value)
 
-    @staticmethod
-    def ensure_schema(db, *, schema="main"):
+    def ensure_schema(self, db):
         db.execute(
-            f"CREATE TABLE IF NOT EXISTS {document_table(schema)}"
-            "(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
+            f"CREATE TABLE IF NOT EXISTS {self._table()}(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
         )
 
     @contextmanager
@@ -45,25 +41,20 @@ class CitationRepository:
         if connection is not None:
             yield connection
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+        with closing(self.database.connect("citations")) as db, db:
+            db.begin_write()
             self.ensure_schema(db)
-            db.execute("BEGIN IMMEDIATE")
             yield db
 
-    @staticmethod
-    def load(db, identifier, *, schema="main"):
-        row = db.execute(
-            f"SELECT data FROM {document_table(schema)} WHERE id=?", (identifier,)
-        ).fetchone()
+    def load(self, db, identifier):
+        row = db.execute(f"SELECT data FROM {self._table()} WHERE id=?", (identifier,)).fetchone()
         if not row:
             raise ServiceError(404, "引用标注文档不存在。")
         return json.loads(row[0])
 
-    @staticmethod
-    def save(db, value, *, schema="main"):
+    def save(self, db, value):
         db.execute(
-            f"INSERT INTO {document_table(schema)} VALUES (?,?) "
+            f"INSERT INTO {self._table()} VALUES (?,?) "
             "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             (value["id"], json.dumps(value, ensure_ascii=False, allow_nan=False)),
         )
@@ -78,10 +69,9 @@ class CitationRepository:
         instruction="",
         *,
         connection=None,
-        schema="main",
     ):
         with self.transaction(connection) as db:
-            if db.execute(f"SELECT COUNT(*) FROM {document_table(schema)}").fetchone()[0] >= 200:
+            if db.execute(f"SELECT COUNT(*) FROM {self._table()}").fetchone()[0] >= 200:
                 raise ServiceError(400, "当前最多保存 200 份标注文档。")
             value = {
                 "id": uuid4().hex,
@@ -100,7 +90,7 @@ class CitationRepository:
                 "progress": {"completed": 0, "total": 0},
                 "analysisMessage": "尚未识别引用。",
             }
-            self.save(db, value, schema=schema)
+            self.save(db, value)
             return value
 
     def get(self, identifier):
@@ -128,8 +118,6 @@ class CitationRepository:
             return value
 
     def interrupt_running(self):
-        if not self.path.exists():
-            return
         with self.transaction() as db:
             for row in db.execute("SELECT data FROM citation_documents").fetchall():
                 value = json.loads(row[0])
@@ -144,8 +132,6 @@ class CitationRepository:
 
     def finalize_legacy_results(self):
         """Make saved candidates downloadable without running a model again."""
-        if not self.path.exists():
-            return []
         changed = []
         with self.transaction() as db:
             for row in db.execute("SELECT data FROM citation_documents").fetchall():

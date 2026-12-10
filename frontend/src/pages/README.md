@@ -2,6 +2,8 @@
 
 `pages/` 只放路由入口与页面组合。路由声明在 `app/router/`，页面复用 `layouts/`、`components/`、`hooks/`、`services/` 和 `store/`，不在这里重新建立组件或网络访问子树。
 
+公开的登录／注册页面 `/login` 位于 `auth/LoginPage.tsx`；下表业务路由均在 `RequireAuth` 之下。会话加载或校验失败时显示登录状态界面，未登录时跳转到登录页，不先挂载业务页面。登录成功后只接受安全的同源站内返回路径；身份切换按用户 ID 重建业务路由内容。具体规则见[前端用户模块](../auth/README.md)。
+
 | 页面 | 路由 | 用途 |
 | --- | --- | --- |
 | `DocumentLibraryPage.tsx` | `/files-center` | 文件上传、审阅案例列表与分页 |

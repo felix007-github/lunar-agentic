@@ -23,7 +23,7 @@ try{
  await startTools(launch,toolsPort);
  backend=await startLunarApiFixture({mode:'stream',origin:ui,port:apiPort,dataDir:directory,toolsUrl:'http://127.0.0.1:'+toolsPort+'/mcp'});
  const frontend=launch(process.execPath,viteFixtureArgs('search-chat'),app);await ready(ui,frontend);
- browser=await puppeteer.launch({headless:true,protocolTimeout:30000});const page=await browser.newPage(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('BROWSER_ERROR',e.message);});page.setDefaultTimeout(30000);await page.setViewport({width:1440,height:1000});
+ browser=await puppeteer.launch({headless:true,protocolTimeout:30000});const page=await browser.newPage(),errors=[];await backend.authenticatePage(page);page.on('pageerror',e=>{errors.push(e.message);console.error('BROWSER_ERROR',e.message);});page.setDefaultTimeout(30000);await page.setViewport({width:1440,height:1000});
  page.on('requestfailed',request=>navigation.push({event:'requestfailed',url:request.url(),failure:request.failure()}));
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigation.push({event:'framenavigated',url:frame.url()});});
  page.on('response',response=>{if(response.request().isNavigationRequest())navigation.push({event:'response',url:response.url(),status:response.status(),headers:response.headers()});});
@@ -59,7 +59,7 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.assistant.complete').length===2);
  const cache=new URL('../../.cache/search/',import.meta.url);mkdirSync(cache,{recursive:true});await page.screenshot({path:fileURLToPath(new URL('search-desktop.png',cache)),fullPage:true,waitForFonts:false});
  const requestId=await page.$eval('[data-request-id]',node=>node.textContent);
- const historyResponse=await fetch(api+'/api/legal/chat/requests/'+encodeURIComponent(requestId));
+ const historyResponse=await backend.fetch(api+'/api/legal/chat/requests/'+encodeURIComponent(requestId));
  assert.equal(historyResponse.status,200);
  const history=await historyResponse.json();
  assert.equal(history.messages.find(message=>message.role==='assistant'&&message.requestId===requestId)?.status,'complete');
@@ -67,4 +67,4 @@ try{
  await page.setViewport({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.deepEqual(errors,[]);
  console.log('PASS: incremental preview before completion, disabled duplicate send, validated citations, persisted reload, failed stream cleanup and next turn recovery. No real AI calls.');
-}catch(error){console.error('NAVIGATION',JSON.stringify(navigation));for(const child of children)console.error('PROCESS',child.pid,child.exitCode,child.signalCode,child.logs());try{const response=await fetch(ui+'/search');console.error('HTTP_SEARCH',response.status,JSON.stringify([...response.headers]),(await response.text()).slice(0,180));}catch(diagnostic){console.error('HTTP_SEARCH_UNAVAILABLE',diagnostic.message);}if(browser){for(const page of await browser.pages()){console.error('PAGE',page.url(),await Promise.race([page.evaluate(()=>document.body.innerText.slice(0,2000)).catch(()=>''),delay(2000).then(()=>'diagnostic timed out')]));}}throw error;}finally{if(browser){await Promise.race([browser.close().catch(()=>{}),delay(5000)]);browser.process()?.kill();}await backend?.close();await Promise.all(children.map(stop));}
+}catch(error){console.error('NAVIGATION',JSON.stringify(navigation));for(const child of children)console.error('PROCESS',child.pid,child.exitCode,child.signalCode,child.logs());try{const response=await fetch(ui+'/search');console.error('HTTP_SEARCH',response.status,JSON.stringify([...response.headers]),(await response.text()).slice(0,180));}catch(diagnostic){console.error('HTTP_SEARCH_UNAVAILABLE',diagnostic.message);}if(browser){for(const page of await browser.pages()){console.error('PAGE',page.url(),await Promise.race([page.evaluate(()=>document.body.innerText.slice(0,2000)).catch(()=>''),delay(2000).then(()=>'diagnostic timed out')]));}}throw error;}finally{if(browser){await Promise.race([browser.close().catch(()=>{}),delay(5000)]);browser.process()?.kill();}await backend?.cleanup();await Promise.all(children.map(stop));}

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { createServer } from "vite";
+import { freeFixturePort } from "./lunar-api-fixture.mjs";
 import {
   startCoreFixture,
   startOrchestrator,
@@ -446,6 +447,7 @@ const core = await startCoreFixture(async (body, res) => {
   return;
 });
 let ai;
+const apiPort = await freeFixturePort();
 const vite = await createServer({
   cacheDir: fileURLToPath(new URL("../node_modules/.vite-e2e/ai-editor", import.meta.url)),
   configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
@@ -458,7 +460,8 @@ const vite = await createServer({
       JSON.stringify("/unused-retrieval"),
   },
   // This isolated harness uses Vite's actual URL, independent of the product's fixed port.
-  server: { host: "127.0.0.1", port: 0, strictPort: false },
+  server: { host: "127.0.0.1", port: 0, strictPort: false,
+    proxy: { "/api": { target: `http://127.0.0.1:${apiPort}`, changeOrigin: true } } },
 });
 let browser;
 
@@ -469,12 +472,13 @@ try {
     throw new Error("Vite did not expose a local URL.");
   }
 
-  ai = await startOrchestrator(core.url, new URL(pageUrl).origin);
+  ai = await startOrchestrator(core.url, new URL(pageUrl).origin, { port: apiPort });
   browser = await puppeteer.launch({
     headless: "shell",
     timeout: 120_000,
   });
   const page = await browser.newPage();
+  await ai.authenticatePage(page);
   await page.evaluateOnNewDocument((endpoint) => {
     window.e2eAiEndpoint = endpoint;
   }, ai.url + "/api/ai-editor/chat");
@@ -710,7 +714,7 @@ try {
 } finally {
   await browser?.close();
   await vite.close();
-  await ai?.close();
+  await ai?.cleanup();
   await core.close();
   core.check();
 }

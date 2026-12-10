@@ -2,16 +2,16 @@
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from lunar_api import config
-from lunar_api.app import create_app
 from lunar_api.config import Settings
+from tests.database import TestClient
+from tests.factories import create_app
 
 
 def settings(directory, **kwargs):
-    return Settings(data_dir=directory, environ={}, env_file=None, legacy=False, **kwargs)
+    return Settings(data_dir=directory, environ={}, env_file=None, **kwargs)
 
 
 def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
@@ -51,7 +51,14 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
             "evaluations/import",
         ):
             assert client.get("/api/rsi/" + path).status_code == 404
-            assert client.post("/api/rsi/" + path, json={}).status_code == 404
+            assert (
+                client.post(
+                    "/api/rsi/" + path,
+                    json={},
+                    headers={"Origin": "http://127.0.0.1:5100"},
+                ).status_code
+                == 404
+            )
         assert not hasattr(app.state, "loop")
         assert not (tmp_path / "loop").exists()
         assert app.state.studio.chat.store.store is app.state.documents.store
@@ -134,7 +141,6 @@ def test_scoped_configuration_and_private_data_override(tmp_path):
         data_dir=tmp_path / "data",
         env_file=env,
         environ={"SEARCH_AI_MODEL": "search-process"},
-        legacy=False,
     )
     assert [
         value.studio_config["AI_MODEL"],
@@ -153,24 +159,28 @@ def test_common_reference_and_process_role_overrides(tmp_path):
         data_dir=tmp_path,
         env_file=None,
         environ={"AI_ENV_FILE": str(reference), "SEARCH_AI_MODEL": "search"},
-        legacy=False,
     )
     assert value.studio_config["AI_MODEL"] == "reference"
     assert value.search_config["AI_MODEL"] == "search"
     assert "tenant-key-for-secret-redaction" not in repr(value)
 
 
-def test_existing_data_and_config_are_discovered_read_only(tmp_path, monkeypatch):
+def test_old_service_directories_and_configs_are_ignored_read_only(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "repository_root", lambda: tmp_path)
-    roots = {role: tmp_path / "services" / name for role, name in config.ROLES.items()}
+    roots = {
+        role: tmp_path / "services" / name
+        for role, name in zip(
+            config.ROLES, ("core-service", "orchestrator", "legal-search"), strict=True
+        )
+    }
     for role, directory in roots.items():
         (directory / ("data" if role in ("documents", "studio") else ".data")).mkdir(parents=True)
         (directory / ".env").write_text("AI_MODEL=" + role, encoding="utf-8")
     before = sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*"))
     value = Settings(env_file=None, environ={})
-    assert value.paths["documents"] == roots["documents"] / "data"
-    assert value.paths["search"] == roots["search"] / ".data"
-    assert value.search_config["AI_MODEL"] == "search"
+    assert value.paths["documents"] == tmp_path / "data/documents"
+    assert value.paths["search"] == tmp_path / "data/search"
+    assert "AI_MODEL" not in value.search_config
     assert before == sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*"))
 
 
@@ -212,7 +222,6 @@ def test_explicit_private_root_cannot_be_overridden_by_old_role_paths(tmp_path, 
         data_dir=None if use_environment else private,
         env_file=None,
         environ=environment,
-        legacy=False,
     )
     assert value.paths == {role: private / role for role in config.ROLES}
     with TestClient(create_app(value), base_url="http://127.0.0.1:8000") as client:
@@ -247,7 +256,9 @@ def test_resolved_role_settings_do_not_reload_ambient_model_configuration(tmp_pa
 
 def test_repository_data_root_is_preferred_after_complete_migration(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "repository_root", lambda: tmp_path)
-    for role, old_name in config.ROLES.items():
+    for role, old_name in zip(
+        config.ROLES, ("core-service", "orchestrator", "legal-search"), strict=True
+    ):
         (
             tmp_path
             / "services"
@@ -263,5 +274,8 @@ def test_repository_data_root_is_preferred_after_complete_migration(tmp_path, mo
 def test_installed_application_data_default_uses_its_working_project(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "repository_root", lambda: None)
     monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
-    value = Settings(env_file=None, environ={}, legacy=False)
+    value = Settings(
+        env_file=None,
+        environ={},
+    )
     assert value.data_dir == tmp_path / "data"

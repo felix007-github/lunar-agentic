@@ -1,19 +1,19 @@
 # Lunar API
 
-Lunar API 是项目两个后端服务中的业务服务，采用模块化单体：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。documents、studio、search、citations 四个业务模块在同一进程内协作，引用标注沿用 Search 的配置和数据根。
+Lunar API 是项目两个后端服务中的业务服务，采用模块化单体：一个生产入口 `lunar_api.app:create_app`、端口 **8000**、Python 命名空间、一份 uv 环境和锁文件。documents、studio、search、citations 四个业务模块在同一进程内协作，引用标注沿用 Search 的模型配置。
 
 另一后端服务是独立 [MCP Tools](../tools/README.md)，默认端口 **4322**；[Lunar Gateway](../lunar-gateway/README.md) 是进程内模型传输库，无独立进程或端口。当前划分保持不变，依据见[架构说明](../../docs/ARCHITECTURE.md)。
 
 ## 启动
 
-先在仓库根目录运行 `uv run --locked scripts/setup.py`，然后选择统一启动器或单独后端：
+先在仓库根目录运行 `uv run --locked scripts/setup.py`，完成下文的 PostgreSQL 初始化与配置，再选择统一启动器或单独后端：
 
 ```powershell
 uv run lunar-dev
 uv run --directory services/lunar-api lunar-api
 ```
 
-两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`；`GET /health` 返回应用状态及业务模块列表，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5100`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。
+两个命令是不同启动方式，不需同时运行。业务 CLI 默认 `127.0.0.1:8000` 且关闭 reload，支持 `--port`、`--data-dir`、`--reload/--no-reload`。Swagger 为 `/docs`，需登录；公开的 `GET /health` 返回应用状态及业务模块列表，不调用模型、Tools 或创建任务。前端默认 `http://127.0.0.1:5100`，未登录先进入 `/login`；搜索能力需另启 Tools，默认 `http://127.0.0.1:4322/mcp`。
 
 默认开发组合关闭后端自动重载，修改 Python 源码后应重启开发启动器；启动器检测到任一子进程退出时会清理整组自有进程。单独运行 API 时可使用 `--reload`，或停止后重新启动该 API 进程。
 
@@ -24,15 +24,34 @@ uv run --directory services/lunar-api lunar-api
 | [documents](src/lunar_api/documents/README.md) | 文件、审阅案例、HTML 与聊天存储 | `/api/files`、`/api/review-cases` |
 | [studio](src/lunar_api/studio/README.md) | 文档 Agent、提案、摘要、人工处理、检索与 Run | `/api/ai-editor` |
 | [search](src/lunar_api/search/README.md) | 法律搜索会话、skill、LangGraph 和恢复 | `/api/legal` |
-| [citations](src/lunar_api/citations/README.md) | HTML 引用识别、自动标注和结果导出，复用 Search 配置 | `/api/citations` |
+| [citations](src/lunar_api/citations/README.md) | HTML 引用识别、自动标注和结果导出，复用 Search 模型配置 | `/api/citations` |
+| [auth](src/lunar_api/auth/README.md)（公共能力） | 注册、登录、会话、改密及管理员账号管理 | `/api/auth` |
 
-业务路由直接注册到同一个应用。Studio 使用本地 ChatStore，Search 保存会话上下文和已确认的用户要求。模块通过接口访问各自的存储。生产启动使用根 CLI，模块 `create_app` 工厂用于隔离测试。
+生产根应用注册认证路由和业务路由描述，由认证中间件先验证登录，再将业务请求分派给相应用户的业务应用；不会直接用根应用中的全局业务存储处理请求。用户级应用仍在同一进程，Studio 使用本地 ChatStore，Search 保存会话上下文和已确认的用户要求，各模块通过接口访问该用户的存储。生产启动使用根 CLI，必须配置 PostgreSQL；内部 `create_user_app` 和模块 `create_app` 工厂不含完整生产认证边界，仅供装配或隔离测试，不能作为对外部署入口。
 
-根 `app.py` 负责跨模块依赖装配，`src/lunar_api/api/routes.py` 统一注册路由。Documents、Studio、Search 和 Citations 的 HTTP 接口分别位于 `src/lunar_api/api/` 下对应的子目录。Documents、Studio 和 Search 通过各自的 `module.py` 提供运行资源，Search 的业务流程与执行身份分别由 `search/services/` 和 `search/runtime.py` 维护。
+根 `app.py` 负责公共认证及用户级跨模块依赖装配，`tenancy.py` 管理用户应用和生命周期，`src/lunar_api/api/routes.py` 统一注册业务路由。认证及四个业务模块的 HTTP 接口分别位于 `src/lunar_api/api/` 下对应的子目录。Documents、Studio 和 Search 通过各自的 `module.py` 提供运行资源，Search 的业务流程与执行身份分别由 `search/services/` 和 `search/runtime.py` 维护。
+
+## 用户与登录
+
+支持自行注册、登录、退出及修改密码。本地 `uv run lunar-dev` 默认在尚无任何账号时初始化 `admin` / `Abc123`，原子认领现有工作区；已有任何账号时不新增、不重置密码或启用状态。可用 `--no-local-admin` 关闭启动器的初始化。API 的 `AUTH_LOCAL_ADMIN` 默认 `false`，直接启动 API 默认不创建账号；未启用初始化时，空库首个注册账号成为管理员。之后注册的账号为普通用户，工作区初始为空。
+
+注册、管理员创建账号及改密的密码仍需 10—128 个字符；六位密码仅为本地初始化例外，保存为 Argon2id 哈希，登录仍使用正常认证。初始化发生在 API 启动生命周期内，不创建登录会话，也不跳过权限检查。开关优先级和并发规则见 [Auth 本地默认管理员](src/lunar_api/auth/README.md#本地默认管理员)。
+
+业务入口、SSE、文件下载和 API 文档都需要有效登录。公开例外是 `/health`、注册状态查询、注册、登录和退出；CORS 预检不执行业务访问。所有非 GET/HEAD 的 API 请求（预检除外）都要求配置允许的准确 `Origin`，包括公开认证写接口。受保护入口的无效会话返回 401，普通用户访问管理员接口返回 403。
+
+服务端根据会话中的用户身份选择业务资源，不接受客户端指定 schema、文件目录或数据所有者。首个账号保留现有 PostgreSQL 前缀、文件根和 Qdrant collection；后续账号使用服务端分配的业务前缀、`data/users/<32 位十六进制用户 ID>/documents/files/` 和独立的可选 Qdrant collection。这是同库、同应用连接身份下的应用层命名空间隔离，不是 PostgreSQL RLS 或每用户独立数据库账号；其他用户资源在当前工作区不存在，读取、修改、删除和下载按相应接口返回 404。管理员可以创建、停用和管理账号，但不能通过业务 API 阅读其他用户的数据。停用或角色变更会撤销对应账号全部会话，重新启用不恢复旧会话；不能停用当前账号或移除最后一位启用的管理员。
+
+密码使用 Argon2id 加盐哈希。浏览器只持有 HttpOnly、SameSite=Lax、Path=/ 的不透明 `lunar_session` Cookie，数据库保存令牌摘要；会话有效期由 `AUTH_SESSION_HOURS` 配置，默认 `12` 小时，范围 1—168 小时，访问不自动续期。每个账号最多保留 10 个会话。退出只撤销当前会话；修改密码验证当前密码后保留当前会话、撤销其他会话，不延长有效期。认证中间件处理的 API 响应禁止缓存；前端不在 localStorage 中保存登录令牌，退出或身份变化后清除旧请求与界面状态，并阻止迟到的文件列表回写。
+
+当前监听与 Host/Origin 校验限定本机 HTTP 地址，`AUTH_COOKIE_SECURE=false` 对应本地开发。HTTPS 场景应为 `true`，但该标志只控制 Cookie，不能单独启用 HTTPS 或远程部署；还需配套设计 Origin、Host 和代理信任边界，见 [Auth 配置与边界](src/lunar_api/auth/README.md#会话与隔离)。
+
+账号管理和改密在认证事务中复验当前令牌、操作者身份和数据库权限，创建账号及改密会在耗时密码工作后再检查。业务请求在用户应用初始化后、进入业务处理前再次认证。会话撤销在后续请求和这些复验点生效，不自动停止已开始的 SSE 或所有后台任务。用户应用按需初始化并缓存到进程退出；初始化失败、取消或与关闭竞争时清理未接管资源，同步初始化等待工作线程结束后才释放资源。原工作区复用主连接池，后续用户各有最多 4 条连接的私有池，连接预算随活跃用户累加，详见 [Auth 运行边界](src/lunar_api/auth/README.md#会话与隔离)。
+
+认证与权限 API 统一为 `/api/auth/*`，详见 [Auth 模块](src/lunar_api/auth/README.md)。认证和每个用户的业务资源仍在同一个 API 进程内，不增加服务；`SEARCH_MODEL_CONCURRENCY` 仍是全平台 Search/Citations 共用的模型容量，而非按用户放大。
 
 ## 配置与数据
 
-统一入口是本项目 `.env`，模板见 [.env.example](.env.example)。新安装可参考模板创建配置；已有本地文件请按需编辑。模板的模型字段为空，`STUDIO_AI_PROVIDER=none`，可以启动服务和读取历史，但尚不能执行模型任务。启用 Studio 时需设置 `gateway` 并提供非空端点、租户密钥和模型；Search/Citations 根据端点和模型配置判断是否可调用。
+统一入口是本项目 `.env`，模板见 [.env.example](.env.example)。新安装可参考模板创建配置；已有本地文件请按需编辑。模板的 `DATABASE_URL` 留空，完成数据库初始化与配置后才能启动正式 API。模型字段为空、`STUDIO_AI_PROVIDER=none` 时仍可读取历史，但尚不能执行模型任务。启用 Studio 时需设置 `gateway` 并提供非空端点、租户密钥和模型；Search/Citations 根据端点和模型配置判断是否可调用。
 
 公共 `AI_GATEWAY_ENDPOINT`、`AI_GATEWAY_TENANT_KEY`、`AI_MODEL` 提供默认值，`STUDIO_`、`SEARCH_` 前缀覆盖对应角色。下面是需替换占位值的模型配置示例：
 
@@ -50,45 +69,76 @@ STUDIO_AI_PROVIDER=gateway
 
 进程环境覆盖文件配置；每层的角色前缀值覆盖同层公共值，显式构造参数覆盖对应配置。`AI_ENV_FILE` 的文件内相对引用以声明文件所在目录解析，环境变量中该路径相对当前工作目录解析；每条引用链包含入口文件在内最多四个文件，拒绝循环引用。
 
-源码 checkout 默认使用仓库根 `data/`，整个目录由 Git 忽略。业务数据按模块保存：
+正式 API 与当前业务文件清理命令必须设置 PostgreSQL `DATABASE_URL`，默认 `DATABASE_SCHEMA_PREFIX=lunar`。根应用管理全局账号与原工作区的主连接池，用户应用管理器另行创建和关闭后续用户的私有池，各模块仓储使用所属用户的 schema；运行、维护和数据库测试均只使用 PostgreSQL，缺少配置、连接或初始化失败都会报错。以下为连接格式示意，密码以本地生成配置为准，不应将实际凭据写入文档或 Git：
+
+```dotenv
+DATABASE_URL=postgresql://lunar:<password>@127.0.0.1:55432/lunar_agentic
+DATABASE_SCHEMA_PREFIX=lunar
+```
+
+| PostgreSQL schema | 所有者与内容 |
+| --- | --- |
+| `lunar_documents` | Documents：文件元数据、审阅案例、文档聊天 |
+| `lunar_studio` | Studio：Run 快照、幂等请求缓存 |
+| `lunar_retrieval` | Studio：Embedding 缓存与索引发布记录 |
+| `lunar_search` | Search：skill、会话、执行与恢复元数据 |
+| `lunar_citations` | Citations：上传 HTML、归属、自动标注结果与识别进度 |
+| `lunar_checkpoints` | Search：LangGraph 检查点与待完成写入 |
+| `lunar_auth` | 全局账号、密码哈希与会话令牌摘要 |
+| `lunar_metadata` | 原工作区的文件根绑定与历史迁移验证记录 |
+
+表中的 `lunar` 为默认全局前缀，也对应首个账号的原工作区。后续用户的业务表、文件根绑定和检查点使用服务端分配的 `user_<24 位十六进制>_<模块名>` schema，账号与会话仍保存在全局 `lunar_auth`。各 schema 位于同一个数据库，前端不会获得内部存储前缀；更改管理员角色不会切换业务数据归属。`storage/database.py` 适配连接、绑定参数、行读取与事务；建表和业务 SQL 仍由所属仓储管理。
+
+源码 checkout 的默认文件根仍是 Git 忽略的 `data/`。上传的 PDF/HTML 保留在 `documents/files/`；本地集群、凭据和备份同样不提交：
 
 ```text
 data/
-├── documents/  lunar-agent.db、files/
-├── studio/     runs.sqlite3、可选 retrieval.db
-└── search/     search.sqlite3、checkpoints.sqlite3、citations.sqlite3
+├── postgres/   cluster/、connection.json、postgres.log（项目独立实例）
+├── documents/  files/（原工作区按内容哈希保存的 PDF/HTML）
+├── users/      <用户 ID>/documents/files/（后续用户的独立文件根）
+└── backups/    已验证的旧数据快照、迁移报告与退役工具归档
 ```
 
-显式 `DATA_DIR` 或 CLI `--data-dir` 强制使用所选根下的三个子目录，角色路径和旧配置不能覆盖该隔离根。相对值以 API 项目目录 `services/lunar-api` 解析，而非仓库根或启动命令的工作目录；模板 `DATA_DIR=../../data` 因此指向仓库根 `data/`。启动器 `--data-root` 要求绝对路径，并将其传入 `DATA_DIR`。
+显式 `DATA_DIR` 或 CLI `--data-dir` 选择本地文件根，角色路径不能覆盖它。相对值以 API 项目目录 `services/lunar-api` 解析，而非仓库根或启动命令的工作目录；模板 `DATA_DIR=../../data` 因此指向仓库根 `data/`。启动器 `--data-root` 要求绝对路径，并将其传入 `DATA_DIR`。这些选项不改变数据库目标，已迁移数据库会校验绑定的 Documents 文件根；测试或演示需准备独立数据库或 schema 前缀及对应的文件根，不能只改路径后对现有 PostgreSQL 执行操作或清理。
 
-未提供显式总根时，仍可用 `DOCUMENTS_DATA_DIR`、`STUDIO_DATA_DIR`、`SEARCH_DATA_DIR` 单独指定模块位置。其余模块只有在统一根三个子目录全部存在后才优先使用统一根；目录尚不完整时，Settings 可发现旧三个业务目录的配置和已有数据，作为迁移前兜底，避免部分迁移覆盖旧数据的选择。兼容发现本身不复制或删除文件。已安装包找不到源码仓库时，默认使用当前项目目录（即该场景的工作目录）下的 `data/`。
+### 项目独立 PostgreSQL
 
-### 集中已有数据
-
-以下命令供仍有旧布局、尚未集中数据的工作副本使用。不带 `--apply` 仅输出计划；执行迁移前先停止正在读写业务数据的 API：
+Windows 本地运行文件位于 Git 忽略的 `.runtime/postgresql/`，使用校验过的 PostgreSQL 18.7 二进制；集群、随机生成的连接凭据和日志位于 `data/postgres/`。默认地址为 `127.0.0.1:55432`，应用角色为 `lunar`，不安装 Windows 服务、不绑定外网。以下命令均从仓库根目录执行：
 
 ```powershell
-uv run --directory services/lunar-api python -m lunar_api.migrate_data --include-archives
-uv run --directory services/lunar-api python -m lunar_api.migrate_data --apply --include-archives
+uv run scripts/postgres.py install
+uv run scripts/postgres.py init
+uv run scripts/postgres.py status
+uv run scripts/postgres.py start
+uv run scripts/postgres.py stop
 ```
 
-默认目标为上述统一数据根，`--target` 可选择其他目标。迁移器拒绝覆盖或合并已有非空目标；若当前三个来源已与目标对应，则返回 `already-configured`，不再复制或切换配置。执行时保留旧源，复制与校验完成后才更新本机 `services/lunar-api/.env` 的 `DATA_DIR`；使用默认目标时为 `../../data`，自定义目标写入对应的相对或绝对路径。
+`init` 初始化本地集群、角色、业务库 `lunar_agentic` 和独立测试库 `lunar_agentic_test`，生成 `connection.json`，并启动数据库；它不切换 API 的存储配置。统一启动器在将启动 API 且 `DATABASE_URL` 与本项目记录的本机地址、端口、数据库匹配时自动执行 `start`；`--check` 不启动数据库，远程或其他 PostgreSQL 实例不由它启停。它不会自动安装 PG，也不将数据库纳入应用子进程生命周期，Ctrl+C 保留数据库；单独运行 API 时仍需自行确保数据库已就绪。其他平台使用已有 PostgreSQL，直接配置服务端连接地址。
 
-更新已有 `.env` 前会先保存 `.env.before-data-migration-<UTC 时间>` 原文备份；数据压缩备份需另行制作。迁移器不删除源目录；启动器和普通 API 启动也不会自动执行迁移或清理。
+### 初始化与备份
 
-`--include-archives` 将独有的搜索演示数据保留到 `data/demos/from-review/search`。纯测试缓存不迁移。新测试和新演示可使用显式隔离的数据根。
+新工作副本使用项目独立实例时，从仓库根目录执行：
 
-本机业务数据已集中到根 `data/`。原始数据和当时的本地配置另行压缩保存在 `data/backups/legacy-layout-56002d743e1b43849fc883547ab6355e.zip`，已逐项完成 SHA/CRC 校验。随后单独清理了旧业务服务目录（含旧 `.env`、虚拟环境、缓存和重复数据）和已归档的 API `.env.before-data-migration-*` 副本。
+```powershell
+uv run scripts/postgres.py install
+uv run scripts/postgres.py init
+uv run scripts/postgres.py configure
+uv run lunar-dev
+```
 
-统一 API `.env` 保留现有模型配置，并使用 `DATA_DIR=../../data`；日常启动无需旧服务 `.env`。压缩包包含本地配置，随整个 `data/` 保持 Git 忽略。
+`configure` 为本项目实例写入服务端连接配置；已有迁移状态会继续核对数据库内的验证记录，无迁移状态时只接受空业务库。API 使用配置的 schema 初始化业务表。已有数据库及其 Documents 文件目录必须保持配对，不能只修改 `DATA_DIR` 搬迁文件根。
 
-本地 `.env`、根 `data/`、数据库、内容文件与缓存均不提交。旧业务服务目录不再提供独立项目或 CLI。当前只支持单实例操作同一份数据，多 uvicorn worker 无法共享现有内存锁和任务调度。
+本机已有业务数据和 LangGraph 检查点已迁移到 PostgreSQL，业务 ID、聊天顺序与文件内容保持。运行目录中的旧数据库文件已清理；源快照、文件备份和校验报告继续保存在 `data/backups/postgres-*`，此前的旧布局压缩备份同样保留。
+
+SQLite 存储分支、测试适配及 `migrate_data` / `migrate_postgres` 导入命令已从当前项目退役，旧工具代码另存为 `data/backups/retired-sqlite-code-*.zip`。这些归档不参与启动、安装或测试，不应把旧库重新作为运行存储。
+
+配置只读取统一 API `.env`、进程环境及显式参数，不再发现已删除的旧服务目录或旧数据库位置。本地 `.env`、根 `data/`、内容文件和缓存均不提交。当前只支持单实例操作同一份数据，多 uvicorn worker 无法共享现有内存锁和任务调度。
 
 ## 执行语义
 
-跨模块会话操作由 `src/lunar_api/conversation_service.py` 统一编排。上传 HTML 并关联会话、从文件建立会话、删除会话并解除文件关联，都使用同一个 SQLite 附加数据库事务；失败时两份存储一起回滚。模块仓储继续维护各自的数据表，服务划分和数据文件位置保持不变。该事务要求磁盘数据库及默认回滚日志模式，检测到 WAL 等不支持跨文件原子提交的模式时会在业务写入前拒绝操作。
+跨模块会话操作由 `src/lunar_api/conversation_service.py` 统一编排。上传 HTML 并关联会话、从文件建立会话、删除会话并解除文件关联，在 PostgreSQL 中共享同一个连接和事务，跨 Search/Citations schema 一起提交或回滚；模块仓储继续维护各自的数据表。写事务通过数据库事务锁保留原有读改写边界，Search 与 Citations 使用同一个锁域。跨模块提交、回滚和并发回归直接验证 PostgreSQL，已移除原附加数据库适配器。
 
-根应用创建该协调器和共享会话锁，再注入 Search 与 Citations 所需的接口。Search 附件问答仅依赖 `DocumentReader` 契约；Citations 的只读适配器负责文件归属检查、存储读取与 HTML 解析，返回不可变文本快照。解析实现指纹也参与 Search 执行身份，避免实现变化后继续不兼容的旧进度。
+每个用户业务应用创建自己的协调器和会话锁，再注入该用户的 Search 与 Citations。跨模块事务只涉及同一用户的 schema。Search 附件问答仅依赖 `DocumentReader` 契约；Citations 的只读适配器负责文件归属检查、存储读取与 HTML 解析，返回不可变文本快照。解析实现指纹也参与 Search 执行身份，避免实现变化后继续不兼容的旧进度。
 
 法律对话页面上传 HTML 后由前端显式调用分析接口，实现自动标注；上传 API 本身只保存初始文档，不创建后台分析任务。删除法律会话会清理业务库中的消息、执行和恢复元数据并解除文件关联，已上传 HTML 和独立的 LangGraph checkpoint 数据保留。
 
@@ -98,16 +148,16 @@ Search 使用会话级锁：同一会话的发送、恢复、重命名、删除�
 
 通用错误、JSON/SSE 协议、请求体限制、并发控制和线程卸载位于 `common/`。Search、Citations 和 Studio 文档聊天适配器复用 `run_blocking`，卸载这些链路中的同步存储操作；Search/Citations 的 HTML 解析也在线程中执行，普通同步路由由 FastAPI 线程池处理。Studio Run 日志仍有同步存储调用。源码、测试与浏览器夹具直接导入公共实现，HTTP 响应格式不变。
 
-Studio 的 `agent-run/v1` 日志记录并行摘要分块、提案和人工处理；接受表示编辑器已应用，保存 HTML 是独立动作。服务重启将未完成 Studio Run 标记中断；当前不提供浏览器工作流 checkpoint 续跑。
+Studio 的 `agent-run/v1` 日志记录并行摘要分块、提案和人工处理；接受表示编辑器已应用，保存 HTML 是独立动作。重启后各用户的业务应用在首次初始化时处理其未完成 Studio Run 并标记中断；当前不提供浏览器工作流 checkpoint 续跑。
 
-Search 的已准备聊天搜索使用 SQLite LangGraph checkpoint，可显式恢复。模型或 Tools 身份不兼容时拒绝沿用旧进度。
+Search 的已准备聊天搜索使用官方 PostgreSQL `AsyncPostgresSaver` checkpoint，可显式恢复，保留受限序列化配置且不启用 pickle 回退。检查点运行和恢复测试均使用 PostgreSQL，已移除 SQLite Saver 与相应依赖。模型或 Tools 身份不兼容时仍拒绝沿用旧进度，迁移不伪造历史执行身份。
 
 Studio 与 Search 的执行结果、历史和恢复状态写入业务存储。排障可按 `requestId` 或 `runId` 查询[结构化执行日志](../../docs/development/services.md#执行日志)。
 
 ## 验证与构建
 
 ```powershell
-uv run --directory services/lunar-api pytest -q
+uv run scripts/postgres.py test
 uv run --directory services/lunar-api ruff check .
 uv run --directory services/lunar-api ruff format --check .
 uv run --directory services/lunar-api python scripts/sync_public_contracts.py --check
@@ -115,6 +165,12 @@ uv build --project services/lunar-api
 ```
 
 业务测试按 `tests/documents`、`tests/studio`、`tests/search`、`tests/citations` 分组，跨模块事务、并发与平台入口测试位于 `tests/` 根层，使用 importlib 收集避免重名冲突。模型测试使用替身，MCP 测试使用隔离的真实 Tools 进程。实际模型 smoke 需单独显式执行，会产生模型调用。
+
+项目本地全量验证优先使用 `uv run scripts/postgres.py test`：它设置 `TEST_DATABASE_URL` 到独立的 `lunar_agentic_test`，同时为子进程清空业务 `DATABASE_URL`，再运行 API 全量 pytest。数据库测试创建随机 schema 前缀，并只清理自己的 schema，不清空业务库。运行时不再提供本地数据库文件作为测试替代。手动运行测试子集时也应保持这两个环境变量的隔离边界。
+
+pre-commit 的 API 测试使用同一完整 PG 入口，不以未配置测试连接而跳过 PG 用例作为提交验证。运行前准备本地实例：首次 `install`、`init`，已有状态由测试命令按需 `start`。单独运行测试子集也必须使用隔离测试连接，不能代替完整提交检查。
+
+连接、绑定、提交/回滚与跨模块事务测试位于 `tests/test_postgres_database.py`，Studio 的 PG 合同测试位于 `tests/studio/unit/test_postgres_storage.py`。数据库迁移不意味着应用已支持多实例，现有内存会话锁和任务生命周期仍要求单个 API 实例。
 
 公共编辑 Schema 维护入口为[契约目录](../../contracts/lunar-ai-edit-v1/README.md)，包内副本位于 `studio/schemas/contracts`；运行时只读包内资源，不依赖仓库相对路径。wheel/sdist 包含模块资源，发行安装需同时提供声明版本的 `lunar-gateway` 包。
 

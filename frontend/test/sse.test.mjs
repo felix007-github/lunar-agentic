@@ -11,8 +11,9 @@ const vite = await createServer({
   server: { middlewareMode: true, ws: false },
 });
 const { requestSse, readServerSentEvents } = await vite.ssrLoadModule('/src/utils/sse.ts');
+const { cancelSessionRequests } = await vite.ssrLoadModule('/src/services/authenticated-fetch.mjs');
 const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
+afterEach(() => { cancelSessionRequests(); globalThis.fetch = originalFetch; });
 after(() => vite.close());
 
 async function collect(events) {
@@ -23,13 +24,15 @@ async function collect(events) {
 
 test('shared SSE utility supports POST, custom headers, credentials and arbitrary event data', async () => {
   const controller = new AbortController();
+  let sentSignal;
   const headers = new Headers({ 'Content-Type': 'text/plain', 'X-Task': 'task-1' });
   globalThis.fetch = async (url, init) => {
     assert.equal(url, '/api/jobs/stream');
     assert.equal(init.method, 'POST');
     assert.equal(init.body, 'start job');
     assert.equal(init.credentials, 'include');
-    assert.equal(init.signal, controller.signal);
+    sentSignal = init.signal;
+    assert.equal(sentSignal.aborted, false);
     assert.equal(init.headers.get('Accept'), 'text/event-stream');
     assert.equal(init.headers.get('X-Task'), 'task-1');
     assert.equal(init.headers.get('Content-Type'), 'text/plain');
@@ -41,6 +44,8 @@ test('shared SSE utility supports POST, custom headers, credentials and arbitrar
   assert.equal(headers.has('Accept'), false, 'Caller headers must not be mutated');
   assert.equal(response.bodyUsed, false, 'Opening the request must not buffer the response');
   assert.deepEqual(await collect(events), [{ event: 'job-status', data: 'finished' }]);
+  controller.abort();
+  assert.equal(sentSignal.aborted, true, 'Caller cancellation must remain connected');
 });
 
 test('shared SSE parser decodes split UTF-8 and CR/LF/CRLF without business-specific JSON parsing', async () => {
@@ -99,7 +104,7 @@ test('Request input preserves headers and aborts a stalled reader using its inhe
   globalThis.fetch = async (request, init) => {
     assert.equal(request, input);
     assert.equal(init.headers.get('X-Task'), 'task-2');
-    assert.equal(init.signal, input.signal);
+    assert.equal(init.signal.aborted, false);
     return response;
   };
   const { events } = await requestSse(input);
@@ -107,6 +112,24 @@ test('Request input preserves headers and aborts a stalled reader using its inhe
   await started;
   controller.abort();
   await assert.rejects(pending, (error) => error.name === 'AbortError');
+  assert.equal(cancelled, true);
+  assert.equal(response.body.locked, false);
+});
+
+test('changing account cancels a stalled SSE reader without waiting for another network chunk', async () => {
+  let ready;
+  const started = new Promise(resolve => { ready = resolve; });
+  let cancelled = false;
+  const response = new Response(new ReadableStream({
+    pull() { ready(); },
+    cancel() { cancelled = true; },
+  }), { headers: { 'Content-Type': 'text/event-stream' } });
+  globalThis.fetch = async () => response;
+  const { events } = await requestSse('/api/jobs/stream');
+  const pending = collect(events);
+  await started;
+  cancelSessionRequests();
+  await assert.rejects(pending, error => error.name === 'AbortError');
   assert.equal(cancelled, true);
   assert.equal(response.body.locked, false);
 });

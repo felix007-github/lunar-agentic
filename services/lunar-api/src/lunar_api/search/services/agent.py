@@ -1,18 +1,20 @@
 """Search application entry point shared by chat and fixed tasks."""
 
 import copy
-from pathlib import Path
 from uuid import uuid4
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.infrastructure.tools_client import ToolsClient
 from lunar_api.search.services.graph import SearchContext, build_workflow, execution_info
 from lunar_api.search.services.tools import LegalTools, summary_markdown, validate_skill
-from lunar_api.search.storage.checkpoints import open_checkpoints
+from lunar_api.search.storage.checkpoints import (
+    PostgresCheckpointTarget, checkpoint_backend, checkpoints_available, open_checkpoints,
+)
 
 
 class SearchAgent:
-    def __init__(self, checkpoint_path: Path | None = None, tools_client=None):
+    def __init__(self, checkpoint_path: PostgresCheckpointTarget | None = None, tools_client=None):
+        checkpoint_backend(checkpoint_path)
         self.tools_client = tools_client or ToolsClient()
         self.workflow = build_workflow()
         self.checkpoint_path = checkpoint_path
@@ -22,7 +24,7 @@ class SearchAgent:
         return execution_info()
 
     async def snapshot(self, run_id):
-        if self.checkpoint_path is None or not self.checkpoint_path.exists():
+        if not checkpoints_available(self.checkpoint_path):
             return None
         async with open_checkpoints(self.checkpoint_path) as saver:
             config = self.config(run_id)
@@ -45,7 +47,7 @@ class SearchAgent:
         return result
 
     async def can_resume_initial(self, run_id, task, skill, manifest=None):
-        if self.checkpoint_path is None or not self.checkpoint_path.exists():
+        if not checkpoints_available(self.checkpoint_path):
             return False
         async with open_checkpoints(self.checkpoint_path) as saver:
             existing = await saver.aget_tuple(self.config(run_id))

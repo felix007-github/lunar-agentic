@@ -30,7 +30,18 @@ PROJECTS = {
     "api": (
         "lunar-api",
         "lunar_api",
-        ("uvicorn", "fastapi", "lunar_gateway", "langgraph", "mcp", "lunar_api"),
+        (
+            "uvicorn",
+            "fastapi",
+            "lunar_gateway",
+            "langgraph",
+            "langgraph.checkpoint.postgres.aio",
+            "psycopg",
+            "psycopg_pool",
+            "argon2",
+            "mcp",
+            "lunar_api",
+        ),
     ),
     "tools": ("tools", "lunar_tools", ("mcp", "lunar_tools")),
 }
@@ -84,6 +95,12 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-web", action="store_true", help="start the selected backends only"
     )
+    parser.add_argument(
+        "--local-admin",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="seed admin/Abc123 only when no users exist (local development default)",
+    )
     for name, port in DEFAULT_PORTS.items():
         parser.add_argument(f"--{name}-port", type=port_number, default=port)
     parser.add_argument(
@@ -125,6 +142,11 @@ def build_services(
             "FRONTEND_PORT": str(ports["web"]),
             "LUNAR_FRONTEND_PORT": str(ports["web"]),
             "RELOAD": "false",
+            "AUTH_LOCAL_ADMIN": (
+                str(options.local_admin).lower()
+                if options.local_admin is not None
+                else environment.get("AUTH_LOCAL_ADMIN", "true")
+            ),
             "TOOLS_MCP_URL": urls["tools"] + "/mcp",
         },
         "tools": {},
@@ -613,6 +635,57 @@ def supervise(
             raise LaunchError("Owned process cleanup failed: " + "; ".join(failures))
 
 
+def ensure_project_database(services: list[Service], root: Path = ROOT) -> None:
+    """Start only this project's explicitly configured local PostgreSQL."""
+    api = next((service for service in services if service.name == "api"), None)
+    state = root / "data" / "postgres" / "connection.json"
+    if api is None or not state.is_file():
+        return
+    # Resolve .env precedence with the API's own configuration class. Neither
+    # connection URLs nor passwords leave this probe's memory or reach logs.
+    probe = """
+import json,sys
+from pathlib import Path
+from urllib.parse import urlsplit
+from lunar_api.config import Settings
+value=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+url=urlsplit(Settings().database_url or '')
+local=(url.scheme in ('postgresql','postgres') and url.hostname=='127.0.0.1'
+       and url.port==value['port'] and url.path=='/'+value['database'])
+raise SystemExit(0 if local else 3)
+"""
+    result = subprocess.run(
+        [api.argv[0], "-c", probe, str(state)],
+        cwd=api.cwd,
+        env=api.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        **hidden_window(),
+    )
+    if result.returncode == 3:
+        return
+    if result.returncode:
+        raise LaunchError("Cannot validate project PostgreSQL configuration.")
+    started = subprocess.run(
+        [sys.executable, str(root / "scripts" / "postgres.py"), "start"],
+        cwd=root,
+        env=api.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        **hidden_window(),
+    )
+    if started.returncode:
+        raise LaunchError(
+            "Project PostgreSQL did not start; run scripts/postgres.py start for details."
+        )
+    print(
+        "Project PostgreSQL ready; it remains separate from the application processes.",
+        flush=True,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -641,6 +714,7 @@ def main(argv: list[str] | None = None) -> int:
             for service in services:
                 print(f"{service.name}: {service.url} (cwd: {service.cwd})", flush=True)
             return 0
+        ensure_project_database(services)
         supervise(
             services,
             options.startup_timeout,

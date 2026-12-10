@@ -54,7 +54,7 @@ class CatalogToolCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                             "query": '"合同" AND "交付"',
                             "filters": filters,
                             "limit": 2,
-                            "engine": "SQLite FTS5",
+                            "engine": "In-memory BM25",
                         },
                     )
                     self.assertEqual(

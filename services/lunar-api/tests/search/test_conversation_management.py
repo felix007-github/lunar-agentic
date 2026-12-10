@@ -5,7 +5,7 @@ import time
 import unittest
 from uuid import uuid4
 
-from lunar_api.search.storage.repository import Repository
+from tests.database import Repository
 from tests.search import test_agent as fixtures
 
 
@@ -107,7 +107,7 @@ class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
             result = await pending
         self.assertEqual(result.status_code, 200, result.text)
 
-    async def test_sqlite_lock_wait_does_not_block_unrelated_http(self):
+    async def test_database_lock_wait_does_not_block_unrelated_http(self):
         cid = await self.create()
         entered = threading.Event()
         rename = self.repository.rename_conversation
@@ -118,7 +118,7 @@ class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
 
         self.repository.rename_conversation = waiting
         blocker = self.repository.connect()
-        blocker.execute('BEGIN IMMEDIATE')
+        blocker.begin_write()
         started = time.monotonic()
         pending = asyncio.create_task(self.client.patch('/api/legal/conversations/' + cid, json={'title': '等待数据库'}))
         try:

@@ -1,10 +1,10 @@
 import json
-import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.services.tools import BASE_SKILL
+from lunar_api.storage.database import PostgresDatabase
 from .execution_log import log_result, search_event
 
 
@@ -13,8 +13,8 @@ def encode(v):return json.dumps(v,ensure_ascii=False,separators=(',',':'),allow_
 
 
 class Repository:
-    def __init__(self,path):
-        self.path=path;path.parent.mkdir(parents=True,exist_ok=True)
+    def __init__(self, database: PostgresDatabase):
+        self.database=database
         with closing(self.connect()) as db,db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -24,9 +24,10 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
             ''')
-            db.execute('INSERT OR IGNORE INTO skills VALUES (?,?)',(BASE_SKILL['id'],encode(BASE_SKILL)))
-            db.execute('INSERT OR IGNORE INTO head VALUES (1,?,0)',(BASE_SKILL['id'],))
-    def connect(self):return sqlite3.connect(self.path,timeout=5)
+            db.execute('INSERT INTO skills VALUES (?,?) ON CONFLICT DO NOTHING',(BASE_SKILL['id'],encode(BASE_SKILL)))
+            db.execute('INSERT INTO head VALUES (1,?,0) ON CONFLICT DO NOTHING',(BASE_SKILL['id'],))
+    def connect(self):
+        return self.database.connect("search")
 
     @contextmanager
     def transaction(self, connection=None):
@@ -34,7 +35,7 @@ class Repository:
             yield connection
             return
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             yield db
     def head(self):
         with closing(self.connect()) as db:
@@ -77,14 +78,14 @@ class Repository:
         from uuid import uuid4
         chat={'id':str(uuid4()),'title':'新的对话','createdAt':now(),'updatedAt':now(),'messages':[]}
         with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0]>=100:raise ServiceError(400,'演示服务最多保存 100 个会话。')
             db.execute('INSERT INTO conversations VALUES (?,?,?,?)',(chat['id'],chat['createdAt'],chat['updatedAt'],encode(chat)))
         return chat
 
     def rename_conversation(self, identifier, title):
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             chat = self._conversation(db, identifier)
             chat.update(title=title, titleEdited=True, updatedAt=now())
             db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',
@@ -179,7 +180,7 @@ class Repository:
 
     def begin_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
         with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE');chat=self._conversation(db,chat_id)
+            db.begin_write();chat=self._conversation(db,chat_id)
             old=db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?',(request_id,)).fetchone()
             if old:
                 user=next((m for m in chat['messages'] if m.get('id')=='user:'+request_id),None)
@@ -237,7 +238,7 @@ class Repository:
         except (TypeError, ValueError) as error:
             raise ServiceError(400, '搜索准备快照只能包含 JSON 数据。') from error
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             chat = self._conversation(db, chat_id)
             turn = db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?', (request_id,)).fetchone()
             answer = next((message for message in chat['messages'] if message.get('id') == 'assistant:' + request_id), None)
@@ -260,7 +261,7 @@ class Repository:
                                              for key in ('id', 'text'))):
             raise ServiceError(400, '运行阶段需包含 id 和 text。')
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             run = self._run(db, request_id)
             if run['status'] != 'running':
                 return False
@@ -272,7 +273,7 @@ class Repository:
 
     def record_run_call(self, request_id):
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             run = self._run(db, request_id)
             if run['status'] != 'running':
                 raise ServiceError(409, '当前搜索运行未执行，不能记录模型调用。')
@@ -286,7 +287,7 @@ class Repository:
 
     def claim_run(self, request_id, model, runtime_version, suite_version, graph_version):
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             run = self._run(db, request_id)
             if run['status'] != 'interrupted':
                 raise ServiceError(409, '只有服务中断的搜索可以继续执行。')
@@ -314,7 +315,7 @@ class Repository:
 
     def interrupt_run(self, request_id, reason):
         with closing(self.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             run = self._run(db, request_id)
             if run['status'] not in ('running', 'pending'):
                 return run
@@ -343,7 +344,7 @@ class Repository:
         # retained the original object and callers that reloaded it after restart.
         result['executionKind'] = 'public'
         with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE');chat=self._conversation(db,chat_id)
+            db.begin_write();chat=self._conversation(db,chat_id)
             turn = db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?', (result['id'],)).fetchone()
             if not turn or turn[0] != chat_id or result.get('conversationId', chat_id) != chat_id:
                 raise ServiceError(409, '请求编号与当前会话不一致。')
@@ -386,7 +387,7 @@ class Repository:
 
     def migrate_searches(self):
         with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             rows=db.execute("SELECT id,created_at,data FROM executions WHERE kind='public' AND id NOT IN (SELECT id FROM chat_turns) ORDER BY created_at DESC LIMIT 100").fetchall()
             for identifier,created,raw in rows:
                 if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0]>=100:break
@@ -395,8 +396,8 @@ class Repository:
                     {'id':'user:'+identifier,'role':'user','content':value['task']['question'],'status':'complete','createdAt':created},
                     {'id':'assistant:'+identifier,'role':'assistant','content':value['text'],'status':'complete','createdAt':created,'requestId':identifier,
                      'summary':value['summary'],'sources':value['sources'],'skillId':value['skillId'],'kind':value.get('kind','search')}]}
-                db.execute('INSERT OR IGNORE INTO conversations VALUES (?,?,?,?)',(cid,created,created,encode(chat)))
-                db.execute("INSERT OR IGNORE INTO chat_turns VALUES (?,?,'complete')",(identifier,cid))
+                db.execute('INSERT INTO conversations VALUES (?,?,?,?) ON CONFLICT DO NOTHING',(cid,created,created,encode(chat)))
+                db.execute("INSERT INTO chat_turns VALUES (?,?,'complete') ON CONFLICT DO NOTHING",(identifier,cid))
 
     def for_request(self,identifier):
         self.migrate_searches()
@@ -408,7 +409,7 @@ class Repository:
     def interrupt_chat_turns(self):
         interrupted=[]
         with closing(self.connect()) as db,db:
-            db.execute('BEGIN IMMEDIATE')
+            db.begin_write()
             for request_id, cid in db.execute("SELECT id,conversation_id FROM chat_turns WHERE status='pending'").fetchall():
                 chat = self._conversation(db, cid)
                 message = next((item for item in chat['messages'] if item.get('id') == 'assistant:' + request_id), None)

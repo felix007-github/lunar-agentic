@@ -10,6 +10,7 @@
 | 模块化业务后端与外部能力边界 | [架构说明](ARCHITECTURE.md) |
 | 两个后端服务、一个共享库及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
 | 唯一业务 API、配置与数据位置 | [Lunar API](../services/lunar-api/README.md) |
+| 注册、登录、权限复验与用户数据隔离 | [Auth](../services/lunar-api/src/lunar_api/auth/README.md) |
 | 文件、案例与聊天存储 | [documents](../services/lunar-api/src/lunar_api/documents/README.md) |
 | 文档模型、提案、人工处理与检索 | [studio](../services/lunar-api/src/lunar_api/studio/README.md) |
 | 搜索 Agent、MCP 与 checkpoint | [search](../services/lunar-api/src/lunar_api/search/README.md) |
@@ -23,6 +24,7 @@
 | 内容 | 入口 |
 | --- | --- |
 | 前端职责、页面与编辑器装配 | [源码目录](../frontend/src/README.md)、[页面](../frontend/src/pages/README.md)、[App editor](../frontend/src/editor/README.md) |
+| 前端登录守卫、账号同步与旧请求隔离 | [前端会话](../frontend/src/auth/README.md) |
 | Source、事务、历史与导出 | [编辑器数据流](lunar-studio/EDITOR_DATA_FLOW.md) |
 | AI 助手上下文和提案 | [集成说明](lunar-studio/ASSISTANT_INTEGRATION.md)、[Assistant](../frontend/src/components/assistant/README.md) |
 | Assistant 页面 | [统一前端](../frontend/README.md)、[法律搜索与附件问答](../services/lunar-api/src/lunar_api/search/README.md) |

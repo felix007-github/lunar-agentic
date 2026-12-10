@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import { createServer } from "vite";
+import { componentAuthResponse } from "../tests/search/auth.fixture.mjs";
 
 // Table editing is entirely local: this fixture needs neither Python nor an AI service.
 const id = "table-editor-e2e";
@@ -72,6 +73,8 @@ try {
       return void request.respond(json({ items: [], has_more: false }));
     if (url.origin !== new URL(origin).origin || !url.pathname.startsWith("/api/")) return void request.continue();
     if (request.method() === "OPTIONS") return void request.respond(json({}));
+    const account = componentAuthResponse(url.pathname);
+    if (account) return void request.respond(json(account));
     if (url.pathname === `/api/review-cases/${id}`)
       return void request.respond(
         json({

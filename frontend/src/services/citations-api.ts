@@ -1,4 +1,5 @@
 import { API_BASE_URL, resolveApiEndpoint } from "./api-config";
+import { authenticatedFetch } from "./authenticated-fetch.mjs";
 import type {
   CitationDocument,
   CitationDocumentSummary,
@@ -13,7 +14,7 @@ async function request<T>(
   signal?: AbortSignal,
   init?: RequestInit
 ): Promise<T> {
-  const response = await fetch(url, { ...init, signal });
+  const response = await authenticatedFetch(url, { ...init, signal });
   const value = await response.json();
   if (!response.ok) {
     const message =

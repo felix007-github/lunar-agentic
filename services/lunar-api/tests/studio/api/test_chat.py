@@ -2,13 +2,12 @@ import asyncio
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
-from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.services.chat.history import conversation_from_history
 from lunar_api.studio.services.chat.service import ChatService
 from lunar_api.studio.services.gateway.provider import GatewayProvider
+from tests.database import TestClient
+from tests.factories import studio_app as create_app
 from tests.studio.fakes import MemoryChatStore, StreamingModel
 
 ROOT = "/api/ai-editor/documents/document-1"

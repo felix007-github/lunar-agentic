@@ -11,7 +11,7 @@ async def run_blocking[**P, T](function: Callable[P, T], *args: P.args, **kwargs
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        # A SQLite transaction cannot be cancelled half-way through in its thread.
+        # A database transaction cannot be cancelled half-way through in its thread.
         # Keep the caller's conversation lease until commit/rollback has finished.
         with CancelScope(shield=True):
             while not task.done():

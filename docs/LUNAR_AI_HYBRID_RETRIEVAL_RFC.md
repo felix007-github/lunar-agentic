@@ -2,6 +2,8 @@
 
 > 文档角色：P6 设计记录，不是当前完整能力清单。当前支持范围以 [Lunar AI 编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
 
+> **当前实现补充（2026-12-10）。** Embedding 缓存与索引发布记录统一使用 PostgreSQL 的 `lunar_retrieval`（前缀可配置），运行与数据库测试不再使用 SQLite；Qdrant、BM25+、RRF 与发布比较交换语义保持。下文“独立 SQLite”“SQLite 事务发布”和旧路径保留 P6 阶段语境，旧快照及退役工具代码只保存在 `data/backups/`。当前配置、初始化与完整测试入口见 [Lunar API](../services/lunar-api/README.md#配置与数据)和[后端开发](development/services.md)。
+
 状态：已实现 · 设计记录 · 2026-08-20
 
 2026-10-31 实现更新：后端为 Python Orchestrator，词法通道使用 BM25+，

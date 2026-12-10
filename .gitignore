@@ -62,6 +62,7 @@ UserInterfaceState.xcuserstate
 
 # Local tooling and generated reports
 .codex-temp/
+/.runtime/
 outputs/
 
 # Unified local runtime databases and uploaded files.

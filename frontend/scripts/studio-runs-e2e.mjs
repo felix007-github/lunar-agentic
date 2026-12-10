@@ -61,7 +61,7 @@ const vite=await createServer({
 'import.meta.env.VITE_CORE_API_URL':JSON.stringify('/api'), 'import.meta.env.VITE_API_URL':JSON.stringify('/api')},
 });
 let browser,backend;
-async function read(url){const response=await fetch(url,{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error(`HTTP ${response.status}: ${url}`);return response.json();}
+async function read(url){const response=await backend.fetch(url,{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error(`HTTP ${response.status}: ${url}`);return response.json();}
 async function eventually(work){let last;for(let index=0;index<160;index++){try{return await work();}catch(error){last=error;}await delay(100);}throw last;}
 const localRun=id=>read(apiUrl+'/api/ai-editor/runs/'+encodeURIComponent(id));
 async function collected(id,status){return eventually(async()=>{const run=await localRun(id);assert.equal(run.status,status);return run;});}
@@ -82,11 +82,12 @@ try{
   const backendOptions={mode:'studio',origin,port:apiPort,providerUrl:core.url,dataDir:directory+'api'};
   backend=await startLunarApiFixture(backendOptions);
   const files=new FormData();files.append('files',new Blob(['%PDF-1.4\n%%EOF'],{type:'application/pdf'}),'Synthetic.pdf');files.append('files',new Blob([html],{type:'text/html'}),'Large contract.html');
-  const uploaded=await fetch(apiUrl+'/api/files',{method:'POST',headers:{Origin:origin},body:files}).then(response=>response.json());
-  const saved=await fetch(apiUrl+'/api/review-cases',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({pdf_file_id:uploaded.files.find(file=>file.content_type==='application/pdf').file_id,html_file_id:uploaded.files.find(file=>file.content_type==='text/html').file_id})}).then(response=>response.json());
+  const uploaded=await backend.fetch(apiUrl+'/api/files',{method:'POST',headers:{Origin:origin},body:files}).then(response=>response.json());
+  const saved=await backend.fetch(apiUrl+'/api/review-cases',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({pdf_file_id:uploaded.files.find(file=>file.content_type==='application/pdf').file_id,html_file_id:uploaded.files.find(file=>file.content_type==='text/html').file_id})}).then(response=>response.json());
   documentId=saved.review_case_id;assert.ok(documentId);
   browser=await puppeteer.launch({headless:'shell',timeout:120000});
   const studio=await browser.newPage(),errors=[],uiPosts=[];
+  await backend.authenticatePage(studio);
   studio.setDefaultTimeout(60000);
   studio.on('pageerror',error=>errors.push(error.message));
   await studio.setViewport({width:1600,height:1100});
@@ -143,6 +144,7 @@ try{
   assert.equal(requests.length,callsBeforeDelivery,'Local run reads cannot rerun a model');
   assert.equal((await read(apiUrl+'/api/ai-editor/runs?documentId='+documentId)).items.length,3);
   await backend.close();backend=await startLunarApiFixture(backendOptions);
+  await backend.authenticatePage(studio);
   await studio.reload({waitUntil:'domcontentloaded'});await studio.waitForSelector('[data-studio-run-id]');
   assert.equal(await lastRun(studio),third);
   assert.equal((await collected(third,'completed')).artifacts[0].status,'obsolete');
@@ -154,4 +156,4 @@ try{
   console.error('Map order:',JSON.stringify({started:requests.filter(request=>request.requestMode==='summary-chunk').map(request=>({requestId:request.requestId,chunkIndex:request.summaryChunk.chunkIndex})),finished:finishedChunks}));
   if(browser)for(const page of await browser.pages()){console.error('PAGE',page.url(),await page.evaluate(()=>document.body.innerText.slice(0,2200)).catch(()=>''));}
   throw error;}
-finally{releaseMap();releaseLaterMap();await browser?.close();await vite.close();await backend?.close();await core.close();core.check();}
+finally{releaseMap();releaseLaterMap();await browser?.close();await vite.close();await backend?.cleanup();await core.close();core.check();}

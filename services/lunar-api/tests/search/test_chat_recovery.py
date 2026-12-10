@@ -12,7 +12,8 @@ from lunar_api.search.infrastructure.tools_client import ToolsClient
 from lunar_api.search.services.agent import SearchAgent
 from lunar_api.search.services.chat import context_for, plan_messages
 from lunar_api.search.services.tools import LegalTools, task_for
-from lunar_api.search.storage.repository import Repository, now
+from lunar_api.search.storage.repository import now
+from tests.database import Repository
 from tests.search import test_agent as fixtures
 
 
@@ -99,7 +100,7 @@ class ChatRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tool_checkpoint_resume_skips_committed_tools_and_counts_new_model_attempt(self):
         _, request_id, snapshot = await self.prepare()
-        agent = SearchAgent(self.directory / 'checkpoints.sqlite3')
+        agent = SearchAgent(self.app.state.search.agent.checkpoint_path)
 
         async def interrupted_summary(_messages):
             self.repository.record_run_call(request_id)

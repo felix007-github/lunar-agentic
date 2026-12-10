@@ -4,9 +4,9 @@ import pytest
 
 from lunar_api.studio.core.errors import ServiceError
 from lunar_api.studio.infrastructure.lexical import LexicalIndex, edit_distance, tokenize
-from lunar_api.studio.infrastructure.storage import RetrievalStorage
 from lunar_api.studio.schemas.retrieval import Chunk
 from lunar_api.studio.services.retrieval import HybridRetrieval, content_digest, index_id, owner_key
+from tests.database import RetrievalStorage
 
 
 class SemanticEmbeddings:

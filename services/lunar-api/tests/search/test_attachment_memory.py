@@ -4,12 +4,12 @@ import json
 import logging
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
+from tests.database import TestClient
 
-from lunar_api.app import create_app
 from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.config import Settings
 from lunar_api.search.infrastructure.tools_client import ToolsUnavailable
+from tests.factories import create_app
 
 ORIGIN = {"Origin": "http://127.0.0.1:5100"}
 REQUIREMENT = "后续文档回答第一行都写 ARCHIVE-731，然后用英文回答。"
@@ -66,7 +66,7 @@ class DocumentModel:
 
 
 def test_document_and_memory_survive_restart(tmp_path, caplog):
-    settings = Settings(data_dir=tmp_path, environ={}, env_file=None, legacy=False)
+    settings = Settings(data_dir=tmp_path, environ={}, env_file=None,)
     model = DocumentModel()
 
     def client():

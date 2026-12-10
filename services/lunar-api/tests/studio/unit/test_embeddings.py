@@ -7,7 +7,7 @@ import pytest
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.core.errors import ServiceError
 from lunar_api.studio.infrastructure.embeddings import CachedEmbeddings
-from lunar_api.studio.infrastructure.storage import RetrievalStorage
+from tests.database import RetrievalStorage
 
 
 def settings(**overrides):

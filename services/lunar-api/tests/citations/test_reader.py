@@ -1,26 +1,27 @@
 """The public text reader preserves evidence and enforces conversation ownership."""
 
+import asyncio
 from dataclasses import FrozenInstanceError
 from unittest.mock import patch
 
 import pytest
 
-from lunar_api.app import create_app
 from lunar_api.citations import html
 from lunar_api.citations.reader import CitationDocumentReader
-from lunar_api.citations.repository import CitationRepository
 from lunar_api.common.errors import ServiceError
 from lunar_api.config import Settings
+from tests.database import CitationRepository
+from tests.factories import create_app
 
 
 @pytest.fixture
 def anyio_backend():
-    return "asyncio"
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.mark.anyio
 async def test_reader_preserves_visible_citations_and_rejects_other_conversations(tmp_path):
-    repository = CitationRepository(tmp_path / "citations.sqlite3")
+    repository = CitationRepository(tmp_path / "citation-store")
     source = (
         '<h1>Minutes</h1><p>76 records under <span data-type="citation">Archive Act</span>.</p>'
     )
@@ -44,7 +45,11 @@ async def test_reader_preserves_visible_citations_and_rejects_other_conversation
 
 
 def test_changed_html_reader_invalidates_the_search_execution_identity(tmp_path):
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={}, legacy=False)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        env_file=None,
+        environ={},
+    )
     before = create_app(settings).state.search.local_runtime
     assert create_app(settings).state.search.local_runtime == before
     changed_source = tmp_path / "parser.py"

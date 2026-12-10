@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from lunar_api.citations.repository import now
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.concurrency import ConversationLocks
-from lunar_api.storage.sqlite import atomic_databases
 
 
 class ConversationService:
@@ -16,8 +15,10 @@ class ConversationService:
 
     @contextmanager
     def transaction(self):
-        with atomic_databases(self.repository.connect, {"citations": self.citations.path}) as db:
-            self.citations.ensure_schema(db, schema="citations")
+        if self.repository.database is not self.citations.database:
+            raise ValueError("Coordinated repositories must share one PostgreSQL database.")
+        with self.repository.transaction() as db:
+            self.citations.ensure_schema(db)
             yield db
 
     async def delete(self, identifier):
@@ -34,7 +35,7 @@ class ConversationService:
     def _delete(self, identifier):
         with self.transaction() as db:
             self.repository.delete_conversation(identifier, connection=db)
-            self.citations.detach_conversation(identifier, connection=db, schema="citations")
+            self.citations.detach_conversation(identifier, connection=db)
 
     async def upload(self, filename, source, characters, existing, conversation_id, instruction):
         if not conversation_id:
@@ -57,7 +58,6 @@ class ConversationService:
                 conversation_id,
                 instruction,
                 connection=db,
-                schema="citations",
             )
             self.repository.attach_citation(
                 conversation_id, value["id"], filename, instruction, connection=db
@@ -71,7 +71,7 @@ class ConversationService:
 
     def _for_document(self, identifier):
         with self.transaction() as db:
-            value = self.citations.load(db, identifier, schema="citations")
+            value = self.citations.load(db, identifier)
             chat = self.repository.attach_citation(
                 value.get("conversationId"),
                 identifier,
@@ -83,7 +83,7 @@ class ConversationService:
                 value.update(
                     conversationId=chat["id"], revision=value["revision"] + 1, updatedAt=now()
                 )
-                self.citations.save(db, value, schema="citations")
+                self.citations.save(db, value)
             self.repository.sync_citation(
                 chat["id"], identifier, value["analysisMessage"], value["revision"], connection=db
             )
@@ -94,7 +94,7 @@ class ConversationService:
 
     def _sync_document(self, identifier):
         with self.transaction() as db:
-            value = self.citations.load(db, identifier, schema="citations")
+            value = self.citations.load(db, identifier)
             if value.get("conversationId"):
                 self.repository.sync_citation(
                     value["conversationId"],

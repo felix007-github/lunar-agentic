@@ -1,5 +1,8 @@
 """Attachment answers depend only on the injected immutable text interface."""
 
+import asyncio
+
+
 import json
 
 import pytest
@@ -11,7 +14,7 @@ from lunar_api.search.services.attachment_context import answer_from_attachment
 
 @pytest.fixture
 def anyio_backend():
-    return "asyncio"
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.mark.anyio

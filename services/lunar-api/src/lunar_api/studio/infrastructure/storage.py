@@ -1,19 +1,19 @@
-"""Service-owned cache and publication manifests; never opens Core's database."""
+"""Studio-owned PostgreSQL embedding cache and index publication manifests."""
 
 import json
-import sqlite3
 from contextlib import closing
-from pathlib import Path
+
+from lunar_api.storage.database import PostgresDatabase
 
 from ..core.errors import ServiceError
 
 
 class RetrievalStorage:
-    def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = path
-        with closing(self.connect()) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
+    def __init__(self, database: PostgresDatabase) -> None:
+        if database is None:
+            raise ValueError("A PostgreSQL database is required.")
+        self.database = database
+        with closing(self.connect()) as conn, conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS embeddings (
                     namespace TEXT NOT NULL, text_hash TEXT NOT NULL, vector TEXT NOT NULL,
@@ -26,10 +26,8 @@ class RetrievalStorage:
                 );
             """)
 
-    def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def connect(self):
+        return self.database.connect("retrieval", mapping_rows=True)
 
     def get_embeddings(self, namespace: str, hashes: list[str]) -> dict[str, list[float]]:
         result = {}
@@ -48,7 +46,8 @@ class RetrievalStorage:
     def put_embeddings(self, namespace: str, entries: dict[str, list[float]]) -> None:
         with closing(self.connect()) as conn, conn:
             conn.executemany(
-                "INSERT OR REPLACE INTO embeddings VALUES (?, ?, ?)",
+                "INSERT INTO embeddings (namespace,text_hash,vector) VALUES (?, ?, ?) "
+                "ON CONFLICT(namespace,text_hash) DO UPDATE SET vector=excluded.vector",
                 [(namespace, key, json.dumps(vector)) for key, vector in entries.items()],
             )
 
@@ -77,7 +76,7 @@ class RetrievalStorage:
         expected_storage_id: str | None,
     ) -> None:
         with closing(self.connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
+            conn.begin_write()
             existing = conn.execute(
                 "SELECT * FROM publications WHERE index_id = ?", (index_id,)
             ).fetchone()

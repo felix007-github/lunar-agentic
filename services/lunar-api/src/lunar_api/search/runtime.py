@@ -37,7 +37,7 @@ def identity(provider):
     }
 
 
-def implementation_version(document_reader=None):
+def implementation_version(document_reader=None, *, checkpoint_target=None):
     modules = (
         tools,
         agent,
@@ -66,17 +66,20 @@ def implementation_version(document_reader=None):
         root / "services/service.py",
     ]
     source = b"".join(path.read_bytes().replace(b"\r\n", b"\n") for path in paths)
+    backend, checkpoint_engines = checkpoints.checkpoint_backend(checkpoint_target)
     engines = json.dumps(
         {
-            name: version(name)
-            for name in (
-                "langgraph",
-                "langgraph-checkpoint",
-                "langchain-core",
-                "langgraph-checkpoint-sqlite",
-                "aiosqlite",
-                "mcp",
-            )
+            "checkpointBackend": backend,
+            "dependencies": {
+                name: version(name)
+                for name in (
+                    "langgraph",
+                    "langgraph-checkpoint",
+                    "langchain-core",
+                    "mcp",
+                    *checkpoint_engines,
+                )
+            },
         },
         sort_keys=True,
     ).encode()

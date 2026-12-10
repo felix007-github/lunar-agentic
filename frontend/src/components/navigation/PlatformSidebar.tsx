@@ -1,6 +1,7 @@
 import { WtIcon } from "@mache-hangar/components/react";
 import type { RefObject } from "react";
 import { Link } from "react-router-dom";
+import { AccountMenu } from "@/auth/AccountMenu";
 
 type PlatformSidebarProps = Readonly<{
   pathname: string;
@@ -81,6 +82,9 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
             </Link>
           ))}
         </nav>
+        <div className="app-sidebar-account">
+          <AccountMenu />
+        </div>
         <div className="app-sidebar-footer">
           <button
             type="button"

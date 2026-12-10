@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 from lunar_api.documents.cleanup_files import main as cleanup_main
-from lunar_api.documents.storage import FileNotFoundInStore, Store
+from lunar_api.documents.storage import FileNotFoundInStore
+from tests.database import Store, TestClient
 
 PDF = b"%PDF-1.4 cleanup test"
 HTML = "<html><body>version zero</body></html>"
@@ -199,29 +198,21 @@ def test_unknown_case_update_does_not_create_an_orphan(tmp_path: Path) -> None:
     assert list(store.files_dir.iterdir()) == []
 
 
-def test_cleanup_cli_is_dry_run_until_apply(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+def test_cleanup_cli_without_postgres_preserves_legacy_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "lunar_api.documents.cleanup_files.config.Settings",
+        lambda: SimpleNamespace(database_url=None, paths={"documents": tmp_path}),
+    )
     store = Store(tmp_path)
     old, _ = store.save_file("old.html", "text/html", b"<p>old orphan</p>")
     backdate(store, old["id"])
-    assert cleanup_main(["--data-dir", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out)["dry_run"] is True
-    assert store.file_path(old["id"]).exists()
-    assert cleanup_main(["--data-dir", str(tmp_path), "--apply"]) == 0
-    assert json.loads(capsys.readouterr().out)["removed_contents"] == 1
-    assert not (store.files_dir / old["id"]).exists()
-
-
-def test_existing_database_migrates_without_losing_files(tmp_path: Path) -> None:
-    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn, conn:
-        conn.execute(
-            "CREATE TABLE files (id TEXT PRIMARY KEY, filename TEXT NOT NULL, "
-            "content_type TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL)"
-        )
-        file_id = hashlib.sha256(b"legacy").hexdigest()
-        conn.execute(
-            "INSERT INTO files VALUES (?, ?, ?, ?, ?)",
-            (file_id, "legacy.html", "text/html", 6, OLD),
-        )
-    store = Store(tmp_path)
-    assert store.get_file(file_id)["filename"] == "legacy.html"
-    assert store.get_file(file_id)["pending_upload_at"] is None
+    before = store.get_file(old["id"])
+    for arguments in (["--data-dir", str(tmp_path)], ["--data-dir", str(tmp_path), "--apply"]):
+        with pytest.raises(SystemExit) as error:
+            cleanup_main(arguments)
+        assert error.value.code == 2
+        assert "DATABASE_URL is required" in capsys.readouterr().err
+        assert store.file_path(old["id"]).read_bytes() == b"<p>old orphan</p>"
+        assert store.get_file(old["id"]) == before

@@ -5,6 +5,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | `app/` | 应用入口装配、路由、Provider 与平台导航 |
+| [auth/](auth/README.md) | 登录、注册、会话生命周期、路由守卫和账号管理 |
 | [pages/](pages/README.md) | 路由页面，组合组件、hooks、状态与服务调用 |
 | [layouts/](layouts/README.md) | 页面框架、内容区域与面板布局 |
 | `components/` | 可组合的 UI；页面展示片段也放在这里 |
@@ -17,9 +18,11 @@
 | `assets/` | 字体等静态资源；全局与页面样式位于 `assets/styles/` |
 | [editor/](editor/README.md) | 本产品的编辑器装配、插件、Schema、源码投影和编辑器测试 |
 
-`main.tsx` 启动 React 并接入应用 Provider、主题与样式。路由只装配 `pages/` 中的页面，页面把可复用展示拆到 `components/`，把有状态协调拆到 `hooks/`。组件和 hooks 可以按用途设子目录，但不再把组件、服务、状态和样式复制成一个业务模块目录。
+`main.tsx` 按 `AppProviders`（Redux、AntD 主题）、`AuthProvider`、`RouterProvider` 的顺序装配应用。业务路由组合 `pages/` 中的页面，公开登录页和守卫放在 `auth/`；`RequireAuth` 在身份确认前阻止业务界面挂载，账号变更后按用户 ID 重新挂载路由内容。页面把可复用展示拆到 `components/`，把有状态协调拆到 `hooks/`。组件和 hooks 可以按用途设子目录，但不再把组件、服务、状态和样式复制成一个业务模块目录。
 
 服务地址集中在 `services/api-config.ts`，网络请求经 `services/` 复用。Redux 保存可序列化的界面状态；编辑器实例、AbortController 与传输对象不放入 Redux。文档是否已应用修改、是否保存到文件仍是不同状态。
+
+用户状态集中在 `auth/`，退出或身份变化会重置 Redux 并取消旧请求。传输层检查会话版本，文件列表与聊天状态再检查请求归属，避免迟到响应回写其他账号的界面。令牌只通过 HttpOnly Cookie 传递；localStorage 中的书签 ID 按用户命名空间保存，不作为权限依据。具体约束见[前端用户模块](auth/README.md)。
 
 `editor/` 独立保留，因为它有自己的编辑协议、版本与事务约束；它不是第二个前端应用。通用引擎和公式、表格能力来自 `@mache-hangar` 发布包，产品插件留在本仓库。ProseMirror API 统一从 `@mache-hangar/lunar-editor-core/pm` 导入。
 

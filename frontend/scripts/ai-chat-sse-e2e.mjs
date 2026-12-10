@@ -236,6 +236,7 @@ let browser;
 try {
   browser = await puppeteer.launch({ headless: "shell", timeout: 60_000 });
   const page = await browser.newPage();
+  await ai.authenticatePage(page);
   page.setDefaultTimeout(20_000);
   const errors = [];
   const browserRequests = [];
@@ -825,6 +826,6 @@ try {
 } finally {
   await browser?.close();
   await vite.close();
-  await ai.close();
+  await ai.cleanup();
   await core.close();
 }

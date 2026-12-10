@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 import httpx
 from lunar_api.search.app import create_app
-from lunar_api.search.storage.repository import Repository
+from tests.database import Repository
 from lunar_api.search.services.tools import BASE_SKILL
 from tests.search.tools_service import ensure_tools
 
@@ -33,7 +33,8 @@ class BusinessTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         ensure_tools()
         self.root=Path(__file__).resolve().parents[1]/'.cache'/'tests';self.directory=self.root/str(uuid4())
-        self.repository=Repository(self.directory/'search.sqlite3');self.provider=TestProvider();self.app=create_app(self.repository,self.provider)
+        self.directory.mkdir(parents=True)
+        self.repository=Repository(self.directory/'search-store');self.provider=TestProvider();self.app=create_app(self.repository,self.provider)
         self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='http://127.0.0.1:4321',headers={'Origin':'http://127.0.0.1:5100'})
     async def asyncTearDown(self):
         await self.client.aclose();self.assertEqual(self.directory.resolve().parent,self.root.resolve());shutil.rmtree(self.directory)

@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "../authenticated-fetch.mjs";
 import type { AiDocumentVersion, AiRetrievalCatalog } from "../../editor/index";
 import { AiEditTransportError } from "./transport";
 
@@ -101,7 +102,7 @@ function parseUploadProgress(value: unknown): AiRetrievalIndexProgress | undefin
 async function postJson(endpoint: string, body: unknown, signal?: AbortSignal) {
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await authenticatedFetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

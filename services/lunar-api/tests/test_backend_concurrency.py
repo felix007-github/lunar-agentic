@@ -12,7 +12,7 @@ from lunar_api.common.errors import ServiceError
 
 @pytest.fixture
 def anyio_backend():
-    return "asyncio"
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.mark.anyio
@@ -110,8 +110,8 @@ async def test_closing_stream_releases_model_capacity_for_another_call():
 
 @pytest.mark.anyio
 async def test_search_and_citation_providers_share_the_configured_capacity(tmp_path):
-    from lunar_api.app import create_app
     from lunar_api.config import Settings
+    from tests.factories import create_app
 
     entered, release = asyncio.Event(), asyncio.Event()
 

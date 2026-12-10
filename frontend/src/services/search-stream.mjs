@@ -1,3 +1,5 @@
+import { authenticatedFetch } from './authenticated-fetch.mjs';
+
 /** Consume UTF-8 SSE across arbitrary network chunk boundaries. */
 export async function readEventStream(body,onEvent){
  if(!body)throw Error('响应没有可读取的数据流。');
@@ -28,7 +30,7 @@ export async function readEventStream(body,onEvent){
 }
 
 export async function streamChat(url,payload,onEvent,signal){
- const response=await fetch(url,{signal,method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify(payload)});
+ const response=await authenticatedFetch(url,{signal,method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify(payload)});
  if(!response.ok){let value;try{value=await response.json();}catch{}throw Error(value?.error||`请求失败（HTTP ${response.status}）`);}
  // Older servers may still return one validated JSON response.
  if(!response.headers.get('content-type')?.includes('text/event-stream'))return response.json();

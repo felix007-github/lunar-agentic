@@ -7,12 +7,14 @@ import type {
   RawAxiosRequestConfig,
 } from "axios";
 import { baseURL } from "./documents-base";
+import { currentSessionVersion, notifySessionExpired, sessionRequestSignal } from "./authenticated-fetch.mjs";
 
 interface CustomRawAxiosRequestConfig extends RawAxiosRequestConfig {
   hiddenLoading?: boolean;
 }
 interface CustomInternalAxiosRequestConfig extends InternalAxiosRequestConfig {
   hiddenLoading?: boolean;
+  sessionVersion?: number;
 }
 
 interface ResultObject<T> {
@@ -28,6 +30,7 @@ class Request {
 
     this.instance = axios.create({
       baseURL,
+      withCredentials: true,
       // timeout: 10000,
       headers: {
         "Content-Type": "application/json",
@@ -45,6 +48,8 @@ class Request {
   }
 
   requestBefore(config: CustomInternalAxiosRequestConfig) {
+    config.signal = sessionRequestSignal(config.signal);
+    config.sessionVersion = currentSessionVersion();
     return config;
   }
 
@@ -56,6 +61,9 @@ class Request {
   }
 
   async responseBefore(res: AxiosResponse) {
+    if ((res.config as CustomInternalAxiosRequestConfig).sessionVersion !== currentSessionVersion()) {
+      throw new DOMException("账号状态已变化。", "AbortError");
+    }
     if (res.data && typeof res.data === "object" && "code" in res.data) {
       res.data.success = res.data?.code === 0;
       return res.data;
@@ -70,6 +78,8 @@ class Request {
   }
 
   async responseError(err: AxiosError) {
+    const requestVersion = (err.config as CustomInternalAxiosRequestConfig | undefined)?.sessionVersion;
+    if (err.response?.status === 401 && requestVersion === currentSessionVersion()) notifySessionExpired();
     const res = err?.response?.data as ResultObject<unknown>;
     return Promise.resolve({
       success: false,

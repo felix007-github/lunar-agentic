@@ -3,12 +3,15 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 
 import uvicorn
 
 from lunar_api.app import create_app
 from lunar_api.config import Settings
+from lunar_api.storage.database import PostgresDatabase
+from tests.database import ensure_browser_database_url
 
 QUOTES = [
     ("Example v. Sample, 123 Test 456 (2026)", "case"),
@@ -43,6 +46,11 @@ class CitationModel:
 
 
 if __name__ == "__main__":
+    ensure_browser_database_url()
+    prefix = os.environ["CITATION_TEST_SCHEMA"]
+    if not re.fullmatch(r"test_case_[a-f0-9]{20,32}", prefix):
+        raise ValueError("An isolated browser schema prefix is required")
+    database = PostgresDatabase(os.environ["TEST_DATABASE_URL"], prefix)
     port = int(os.environ["CITATION_TEST_API_PORT"])
     model = CitationModel()
     app = create_app(
@@ -52,13 +60,21 @@ if __name__ == "__main__":
             frontend_port=int(os.environ["CITATION_TEST_WEB_PORT"]),
             environ={},
             env_file=None,
-            legacy=False,
         ),
-        overrides={"citation_provider": model},
+        overrides={"citation_provider": model, "database": database},
     )
 
     @app.get("/_test/citation-model")
     def count():
         return {"calls": model.calls}
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    try:
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            loop="lunar_api.common.event_loop:selector_loop_factory",
+        )
+    finally:
+        database.close()

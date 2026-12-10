@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/services/authenticated-fetch.mjs";
 import type { AiEditNodeReference } from "../../editor/index";
 import { readChatRunId } from "./chat-run";
 import { appendChatElapsed } from "../../utils/chat-elapsed";
@@ -71,7 +72,7 @@ export function createHttpChatHistoryStore(aiChatEndpoint: string): ChatHistoryS
   if (!root) throw new Error("VITE_AI_EDITOR_ENDPOINT is required.");
   const endpoint = (id: string) => `${root}/documents/${encodeURIComponent(id)}`;
   async function request(documentId: string, url: string, init?: RequestInit) {
-    const response = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) });
+    const response = await authenticatedFetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) });
     const data: unknown = await response.json();
     if (!response.ok) {
       const detail = record(data) && record(data.error) ? data.error.message : undefined;

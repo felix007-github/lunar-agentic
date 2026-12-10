@@ -1,8 +1,10 @@
 """Studio resource lifecycle; the root app owns the process."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+
+from lunar_api.common.blocking import run_blocking
+from lunar_api.storage.database import PostgresDatabase
 
 from .infrastructure.embeddings import CachedEmbeddings
 from .infrastructure.gateway import GatewayClient
@@ -23,15 +25,16 @@ async def resources(
     documents,
     http_client,
     *,
+    database: PostgresDatabase,
     provider=None,
     retrieval=None,
     chat_service=None,
     run_store=None,
 ):
-    runs = run_store or RunStore(settings.data_dir / "runs.sqlite3")
-    await asyncio.to_thread(runs.interrupt_running)
+    runs = run_store or RunStore(database)
+    await run_blocking(runs.interrupt_running)
     if retrieval is None and settings.retrieval_provider == "qdrant":
-        storage = await asyncio.to_thread(RetrievalStorage, settings.data_dir / "retrieval.db")
+        storage = await run_blocking(RetrievalStorage, database)
         retrieval = HybridRetrieval(
             CachedEmbeddings(settings, http_client, storage),
             QdrantVectorStore(settings, http_client),

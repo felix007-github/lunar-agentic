@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/services/authenticated-fetch.mjs";
 import type {
   SourceAmendment,
   SourceAmendmentType,
@@ -773,7 +774,7 @@ export async function requestAiValidation(
   if (!endpoint) {
     throw new Error("VITE_AI_VALIDATION_ENDPOINT is not configured.");
   }
-  const response = await fetch(endpoint, {
+  const response = await authenticatedFetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),

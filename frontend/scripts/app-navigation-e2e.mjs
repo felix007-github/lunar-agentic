@@ -48,6 +48,8 @@ try {
       requests.push(`${request.method()} ${url.pathname}`);
       if (request.method() !== 'GET') { writes.push(`${request.method()} ${url.pathname}`); return json({ error: 'Navigation must not write or call models.' }, 500); }
       const body = new Map([
+        ['/api/auth/me', { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', active: true, createdAt: '2026-12-10T00:00:00Z' } }],
+        ['/api/auth/status', { setupRequired: false, registrationEnabled: true }],
         ['/api/review-cases', { items: [], total: 0 }],
         ['/api/review-cases/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],

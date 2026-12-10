@@ -2,7 +2,7 @@ from tests.search import recorded_executions
 import copy
 import json
 import shutil
-import sqlite3
+import psycopg
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -13,14 +13,16 @@ from uuid import uuid4
 from lunar_api.common.errors import ServiceError
 from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.search.services.tools import BASE_SKILL, task_for
-from lunar_api.search.storage.repository import Repository, now
+from lunar_api.search.storage.repository import now
+from tests.database import Repository
 
 
 class RunStorageTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(__file__).resolve().parents[1] / '.cache' / 'tests'
         self.directory = self.root / str(uuid4())
-        self.repository = Repository(self.directory / 'search.sqlite3')
+        self.directory.mkdir(parents=True)
+        self.repository = Repository(self.directory / 'search-store')
 
     def tearDown(self):
         self.assertEqual(self.directory.resolve().parent, self.root.resolve())
@@ -198,9 +200,15 @@ class RunStorageTests(unittest.TestCase):
     def test_failure_during_execution_insert_rolls_back_every_part_of_terminal_commit(self):
         chat_id, request_id, snapshot = self.prepare()
         before = self.repository.run(request_id)
-        with closing(sqlite3.connect(self.repository.path)) as db, db:
-            db.execute("CREATE TRIGGER reject_execution BEFORE INSERT ON executions BEGIN SELECT RAISE(ABORT, 'test interrupted commit'); END")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with closing(self.repository.connect()) as db, db:
+            db.executescript("""
+                CREATE FUNCTION reject_execution() RETURNS trigger AS $$
+                BEGIN RAISE EXCEPTION 'test interrupted commit' USING ERRCODE='23514'; END;
+                $$ LANGUAGE plpgsql;
+                CREATE TRIGGER reject_execution BEFORE INSERT ON executions
+                FOR EACH ROW EXECUTE FUNCTION reject_execution();
+            """)
+        with self.assertRaises(psycopg.errors.CheckViolation):
             self.repository.finish_turn(chat_id, self.result(request_id, snapshot))
         self.assertEqual(self.repository.run(request_id), before)
         self.assertEqual(self.repository.conversation(chat_id)['messages'][-1]['status'], 'pending')
@@ -208,8 +216,8 @@ class RunStorageTests(unittest.TestCase):
         with self.assertRaises(ServiceError) as raised:
             self.repository.execution(request_id)
         self.assertEqual(raised.exception.status, 404)
-        with closing(sqlite3.connect(self.repository.path)) as db, db:
-            db.execute('DROP TRIGGER reject_execution')
+        with closing(self.repository.connect()) as db, db:
+            db.execute('DROP TRIGGER reject_execution ON executions')
         self.repository.finish_turn(chat_id, self.result(request_id, snapshot))
         self.assertEqual(self.repository.run(request_id)['status'], 'complete')
         self.assertEqual(len(recorded_executions(self.repository)), 1)

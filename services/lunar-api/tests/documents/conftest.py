@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from lunar_api.documents.app import create_app
+from tests.database import TestClient
+from tests.factories import documents_app as create_app
 
 
 @pytest.fixture

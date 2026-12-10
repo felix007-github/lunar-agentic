@@ -8,9 +8,9 @@ from pathlib import Path
 import httpx
 import uvicorn
 
-from lunar_api.studio.app import create_app
 from lunar_api.studio.core.config import Settings
 from lunar_api.studio.services.chat.service import ChatService
+from tests.factories import studio_app as create_app
 from tests.studio.fakes import MemoryChatStore
 
 

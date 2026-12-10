@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
 import { stopFixtureProcess } from '../../scripts/lunar-api-fixture.mjs';
 import { viteFixtureArgs } from './vite.fixture.mjs';
+import { componentAuthResponse, componentFixtureUser } from './auth.fixture.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../../', import.meta.url));
 function history(id, count) {
@@ -32,6 +33,8 @@ const json = (response, value, status = 200) => {
 const api = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
+    const account = componentAuthResponse(url.pathname);
+    if (account) return json(response, account);
     if (url.pathname === '/api/legal/state') return json(response, {
       configured: true, tasks: [], conversations: [...chats.values()].map(({ id, title }) => ({ id, title })),
     });
@@ -109,17 +112,18 @@ try {
     assert.ok(bounds.targetTop < bounds.scrollBottom, 'The jumped-to message must be visible in the chat viewport');
     assert.ok(bounds.navigatorTop >= bounds.headerBottom, 'The floating header must not cover navigation ticks');
   }
-  const initialStorage = await page.evaluateOnNewDocument(() => {
-    localStorage.setItem('loop-legal-bookmarks:navigation-main', '["request:navigation-main-3"]');
-  });
+  const preferencePrefix = `lunar-user:${componentFixtureUser.id}:`;
+  const initialStorage = await page.evaluateOnNewDocument(prefix => {
+    localStorage.setItem(prefix + 'loop-legal-bookmarks:navigation-main', '["request:navigation-main-3"]');
+  }, preferencePrefix);
   await page.goto(ui + '/search?conversation=navigation-main', { waitUntil: 'domcontentloaded' });
   await loaded();
   await page.removeScriptToEvaluateOnNewDocument(initialStorage.identifier);
   await saved(3);
-  assert.deepEqual(await page.evaluate(() => [
-    localStorage.getItem('assistant-bookmarks:navigation-main'),
-    localStorage.getItem('loop-legal-bookmarks:navigation-main'),
-  ]), ['["request:navigation-main-3"]', null], 'a saved bookmark migrates from its previous storage key');
+  assert.deepEqual(await page.evaluate(prefix => [
+    localStorage.getItem(prefix + 'assistant-bookmarks:navigation-main'),
+    localStorage.getItem(prefix + 'loop-legal-bookmarks:navigation-main'),
+  ], preferencePrefix), ['["request:navigation-main-3"]', null], 'a saved bookmark migrates within its account scope');
   assert.equal(await page.$$eval('.chat-navigation-tick', elements => elements.length), 32);
   assert.ok(await page.$eval(tick(0), element => {
     const style = getComputedStyle(element);

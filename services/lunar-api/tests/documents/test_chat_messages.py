@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from lunar_api.documents.app import create_app
+from tests.database import TestClient
+from tests.factories import documents_app as create_app
 
 from .test_review_cases import _upload_pair
 
@@ -80,7 +79,7 @@ def test_document_isolation_pagination_and_delete_cascade(client, tmp_path: Path
     assert client.delete(f"/api/review-cases/{first}").status_code == 204
     assert client.get(endpoint(first)).status_code == 404
     assert len(client.get(endpoint(second)).json()["items"]) == 5
-    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn:
+    with closing(client.app.state.documents.store._connect()) as conn:
         assert (
             conn.execute(
                 "SELECT COUNT(*) FROM chat_messages WHERE review_case_id = ?", (first,)
@@ -91,7 +90,7 @@ def test_document_isolation_pagination_and_delete_cascade(client, tmp_path: Path
 
 def test_chat_table_added_to_existing_database(client, tmp_path: Path):
     case_id = new_case(client)
-    with closing(sqlite3.connect(tmp_path / "lunar-agent.db")) as conn, conn:
+    with closing(client.app.state.documents.store._connect()) as conn, conn:
         conn.execute("DROP TABLE chat_messages")
     with TestClient(create_app(data_dir=str(tmp_path))) as migrated:
         assert migrated.get(f"/api/review-cases/{case_id}").status_code == 200

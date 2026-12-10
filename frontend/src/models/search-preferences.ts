@@ -1,3 +1,5 @@
+import { userPreferenceKey } from "@/auth/session-cache";
+
 const conversationKey = 'assistant-conversation';
 const previousConversationKey = 'loop-legal-conversation';
 
@@ -6,7 +8,7 @@ const previousBookmarksKey = (conversationId: string) => 'loop-legal-bookmarks:'
 
 function readPreference(key: string, previousKey: string) {
   try {
-    return localStorage.getItem(key) ?? localStorage.getItem(previousKey);
+    return localStorage.getItem(userPreferenceKey(key)) ?? localStorage.getItem(userPreferenceKey(previousKey));
   } catch {
     return null;
   }
@@ -15,12 +17,12 @@ function readPreference(key: string, previousKey: string) {
 function writePreference(key: string, previousKey: string, value: string | null) {
   try {
     if (value === null) {
-      localStorage.removeItem(key);
+      localStorage.removeItem(userPreferenceKey(key));
     } else {
-      localStorage.setItem(key, value);
+      localStorage.setItem(userPreferenceKey(key), value);
     }
     // Remove the old value after its replacement has been saved.
-    localStorage.removeItem(previousKey);
+    localStorage.removeItem(userPreferenceKey(previousKey));
   } catch {
     // Browser storage is optional for chat.
   }

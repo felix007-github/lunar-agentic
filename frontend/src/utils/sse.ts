@@ -1,3 +1,5 @@
+import { authenticatedFetch, sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
+
 export type ServerSentEvent = { event: string; data: string };
 const MAX_EVENT_CHARACTERS = 16 * 1024 * 1024;
 
@@ -19,8 +21,8 @@ export async function requestSse(
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   headers.set("Accept", "text/event-stream");
-  const signal = init.signal !== undefined ? init.signal : (input instanceof Request ? input.signal : undefined);
-  const response = await fetch(input, { ...init, headers, signal });
+  const signal = sessionRequestSignal(init.signal !== undefined ? init.signal : (input instanceof Request ? input.signal : undefined));
+  const response = await authenticatedFetch(input, { ...init, headers, signal });
   const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   return {
     response,

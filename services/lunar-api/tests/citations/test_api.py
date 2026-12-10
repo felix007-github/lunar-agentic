@@ -1,11 +1,11 @@
 import json
 
 import pytest
-from fastapi.testclient import TestClient
 
-from lunar_api.app import create_app
 from lunar_api.common.errors import ServiceError
 from lunar_api.config import Settings
+from tests.database import TestClient
+from tests.factories import create_app
 
 CASE = "Example v. Sample, 123 Test 456 (2026)"
 STATUTE = "《示例法》第十二条"
@@ -48,7 +48,11 @@ class Model:
 
 def application(directory, model):
     return create_app(
-        Settings(data_dir=directory, environ={}, env_file=None, legacy=False),
+        Settings(
+            data_dir=directory,
+            environ={},
+            env_file=None,
+        ),
         overrides={"citation_provider": model},
     )
 
