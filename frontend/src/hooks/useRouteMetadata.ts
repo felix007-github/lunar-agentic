@@ -7,10 +7,6 @@ NProgress.configure({ showSpinner: false });
 export function useRouteMetadata() {
   const location = useLocation();
   const matches = useMatches();
-  const hidePlatformNavigation = matches.some(({ handle }) => (
-    typeof handle === "object" && handle !== null &&
-    "hidePlatformNavigation" in handle && handle.hidePlatformNavigation === true
-  ));
 
   useEffect(() => { NProgress.done(); }, [location]);
 
@@ -23,5 +19,5 @@ export function useRouteMetadata() {
     document.title = title ? `${title} - Lunar Agent` : "Lunar Agent";
   }, [matches]);
 
-  return { location, hidePlatformNavigation };
+  return location;
 }

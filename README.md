@@ -1,16 +1,16 @@
 # Lunar Agentic
 
-以统一 Agent 工作平台为方向的个人学习项目。Studio 提供文档审阅与 AI 编辑，法律搜索提供资料检索与会话恢复，法律对话内支持上传 HTML、AI 引用识别、自动标注与导出；各业务共用一个 React 前端。
+以统一 Agent 工作平台为方向的个人学习项目。Data Bank 统一管理文档和检索资料，Studio 提供文档审阅与 AI 编辑，Assistant 提供资料检索与会话恢复；对话内支持上传 HTML、AI 引用识别、自动标注与导出，附件保留在会话中。各业务共用一个 React 前端。
 
 后端保持**两个服务和一个进程内共享库**：业务服务 [Lunar API](services/lunar-api/README.md)、能力服务 [MCP Tools](services/tools/README.md)，以及模型传输库 [Lunar Gateway](services/lunar-gateway/README.md)。Lunar API 采用模块化单体，documents、studio、search、citations 四个业务模块在同一 Python 环境和进程内协作。
 
-默认开发组合共三个应用进程：前端 **5100**、Lunar API **8000**、MCP Tools **4322**；PostgreSQL 是单独管理的数据基础设施，不改变业务服务划分。Gateway 库由 API 导入，无需启动。Tools 当前提供十条固定合成法律资料，保留独立边界用于 MCP 接入、独立发行和其他客户端复用。DEX 留在独立实验区。
+默认开发组合共三个应用进程：前端 **5100**、Lunar API **8000**、MCP Tools **4322**；PostgreSQL 是单独管理的数据基础设施，不改变业务服务划分。Gateway 库由 API 导入，无需启动。Tools 生产默认资料目录为空，原合成示例仅用于测试；独立边界用于 MCP 接入、独立发行和其他客户端复用。DEX 留在独立实验区。
 
 ## 应用入口
 
 | 应用 | 用途 | 前端页面 |
 | --- | --- | --- |
-| [Studio](docs/lunar-studio/ASSISTANT_INTEGRATION.md) | PDF/HTML 文件、文档编辑、摘要与修改提案 | [文件中心](http://127.0.0.1:5100/files-center) |
+| [Data Bank](docs/DATA_BANK.md) | 登录用户共享资料库，PDF/HTML 按审阅组展示；归属用户或当前管理员可管理 | [Data Bank](http://127.0.0.1:5100/files-center) |
 | [Assistant](services/lunar-api/src/lunar_api/search/README.md) | 法律资料检索、附件问答、引用与会话恢复 | [Assistant](http://127.0.0.1:5100/search) |
 | [引用标注](services/lunar-api/src/lunar_api/citations/README.md) | 上传 HTML、AI 识别引用、自动标注并导出 | [法律对话](http://127.0.0.1:5100/search) |
 
@@ -40,14 +40,14 @@ uv run lunar-dev
 
 其他平台可自行准备 PostgreSQL 并在服务端设置 `DATABASE_URL`。正式 API 必须配置 PostgreSQL，缺失或不可用时会明确报错。本地 PostgreSQL 默认为 `127.0.0.1:55432`；日常 `uv run lunar-dev` 在将启动 API 且数据库配置与本项目记录一致时自动确保它已启动，`--check` 不启动数据库，远程或其他 PostgreSQL 实例不由它启停。退出启动器只停止本次应用进程，保留 PG；仍可用 `uv run scripts/postgres.py start` 独立管理。
 
-`uv run lunar-dev` 是平台启动器的正式入口；`pnpm dev:platform` 保留为等价别名，供前端优先的工作流使用。二者最终都运行 `scripts/dev.py`。
+整站从仓库根目录运行 `uv run lunar-dev`，由 `scripts/dev.py` 启动各应用进程。
 
-`setup.py` 同步前后端锁定依赖，并在本仓 Git 工作副本的非 CI/production 环境安装本地 pre-commit；CI、production 或没有 Git 工作副本时跳过钩子安装。它不创建 `.env` 或模型凭据；PostgreSQL 配置由后续 `configure` 写入，模型设置需参考 [API 配置模板](services/lunar-api/.env.example) 另行提供。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的应用进程。
+`setup.py` 同步 Python 项目的锁定依赖，并在 `frontend/` 和 `experiments/dex/web/` 按各自的 `pnpm-lock.yaml` 安装前端依赖。本仓 Git 工作副本的非 CI/production 环境也会安装本地 pre-commit。它不创建 `.env` 或模型凭据；PostgreSQL 配置由后续 `configure` 写入，模型设置需参考 [API 配置模板](services/lunar-api/.env.example) 另行提供。启动器使用已有环境，统一端口和公开地址，退出时清理本次创建的应用进程。
 
 也可分别启动，每条命令使用独立终端：
 
 ```powershell
-pnpm dev
+pnpm --dir frontend dev
 uv run --directory services/lunar-api lunar-api
 uv run --directory services/tools tools
 ```
@@ -56,7 +56,7 @@ uv run --directory services/tools tools
 
 ## 用户与登录
 
-未登录访问业务页面会进入 `/login`。本地通过 `uv run lunar-dev` 启动且尚无账号时，会初始化管理员 **`admin` / `Abc123`**，沿用现有工作区数据；已有任何账号时不会新增或重置默认账号。可用 `uv run lunar-dev --no-local-admin` 关闭该初始化。未启用初始化的空库，首个自行注册的账号成为管理员；后续账号从独立的空工作区开始。聊天、文档、引用标注、运行记录与文件下载均按用户隔离，管理员的额外权限限于账号管理，不代表可以读取其他用户的业务数据。
+未登录访问业务页面会进入 `/login`。本地通过 `uv run lunar-dev` 启动且尚无账号时，会初始化管理员 **`admin` / `Abc123`**，沿用现有工作区数据；已有任何账号时不会新增或重置默认账号。可用 `uv run lunar-dev --no-local-admin` 关闭该初始化。未启用初始化的空库，首个自行注册账号成为管理员；后续账号私有工作区从空开始，但可浏览和下载共享 Data Bank。资料管理限归属用户或当前管理员；聊天、引用标注、运行记录与原编辑工作区仍按用户私有，管理员不因管理资料而获得他人私聊读取权。
 
 自行注册、创建账号和改密的密码仍需 10—128 个字符；六位默认密码仅用于上述本地初始化，登录后仍经过正常认证。开关及已有账号的处理见 [本地默认管理员](services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。登录使用 HttpOnly Cookie 和数据库中的会话摘要，固定有效期默认 12 小时。退出撤销当前会话，改密撤销其他会话，停用或变更角色撤销该账号全部会话。业务 API、流式接口、下载和 API 文档由后端认证；账号管理与改密在事务内复验当前会话和权限，用户工作区初始化后也会再次认证。前端在账号切换时清理旧状态，并拒绝迟到的旧请求结果。
 
@@ -107,7 +107,7 @@ lunar-agentic/
 
 统一配置入口为 `services/lunar-api/.env`，模板见 [.env.example](services/lunar-api/.env.example)。公共 `AI_*` 提供模型默认值，`STUDIO_`、`SEARCH_` 前缀可覆盖对应角色；浏览器只接收公开地址。`VITE_` 变量会进入前端产物，不用于凭据。
 
-正式业务元数据与 Agent 检查点统一使用 PostgreSQL，必须设置 `DATABASE_URL`；默认基础前缀 `DATABASE_SCHEMA_PREFIX=lunar` 用于全局账号和原工作区，后续用户的业务前缀由服务端独立分配。Documents、Studio、Search、Citations、检索缓存和检查点均按用户隔离。运行、维护和数据库测试统一使用 PostgreSQL，已移除 SQLite 存储实现、驱动和兼容分支。缺少配置或连接失败会明确报错。
+正式业务元数据与 Agent 检查点统一使用 PostgreSQL，必须设置 `DATABASE_URL`；默认基础前缀 `DATABASE_SCHEMA_PREFIX=lunar` 用于全局账号和原工作区，后续用户的业务前缀由服务端独立分配。源文件及业务表保留各用户归属，Data Bank 在授权后聚合共享资料，原私有案例、Studio、Search、Citations、检索缓存与检查点保持用户隔离。运行、维护和数据库测试统一使用 PostgreSQL，已移除 SQLite 存储实现、驱动和兼容分支。缺少配置或连接失败会明确报错。
 
 源码仓库的默认文件数据根为 Git 忽略的 `data/`；原工作区 PDF/HTML 仍在 `data/documents/files/`，后续用户分别位于 `data/users/<用户 ID>/documents/files/`。相对 `DATA_DIR` 以 `services/lunar-api` 为基准，模板中的 `../../data` 指向仓库根目录。`DATA_DIR`、`--data-dir` 或启动器的 `--data-root` 选择整个实例的本地文件根，不会切换 PostgreSQL；每个用户的 Documents 文件根都会与其数据库绑定。独立实例验收还需独立数据库或基础前缀及匹配初始化，不能任意切换已有库的文件目录。
 

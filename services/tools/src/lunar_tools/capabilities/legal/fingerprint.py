@@ -33,7 +33,7 @@ def implementation_fingerprint(rows=None) -> str:
         "engine": catalog.SEARCH_ENGINE,
         "sources": sources,
         # Keep list order: equal-ranked results use corpus row order.
-        "documents": catalog.documents() if rows is None else rows,
+        "documents": [] if rows is None else rows,
     }
     serialized = json.dumps(
         manifest,

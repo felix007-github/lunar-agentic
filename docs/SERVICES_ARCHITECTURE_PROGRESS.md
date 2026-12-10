@@ -4,7 +4,7 @@
 
 > **当前存储补充（2026-12-10）。** 运行、维护和数据库测试已统一使用 PostgreSQL，SQLite 存储、测试适配与旧导入工具均已退役；旧数据快照、校验报告和退役代码只保存在 `data/backups/`。Tools 的资料检索改为内存索引。下文 SQLite 缓存、独立 Orchestrator、旧命令和测试数字均为当时的历史证据。统一启动器匹配项目配置后按需启动本地 PG，完整验证使用 `uv run scripts/postgres.py test`；现行规则见 [Lunar API](../services/lunar-api/README.md#配置与数据)。
 
-> **当前用户模块补充（2026-12-10）。** Lunar API 已提供自行注册、Cookie 登录和管理员账号管理；本地启动器默认在空用户库初始化管理员并认领原工作区，关闭该初始化时由空库首个注册账号认领；已有任何账号时不重置，具体凭据与开关见 [Auth 本地初始化](../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。后续账号按服务端身份隔离 PostgreSQL schema、文件及可选向量 collection。管理员权限不提供跨用户业务读取。根入口在分派前及用户应用初始化后校验会话，账号管理和改密在事务内复核当前会话与权限；前端处理账号切换、跨标签同步及迟到响应。该实现仍按单 API 实例运行，注销不等同于统一取消所有已启动任务。下文“认证尚未完成”等描述保留为历史状态；当前边界、会话撤销及容量限制见[架构说明](ARCHITECTURE.md#登录权限与请求分派)和 [Auth 说明](../services/lunar-api/src/lunar_api/auth/README.md)。
+> **当前用户模块补充（2026-12-10）。** Lunar API 提供自行注册、Cookie 登录和管理员账号管理；本地启动器默认在空用户库初始化管理员并认领原工作区，关闭时由首个注册账号认领，已有账号不重置，规则见 [Auth 本地初始化](../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。后续用户保留独立存储归属，Data Bank 聚合现有资料供全部登录用户读取和下载，归属用户或当前管理员可管理，不搬迁源文件及元数据。原聊天、编辑工作区、Search/Citations 会话、Studio Run 与检查点仍私有，管理员无额外私聊读取权。根入口及用户初始化后校验会话，敏感操作复核当前权限；前端处理账号切换、跨标签及迟到响应。仍按单 API 实例运行，注销不等同于取消全部已启动任务。下文历史描述保留，当前边界见[架构说明](ARCHITECTURE.md#登录权限与请求分派)和 [Auth 说明](../services/lunar-api/src/lunar_api/auth/README.md)。
 
 > 2026-10-31 更新：Node AI Service 的全部 HTTP 能力已迁入独立 uv 项目
 > [`services/orchestrator`](../services/lunar-api/src/lunar_api/studio/README.md)，默认复用 8001 端口。

@@ -1,6 +1,6 @@
 # DEX Lab
 
-独立的 React + TypeScript 钱包工作台，接入当前 pnpm workspace；后端位于 `experiments/dex/api`，使用 Python + FastAPI。
+独立的 React + TypeScript 钱包工作台，在本目录管理 pnpm 配置和锁文件。后端位于 `experiments/dex/api`，使用 Python + FastAPI。
 
 ## 当前版本：钱包基础
 
@@ -20,11 +20,11 @@
 uv run --locked scripts/setup.py
 ```
 
-然后在仓库根目录用两个终端分别启动：
+只同步 DEX 前端依赖时，在本目录运行 `pnpm install --frozen-lockfile`。然后在仓库根目录用两个终端分别启动：
 
 ```powershell
 uv run --directory experiments/dex/api dev
-pnpm dev:dex-lab
+pnpm --dir experiments/dex/web dev
 ```
 
 前端地址为 [127.0.0.1:5173](http://127.0.0.1:5173)，
@@ -39,7 +39,7 @@ Vite 将 `/api` 代理到 DEX API。后端 `dev` 命令启用重载，`start` �
 在仓库根目录执行：
 
 ```powershell
-pnpm build:dex-lab
+pnpm --dir experiments/dex/web build
 uv run --directory experiments/dex/api pytest
 ```
 
@@ -59,7 +59,7 @@ uv run --directory experiments/dex/api pytest
 
 下一步按顺序完成：白名单 ERC-20 余额与金额精度 → AMM 教学计算器 → Python 代理 0x 报价 → 授权与 Swap → 交易恢复 → 基础行情。真实报价需要自行配置 0x API 密钥；当前不使用模拟报价冒充真实行情。
 
-依赖版本以前端工作区 `pnpm-lock.yaml` 和 `experiments/dex/api/uv.lock` 为准。当前使用 wagmi 3.x，阅读教程时对应其 3.x 文档（`useConnection`、`useConnectors` 和 mutation API）。只使用浏览器注入钱包，不安装额外钱包 SDK。
+依赖版本以本目录的 `pnpm-lock.yaml` 和 `experiments/dex/api/uv.lock` 为准。当前使用 wagmi 3.x，阅读教程时对应其 3.x 文档（`useConnection`、`useConnectors` 和 mutation API）。只使用浏览器注入钱包，不安装额外钱包 SDK。
 
 前端运行在 5173，Vite 将 `/api` 代理到 DEX API 的 8002 端口，可与审核应用并行运行。
 后端布局采用 `src/dex_api`、`tests`、独立 `pyproject.toml` 和 `uv.lock`，详见 [DEX API](../api/README.md)。

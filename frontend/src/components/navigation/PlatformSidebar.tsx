@@ -1,7 +1,10 @@
 import { WtIcon } from "@mache-hangar/components/react";
 import type { RefObject } from "react";
+import { TeamOutlined } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { AccountMenu } from "@/auth/AccountMenu";
+import { AuthStatus } from "@/auth/AuthStatus";
+import { useAuth } from "@/auth/useAuth";
 
 type PlatformSidebarProps = Readonly<{
   pathname: string;
@@ -14,15 +17,15 @@ type PlatformSidebarProps = Readonly<{
 }>;
 
 export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileToggle, onCloseMenu, onToggleMenu, onToggleCollapsed }: PlatformSidebarProps) {
+  const { phase, user } = useAuth();
+  const accountId = phase === "authenticated" ? user?.id : undefined;
   const collapseLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const navigation = [
     {
       to: "/files-center",
-      label: "Workstation",
+      label: "Data Bank",
       icon: "article",
-      active:
-        pathname === "/files-center" ||
-        pathname.startsWith("/human-loop/"),
+      active: pathname === "/files-center",
     },
     {
       to: "/search",
@@ -81,9 +84,25 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
               <span className="app-navigation-label">{item.label}</span>
             </Link>
           ))}
+          {accountId && (
+            <Link
+              id="auth-manage-users"
+              to="/users"
+              className={`app-navigation-link${pathname === "/users" ? " active" : ""}`}
+              aria-label="Users"
+              aria-current={pathname === "/users" ? "page" : undefined}
+              title="Users"
+              onClick={() => {
+                onCloseMenu();
+              }}
+            >
+              <span className="app-navigation-icon" aria-hidden="true"><TeamOutlined /></span>
+              <span className="app-navigation-label">Users</span>
+            </Link>
+          )}
         </nav>
         <div className="app-sidebar-account">
-          <AccountMenu />
+          {accountId ? <AccountMenu key={accountId} /> : <AuthStatus placement="account" />}
         </div>
         <div className="app-sidebar-footer">
           <button

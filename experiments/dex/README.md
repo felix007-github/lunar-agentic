@@ -9,7 +9,7 @@
 
 ```powershell
 uv run --directory experiments/dex/api dev
-pnpm dev:dex-lab
+pnpm --dir experiments/dex/web dev
 ```
 
-沿用根 pnpm 工作区和自身 uv 环境，不新增平台依赖。
+前端在 `experiments/dex/web/` 管理 pnpm 配置和锁文件，后端在 `experiments/dex/api/` 管理 uv 环境。

@@ -60,6 +60,6 @@ export const authApi = {
   users: (signal?: AbortSignal) => request<{ items: AuthUser[] }>("/users", { signal }, true),
   createUser: (credentials: AccountCredentials & { role: UserRole }) =>
     request<{ user: AuthUser }>("/users", json(credentials), true),
-  updateUser: (id: string, changes: { active?: boolean; role?: UserRole; displayName?: string }) =>
-    request<{ user: AuthUser }>("/users/" + encodeURIComponent(id), json(changes, "PATCH"), true),
+  updateUser: (id: string, changes: { active?: boolean; role?: UserRole; displayName?: string }, signal?: AbortSignal) =>
+    request<{ user: AuthUser }>("/users/" + encodeURIComponent(id), { ...json(changes, "PATCH"), signal }, true),
 };

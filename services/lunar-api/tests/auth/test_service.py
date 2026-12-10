@@ -11,6 +11,7 @@ from tests.database import database_for
 
 from lunar_api.auth import AuthService, public_user
 from lunar_api.auth import service as service_module
+from lunar_api.auth import users as users_module
 from lunar_api.auth.limits import AttemptLimits
 from lunar_api.auth.passwords import verify_password
 from lunar_api.common.errors import ServiceError
@@ -180,7 +181,7 @@ def test_members_cannot_manage_accounts_or_escalate_by_forging_actor_role(servic
     admin = service.register("admin", PASSWORD)
     member = service.register("member", PASSWORD)
     forged = {**member.user, "role": "admin"}
-    raises_status(403, service.users, forged, current_token=member.token)
+    assert len(service.users(forged, current_token=member.token)) == 2
     raises_status(403, service.create_user, forged, "third", PASSWORD, current_token=member.token)
     raises_status(
         403,
@@ -298,7 +299,7 @@ def test_sensitive_operations_require_a_session_belonging_to_the_actor(service, 
 
 def test_create_user_rechecks_the_admin_session_after_password_work(service, monkeypatch):
     admin = service.register("admin", PASSWORD)
-    original = service_module.hash_password
+    original = users_module.hash_password
 
     def hash_and_logout(password):
         encoded = original(password)
@@ -306,7 +307,7 @@ def test_create_user_rechecks_the_admin_session_after_password_work(service, mon
         return encoded
 
     with monkeypatch.context() as patch:
-        patch.setattr(service_module, "hash_password", hash_and_logout)
+        patch.setattr(users_module, "hash_password", hash_and_logout)
         raises_status(
             401, service.create_user, admin.user, "third", PASSWORD, current_token=admin.token
         )

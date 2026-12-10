@@ -10,11 +10,11 @@ function initialCollapsed() {
   }
 }
 
-export function usePlatformNavigation(routeKey: string, hidden: boolean) {
+export function usePlatformNavigation(routeKey: string) {
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [menuLocation, setMenuLocation] = useState<string | null>(null);
   const mobileToggle = useRef<HTMLButtonElement>(null);
-  const navigationOpen = !hidden && menuLocation === routeKey;
+  const navigationOpen = menuLocation === routeKey;
 
   useEffect(() => {
     try {

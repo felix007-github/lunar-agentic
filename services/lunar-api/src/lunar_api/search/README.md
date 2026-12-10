@@ -1,6 +1,6 @@
 # Search
 
-Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料搜索模块，与 Documents、Studio、Citations 共用生产入口和端口，不单独部署。HTTP 入口为 `/api/legal`，前端为 `/search`，负责法律会话、流式回复、引用、受控工具调用、持久执行记录和 LangGraph 中断恢复。当前资料为合成演示数据，不连接真实法律数据库。
+Search 是 [Lunar API](../../../README.md) 同一业务进程内的法律资料搜索模块，与 Documents、Studio、Citations 共用生产入口和端口，不单独部署。HTTP 入口为 `/api/legal`，前端为 `/search`，负责法律会话、流式回复、引用、受控工具调用、持久执行记录和 LangGraph 中断恢复。当前 Tools 生产默认资料目录为空，尚未连接真实法律数据库；合成示例仅用于隔离测试，默认资料检索正常返回空结果。
 
 Assistant 页面支持上传 HTML、[引用标注与文件预览](../citations/README.md)、围绕会话附件连续问答和显式恢复中断的搜索。在仓库根目录运行 `uv run lunar-dev` 可启动包含 Tools 的默认开发组合。前端浏览器验证入口见[前端开发](../../../../../docs/development/frontend.md)。
 

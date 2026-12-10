@@ -52,6 +52,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
     });
   }, [setIdentity]);
 
+  const revalidate = useCallback(async () => {
+    if (!currentUser.current || pendingMutation.current || document.visibilityState === "hidden") return;
+    const request = ++generation.current;
+    try {
+      const user = await authApi.me();
+      if (request !== generation.current) return;
+      if (!user) expire();
+      else {
+        setIdentity(user);
+        setState(previous => ({ ...previous, phase: "authenticated", user }));
+      }
+    } catch {
+      // A temporary connection failure is different from a rejected session.
+    }
+  }, [expire, setIdentity]);
+
   useEffect(() => {
     void refresh();
     const expired = () => {
@@ -68,21 +84,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setState(previous => ({ ...previous, phase: "loading" }));
         void refresh();
       };
-    }
-    async function revalidate() {
-      if (!currentUser.current || pendingMutation.current || document.visibilityState === "hidden") return;
-      const request = ++generation.current;
-      try {
-        const user = await authApi.me();
-        if (request !== generation.current) return;
-        if (!user) expire();
-        else {
-          setIdentity(user);
-          setState(previous => ({ ...previous, phase: "authenticated", user }));
-        }
-      } catch {
-        // A temporary connection failure is different from a rejected session.
-      }
     }
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
@@ -105,7 +106,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       channel.current?.close();
       channel.current = null;
     };
-  }, [expire, refresh, setIdentity]);
+  }, [expire, refresh, revalidate]);
 
   function mutate<T>(operation: () => Promise<T>) {
     // An old logout response must finish clearing its cookie before a new login
@@ -145,7 +146,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }
 
   return (
-    <AuthContext.Provider value={{ ...state, refresh: retry, login: credentials => authenticate("login", credentials), register: credentials => authenticate("register", credentials), logout }}>
+    <AuthContext.Provider value={{ ...state, refresh: retry, revalidate, login: credentials => authenticate("login", credentials), register: credentials => authenticate("register", credentials), logout }}>
       {children}
     </AuthContext.Provider>
   );

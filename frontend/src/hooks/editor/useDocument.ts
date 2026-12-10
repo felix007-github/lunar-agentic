@@ -4,6 +4,8 @@ import {
   getTaskDetail,
   updateReviewCaseHtml,
 } from "@/services/documents-api";
+import { libraryApi } from "@/services/library-api";
+import type { LibraryItemContent } from "@/types/library";
 import { useCallback, useEffect, useState } from "react";
 
 type DocumentState = Readonly<{
@@ -19,6 +21,11 @@ type DocumentState = Readonly<{
   title: string;
 }>;
 
+export type ReviewDocumentSource = Readonly<
+  { reviewCaseId?: string; libraryReview?: never } |
+  { reviewCaseId?: never; libraryReview: LibraryItemContent }
+>;
+
 async function fetchHtmlFile(url: string) {
   const response = await authenticatedFetch(url);
   if (!response.ok) {
@@ -29,12 +36,25 @@ async function fetchHtmlFile(url: string) {
   return response.text();
 }
 
-export function useDocument(reviewCaseId?: string) {
-  const [loadedDocument, setLoadedDocument] =
-    useState<DocumentState>();
+export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSource) {
+  const documentId = libraryReview?.item.id ?? reviewCaseId;
+  const [loadedDocument, setLoadedDocument] = useState<DocumentState | undefined>(() => {
+    if (!libraryReview) return undefined;
+    const { item, content } = libraryReview;
+    const pdf = item.files?.find(file => file.contentType === "application/pdf");
+    return {
+      documentId: item.id,
+      initialHtml: content ?? "",
+      pdfUrl: pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined,
+      sourceHtml: "",
+      status: "ready",
+      targetHtml: content ?? "",
+      title: item.title || item.filename || "Document Review",
+    };
+  });
 
   const document: DocumentState =
-    !reviewCaseId
+    !documentId
       ? {
           documentId: "",
           initialHtml: "",
@@ -44,10 +64,10 @@ export function useDocument(reviewCaseId?: string) {
           targetHtml: "",
           title: "Document Review",
         }
-      : loadedDocument?.documentId === reviewCaseId
+      : loadedDocument?.documentId === documentId
         ? loadedDocument
         : {
-            documentId: reviewCaseId,
+            documentId,
             initialHtml: "",
             sourceHtml: "",
             status: "loading",
@@ -78,11 +98,11 @@ export function useDocument(reviewCaseId?: string) {
         setLoadedDocument({
           documentId: caseId,
           initialHtml: targetHtml,
-          pdfUrl: getFileDownloadUrl(reviewCase.pdf_file_id),
+          pdfUrl: reviewCase.pdf_file_id ? getFileDownloadUrl(reviewCase.pdf_file_id) : undefined,
           sourceHtml: "",
           status: "ready",
           targetHtml,
-          title: reviewCase.html_filename || "Document Review",
+          title: reviewCase.display_name || reviewCase.html_filename || "Document Review",
         });
       }
     };
@@ -111,27 +131,26 @@ export function useDocument(reviewCaseId?: string) {
   const updateTargetHtml = useCallback(
     (targetHtml: string) => {
       setLoadedDocument((current) => {
-        if (!current || current.documentId !== reviewCaseId) {
+        if (!current || current.documentId !== documentId) {
           return current;
         }
         return { ...current, targetHtml };
       });
     },
-    [reviewCaseId],
+    [documentId],
   );
 
   const saveTargetHtml = useCallback(
     async (targetHtml: string) => {
-      if (!reviewCaseId) {
-        throw new Error("Missing review case id.");
-      }
-      const response = await updateReviewCaseHtml(reviewCaseId, targetHtml);
-      if (!response.success || !response.data) {
-        throw new Error(response.message || "Failed to save HTML.");
+      const response = libraryReview
+        ? await libraryApi.saveReviewHtml(libraryReview.item.id, targetHtml)
+        : reviewCaseId ? await updateReviewCaseHtml(reviewCaseId, targetHtml) : undefined;
+      if (!response?.success || !response.data) {
+        throw new Error(response?.message || "Failed to save HTML.");
       }
       updateTargetHtml(targetHtml);
     },
-    [reviewCaseId, updateTargetHtml],
+    [libraryReview, reviewCaseId, updateTargetHtml],
   );
 
   return {

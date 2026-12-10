@@ -12,7 +12,7 @@ export type Message = {
   attachmentClarification?: { questionMessageId: string; options: { id: string; filename: string }[] };
   run?: ChatRun;
   summary?: { conclusion: string; points: { text: string; citationIds: string[] }[]; limitations: string };
-  sources?: { id: string; title: string; jurisdiction: string; year: number; text: string }[];
+  sources?: { id: string; title: string; jurisdiction: string; year: number; text: string; synthetic?: boolean }[];
 };
 export type Conversation = { id: string; title?: string; messages: Message[] };
 export type ChatState = {

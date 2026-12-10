@@ -1,7 +1,7 @@
-import { WtIcon, WtTooltip } from "@mache-hangar/components/react";
+import { WtIcon } from "@mache-hangar/components/react";
 import { CloseOutlined } from "@ant-design/icons";
-import { Modal } from "antd";
-import { useState } from "react";
+import { Modal, Tooltip } from "antd";
+import { useState, type ReactNode } from "react";
 import { UiButton } from "../common/UiButton";
 import "./styles.scss";
 
@@ -12,6 +12,7 @@ type EditorHeaderProps = Readonly<{
   pdfUrl?: string;
   saving: boolean;
   title: string;
+  actions?: ReactNode;
 }>;
 
 export function EditorHeader({
@@ -21,6 +22,7 @@ export function EditorHeader({
   pdfUrl,
   saving,
   title,
+  actions,
 }: EditorHeaderProps) {
   const [closeConfirmationOpen, setCloseConfirmationOpen] = useState(false);
 
@@ -39,31 +41,42 @@ export function EditorHeader({
         <strong>{title}</strong>
         <div className="document-page__header-controls">
           <div className="document-page__header-actions">
-            <WtTooltip content="Open source PDF in a new tab">
+            {(!actions || pdfUrl) && (
+              <Tooltip
+                title="Open source PDF in a new tab"
+                placement="left"
+                trigger={["hover", "focus"]}
+                getPopupContainer={trigger => trigger.ownerDocument.body}
+              >
+                <span className="document-page__pdf-action">
+                  <UiButton
+                    disabled={!pdfUrl}
+                    aria-label="Open source PDF in a new tab"
+                    onPress={() => {
+                      if (pdfUrl) window.open(pdfUrl, "_blank", "noopener,noreferrer");
+                    }}
+                    plain
+                    size="medium"
+                    style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}
+                  >
+                    <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
+                  </UiButton>
+                </span>
+              </Tooltip>
+            )}
+            {actions ?? (
               <UiButton
-                disabled={!pdfUrl}
-                aria-label="Open source PDF in a new tab"
-                onPress={() => {
-                  if (pdfUrl) window.open(pdfUrl, "_blank", "noopener,noreferrer");
-                }}
+                disabled={!canSave || saving}
+                loading={saving}
+                onPress={onSave}
                 plain
                 size="medium"
-                style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}
+                style={{ height: "32px" }}
+                title={canSave ? "Save HTML" : "Save is unavailable"}
               >
-                <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
+                Save
               </UiButton>
-            </WtTooltip>
-            <UiButton
-              disabled={!canSave || saving}
-              loading={saving}
-              onPress={onSave}
-              plain
-              size="medium"
-              style={{ height: "32px" }}
-              title={canSave ? "Save HTML" : "Save is unavailable"}
-            >
-              Save
-            </UiButton>
+            )}
           </div>
         </div>
       </header>

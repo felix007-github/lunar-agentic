@@ -1,4 +1,4 @@
-"""Review-case (PDF↔HTML pair) endpoints."""
+"""Review cases for HTML documents and their optional source PDFs."""
 
 from __future__ import annotations
 
@@ -118,4 +118,5 @@ def _to_review_case_list_item(row: dict) -> ReviewCaseListItem:
         update_at=row["update_at"],
         pdf_filename=row["pdf_filename"],
         html_filename=row["html_filename"],
+        display_name=row.get("display_name") if row["pdf_file_id"] is None else None,
     )

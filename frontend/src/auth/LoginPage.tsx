@@ -14,15 +14,15 @@ export function LoginPage() {
   const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const canSubmit = auth.phase === "anonymous" && !busy;
   const next = safeReturnPath(query.get("next"), window.location.origin);
   const modeQuery = new URLSearchParams({ next, ...(registering ? {} : { mode: "register" }) });
 
-  if (auth.phase === "loading" || auth.phase === "error") return <AuthStatus />;
-  if (auth.user) return <Navigate to={next} replace />;
+  if (auth.phase === "authenticated" && auth.user) return <Navigate to={next} replace />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (!canSubmit) return;
     const values = new FormData(event.currentTarget);
     const username = String(values.get("username") ?? "").trim();
     const password = String(values.get("password") ?? "");
@@ -66,8 +66,9 @@ export function LoginPage() {
             <label htmlFor="auth-confirm-password">确认密码</label>
             <Input.Password id="auth-confirm-password" name="confirmPassword" autoComplete="new-password" placeholder="再次输入密码" required minLength={10} maxLength={128} disabled={busy} />
           </>}
-          <UiButton id="auth-submit" className="auth-submit" size="large" loading={busy} disabled={busy} onPress={() => form.current?.requestSubmit()}>{registering ? "创建账号并进入" : "登录"}</UiButton>
+          <UiButton id="auth-submit" className="auth-submit" size="large" loading={busy} disabled={!canSubmit} onPress={() => form.current?.requestSubmit()}>{registering ? "创建账号并进入" : "登录"}</UiButton>
           <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
+          <AuthStatus />
         </form>
         <p className="auth-switch">{registering ? "已有账号？" : "还没有账号？"}<Link id="auth-switch-mode" to={"/login?" + modeQuery} onClick={() => setError("")}>{registering ? "返回登录" : "创建账号"}</Link></p>
         <p className="auth-privacy">每个账号的文档、对话和引用标注相互独立。</p>

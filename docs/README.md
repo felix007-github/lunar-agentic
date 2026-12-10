@@ -10,6 +10,7 @@
 | 模块化业务后端与外部能力边界 | [架构说明](ARCHITECTURE.md) |
 | 两个后端服务、一个共享库及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
 | 唯一业务 API、配置与数据位置 | [Lunar API](../services/lunar-api/README.md) |
+| 统一资料库、来源、入库保留与导入规则 | [Data Bank](DATA_BANK.md) |
 | 注册、登录、权限复验与用户数据隔离 | [Auth](../services/lunar-api/src/lunar_api/auth/README.md) |
 | 文件、案例与聊天存储 | [documents](../services/lunar-api/src/lunar_api/documents/README.md) |
 | 文档模型、提案、人工处理与检索 | [studio](../services/lunar-api/src/lunar_api/studio/README.md) |

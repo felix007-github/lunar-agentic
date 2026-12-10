@@ -22,10 +22,12 @@ from .config import Settings
 from .conversation_service import ConversationService
 from .documents import module as documents_module
 from .http import configure_http
+from .library import LibraryService
 from .search import module as search_module
 from .search.ai.provider import Provider as SearchProvider
 from .search.infrastructure.tools_client import ToolsClient
 from .search.storage.repository import Repository as SearchRepository
+from .shared_library import SharedLibraryCatalog
 from .storage.database import PostgresDatabase
 from .studio import module as studio_module
 
@@ -113,6 +115,7 @@ def create_user_app(
                     except SearchError as error:
                         if error.status != 404:
                             raise
+            app.state.library = await run_blocking(LibraryService, documents.store, tools_client)
             await stack.enter_async_context(search_module.lifespan(search))
             yield
 
@@ -161,7 +164,12 @@ def create_app(settings: Settings | None = None, *, overrides: dict | None = Non
             session_hours=settings.auth_session_hours,
             cookie_secure=settings.auth_cookie_secure,
         )
-        tenants = TenantApplications(settings, database, overrides=overrides)
+        shared_library = SharedLibraryCatalog(
+            settings, database, tools_client=overrides.get("tools_client")
+        )
+        tenants = TenantApplications(
+            settings, database, overrides=overrides, shared_library=shared_library
+        )
     except BaseException:
         if own_database:
             database.close()
@@ -172,6 +180,7 @@ def create_app(settings: Settings | None = None, *, overrides: dict | None = Non
         async with AsyncExitStack() as stack:
             if own_database:
                 stack.push_async_callback(run_blocking, database.close)
+            stack.push_async_callback(run_blocking, shared_library.close)
             if settings.auth_local_admin:
                 await run_blocking(auth.ensure_local_admin)
             await stack.enter_async_context(tenants.lifespan())
@@ -182,6 +191,7 @@ def create_app(settings: Settings | None = None, *, overrides: dict | None = Non
     app.state.database = database
     app.state.auth = auth
     app.state.tenants = tenants
+    app.state.shared_library = shared_library
 
     @app.exception_handler(RequestValidationError)
     async def invalid_auth_request(request, error):

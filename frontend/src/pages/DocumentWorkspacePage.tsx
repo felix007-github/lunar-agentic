@@ -1,22 +1,121 @@
-import { useAssistantState } from "@/components/assistant";
+import { AssistantPanel, useAssistantState } from "@/components/assistant";
+import PageLoading from "@/components/common/loading/PageLoading";
 import type { HtmlEditorElement } from "@/components/editor/HtmlEditor";
+import { LibraryMaterialPreview } from "@/components/library/LibraryMaterialPreview";
+import {
+  getHumanLoopPath,
+  getPrivateReviewCaseId,
+  hasReviewableHtml,
+  isLibraryItemId,
+  pairedReviewContentType,
+} from "@/models/library-review";
+import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
+import { libraryApi } from "@/services/library-api";
+import type { LibraryItemContent } from "@/types/library";
 import { WtNotificationService } from "@mache-hangar/components/react";
+import { Alert, Empty } from "antd";
 import type { HtmlEditorMode } from "../editor/index";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { extractTargetAmendments } from "../models/editor/amendments";
 import { DocumentAssistant } from "../components/editor/DocumentAssistant";
 import { DocumentEditor } from "../components/editor/DocumentEditor";
 import { EditorHeader } from "../components/editor/EditorHeader";
 import type { EditorSelectionContext } from "../types/editor-selection";
-import { useDocument } from "../hooks/editor/useDocument";
+import { useDocument, type ReviewDocumentSource } from "../hooks/editor/useDocument";
 import { EditorWorkspaceLayout } from "../layouts/EditorWorkspaceLayout";
 import { useAssistantPanelResize } from "../hooks/editor/useAssistantPanelResize";
 import { useAmendmentValidation } from "../hooks/editor/useAmendmentValidation";
 import { useTargetValidationStyles } from "../hooks/editor/useTargetValidationStyles";
 
 export default function DocumentWorkspacePage() {
-  const { id: reviewCaseId } = useParams<{ id: string }>();
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const closeDocument = useCallback(() => {
+    window.close();
+    window.setTimeout(() => {
+      if (!window.closed) void navigate("/files-center", { replace: true });
+    }, 0);
+  }, [navigate]);
+
+  if (id && isLibraryItemId(id)) {
+    return <LibraryWorkspace key={id} itemId={id} onClose={closeDocument} />;
+  }
+  return <ReviewCaseWorkspace key={id} source={{ reviewCaseId: id }} onClose={closeDocument} />;
+}
+
+async function readReviewContent(detail: LibraryItemContent, signal: AbortSignal) {
+  const { item } = detail;
+  if (item.contentType !== pairedReviewContentType) return detail;
+  const html = item.files?.find(file => file.contentType.startsWith("text/html"));
+  if (!html) throw new Error("配对资料缺少 HTML 文件。");
+  const result = await libraryApi.item(html.id, signal);
+  if (!result.success || !result.data) throw new Error(result.message || "无法读取配对 HTML。");
+  if (!result.data.item.contentType.startsWith("text/html")) {
+    throw new Error("配对 HTML 格式与资料信息不一致。");
+  }
+  return { item, content: result.data.content };
+}
+
+function LibraryWorkspace({ itemId, onClose }: Readonly<{ itemId: string; onClose: () => void }>) {
+  const navigate = useNavigate();
+  const [error, setError] = useState<string>();
+  const [detail, setDetail] = useState<LibraryItemContent>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = sessionRequestSignal(controller.signal);
+
+    async function openReview() {
+      const result = await libraryApi.item(itemId, signal);
+      if (signal.aborted) return;
+      if (!result.success || !result.data) throw new Error(result.message || "无法读取资料。");
+
+      const { item } = result.data;
+      if (item.requiresReview) {
+        const opened = await libraryApi.openHtmlReview(item.id, signal);
+        if (signal.aborted) return;
+        const nextId = opened.data?.itemId;
+        if (!opened.success || !nextId || nextId === itemId) {
+          throw new Error(opened.message || "无法打开人工审核。");
+        }
+        await navigate(getHumanLoopPath(nextId), { replace: true });
+        return;
+      }
+      const loaded = getPrivateReviewCaseId(item) ? result.data : await readReviewContent(result.data, signal);
+      if (!signal.aborted) setDetail(loaded);
+    }
+
+    void openReview().catch((failure: unknown) => {
+      if (!signal.aborted) {
+        setError(failure instanceof Error ? failure.message : "无法打开人工审核。");
+      }
+    });
+    return () => controller.abort();
+  }, [itemId, navigate]);
+
+  if (error) {
+    return <Alert type="error" showIcon message="无法打开人工审核" description={error}
+      action={<Link to="/files-center" replace>返回资料库</Link>} />;
+  }
+  if (!detail) return <PageLoading text="正在打开人工审核…" />;
+  const privateCaseId = getPrivateReviewCaseId(detail.item);
+  if (privateCaseId) {
+    const pdf = detail.item.files?.find(file => file.contentType === "application/pdf");
+    return <ReviewCaseWorkspace source={{ reviewCaseId: privateCaseId }} onClose={onClose}
+      pdfUrl={pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined} />;
+  }
+  if (detail.item.canEdit && hasReviewableHtml(detail.item)) {
+    return <ReviewCaseWorkspace source={{ libraryReview: detail }} onClose={onClose} />;
+  }
+  return <LibraryMaterialPreview detail={detail} onClose={onClose} />;
+}
+
+function ReviewCaseWorkspace({ source, onClose, pdfUrl }: Readonly<{
+  source: ReviewDocumentSource;
+  onClose: () => void;
+  pdfUrl?: string;
+}>) {
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const htmlEditorRef = useRef<HtmlEditorElement>(null);
@@ -31,7 +130,7 @@ export default function DocumentWorkspacePage() {
     document: documentState,
     saveTargetHtml,
     updateTargetHtml,
-  } = useDocument(reviewCaseId);
+  } = useDocument(source);
   const {
     documentId,
     initialHtml,
@@ -163,7 +262,10 @@ export default function DocumentWorkspacePage() {
 
   return (
     <EditorWorkspaceLayout
-      assistant={
+      assistant={source.libraryReview ? (
+        <AssistantPanel ariaLabel="AI document assistant" className="document-assistant"
+          chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="可以编辑和保存正文。助手在资料所有者的工作区可用。" />} />
+      ) : (
         <DocumentAssistant
           documentId={documentId}
           editorMode={modeSwitching ? "raw" : editorMode}
@@ -179,7 +281,7 @@ export default function DocumentWorkspacePage() {
           onRunValidation={runValidation}
           onUploadValidationSkill={uploadValidationSkill}
         />
-      }
+      )}
       editor={
         <DocumentEditor
           key={documentId}
@@ -205,9 +307,9 @@ export default function DocumentWorkspacePage() {
         <EditorHeader
           canSave={canSave && !modeSwitching}
           saving={saving}
-          pdfUrl={documentState.pdfUrl}
+          pdfUrl={pdfUrl ?? documentState.pdfUrl}
           title={documentTitle}
-          onClose={() => window.close()}
+          onClose={onClose}
           onSave={() => void handleSave()}
         />
       }

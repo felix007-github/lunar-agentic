@@ -84,9 +84,9 @@ async def compose_summary(state: SearchState, runtime: Runtime[SearchContext]) -
         summary = validate_summary(parse_object(raw))
     else:
         summary = {
-            "conclusion": "合成资料库中未检索到符合本轮工具条件的资料。",
+            "conclusion": "当前资料目录中未检索到符合本轮条件的资料。",
             "points": [],
-            "limitations": "本轮没有模型生成；未连接真实法律数据库，不代表实际不存在相关法律依据。",
+            "limitations": "本轮未调用模型生成资料总结。请补充资料或检查资料源，空结果不代表不存在相关依据。",
         }
     record = {
         "id": "summary", "kind": "compose_summary", "name": LABELS["compose_summary"],

@@ -7,10 +7,19 @@ import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
-from lunar_tools.capabilities.legal import CatalogValidationError, DocumentCatalog
+from lunar_tools.capabilities.legal import (
+    CatalogValidationError,
+    DocumentCatalog,
+    implementation_fingerprint,
+)
 from lunar_tools.server import create_server
 from mcp import Client
 from mcp.types import TextContent
+
+try:
+    from .fixtures import sample_documents
+except ImportError:
+    from fixtures import sample_documents
 
 
 @asynccontextmanager
@@ -37,8 +46,27 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.contents[0].mime_type, "application/json")
         return json.loads(result.contents[0].text)
 
+    async def test_default_server_exposes_an_empty_catalog_without_demo_document_access(
+        self,
+    ):
+        async with connected() as client:
+            manifest = await self.manifest(client)
+            self.assertEqual(manifest["documents"], [])
+            self.assertEqual(manifest["fingerprint"], implementation_fingerprint([]))
+            search = self.structured(
+                await client.call_tool("search_legal_documents", {"query": "合同 交付"})
+            )
+            self.assertEqual(search["count"], 0)
+            self.assertEqual(search["documents"], [])
+            self.assertEqual(search["catalogFingerprint"], manifest["fingerprint"])
+            missing = await client.call_tool(
+                "get_legal_document", {"document_id": "DEMO-DELIVERY-1"}
+            )
+            self.assertTrue(missing.is_error)
+            self.assertIn("不存在", text_content(missing))
+
     async def test_manifest_and_tool_outputs_share_a_frozen_catalog_identity(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         async with connected(catalog) as client:
             manifest = await self.manifest(client)
             self.assertEqual(manifest["contract"], "legal-tools/v2")
@@ -87,7 +115,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_advertises_only_two_readonly_tools_and_strict_schemas(
         self,
     ):
-        async with connected() as client:
+        async with connected(DocumentCatalog(sample_documents())) as client:
             self.assertIsNotNone(client.server_info)
             self.assertTrue(client.protocol_version)
             definitions = {
@@ -123,7 +151,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_search_normalizes_filters_and_get_returns_the_same_document_with_text(
         self,
     ):
-        async with connected() as client:
+        async with connected(DocumentCatalog(sample_documents())) as client:
             search = self.structured(
                 await client.call_tool(
                     "search_legal_documents",
@@ -165,7 +193,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(opened["document"]["text"])
 
     async def test_default_search_limit_and_empty_results_are_successful(self):
-        async with connected() as client:
+        async with connected(DocumentCatalog(sample_documents())) as client:
             default = self.structured(
                 await client.call_tool(
                     "search_legal_documents",
@@ -199,7 +227,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(empty["documents"], [])
 
     async def test_search_rejects_invalid_arguments_before_accessing_the_catalog(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         invalid = [
             {},
             {"query": ""},
@@ -238,7 +266,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             search.assert_not_called()
 
     async def test_get_rejects_invalid_arguments_before_accessing_the_catalog(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         invalid = [
             {},
             {"document_id": ""},
@@ -265,13 +293,13 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             get.assert_not_called()
 
     async def test_missing_document_and_domain_failure_are_tool_error_results(self):
-        async with connected() as client:
+        async with connected(DocumentCatalog(sample_documents())) as client:
             missing = await client.call_tool(
                 "get_legal_document", {"document_id": "DEMO-MISSING"}
             )
             self.assertTrue(missing.is_error)
             self.assertIn("不存在", text_content(missing))
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         with patch.object(
             catalog, "search", side_effect=CatalogValidationError("测试资料查询失败。")
         ):
@@ -285,7 +313,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_tool_is_a_tool_error_and_does_not_invoke_catalog_methods(
         self,
     ):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         with (
             patch.object(catalog, "search") as search,
             patch.object(catalog, "get") as get,
@@ -303,7 +331,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(
                     importlib.util.find_spec(name), f"{name} must not be installed"
                 )
-        async with connected() as client:
+        async with connected(DocumentCatalog(sample_documents())) as client:
             await client.list_tools()
             search = self.structured(
                 await client.call_tool(

@@ -7,6 +7,8 @@ Documents 是 [Lunar API](../../../README.md) 同一业务进程内的文档持�
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | POST | `/api/files` | 批量上传 PDF/HTML |
+| GET / POST | `/api/library`、`/api/library/files`、`/api/library/import` | Data Bank 统一目录、持久文件上传及现有资料导入 |
+| PATCH | `/api/library/items/{id}` | 归属用户或当前管理员修改共享资料逻辑名称，保留原文件及业务元数据 |
 | GET | `/api/files/{id}/download` | 下载存储内容 |
 | GET / POST | `/api/review-cases` | 列表与创建 PDF/HTML 配对 |
 | GET / DELETE | `/api/review-cases/{id}` | 读取或删除案例 |
@@ -14,7 +16,7 @@ Documents 是 [Lunar API](../../../README.md) 同一业务进程内的文档持�
 | GET | `/api/review-cases/{id}/chat-messages` | 分页聊天记录 |
 | GET / PUT | `/api/review-cases/{id}/chat-messages/{message_id}` | 稳定 ID 读取与更新消息 |
 
-所有文件、案例、聊天接口（包括下载）都经过生产根应用认证。业务请求被分派到当前用户的 Documents Store，客户端提供文件或案例 ID 不会改变存储选择；其他用户的资源在当前工作区查询不到，管理员也没有跨用户读取权。公开认证接口、会话撤销和权限复验规则见 [Auth](../auth/README.md)。
+所有文件、案例、聊天接口（包括下载）都经过生产根应用认证。原 `/api/files`、`/api/review-cases` 和文档聊天接口仍分派到当前用户的 Documents Store，他人资源返回 404，管理员也不获得他人的私有聊天或编辑工作区读取权。Data Bank 的 `/api/library` 另行提供所有登录用户可读、可下载的共享资料入口，管理操作限资料归属用户或当前管理员，并保留引用约束。公开认证接口、会话撤销和权限复验规则见 [Auth](../auth/README.md)。
 
 正式运行必须配置 `DATABASE_URL`。文件元数据、审阅案例和文档聊天写入 PostgreSQL 的 `<用户存储前缀>_documents` schema；首个账号沿用 `DATABASE_SCHEMA_PREFIX`，默认为 `lunar_documents`，后续用户的前缀由服务端分配。Store 每次操作从该用户的连接池借用连接，完成提交或回滚后归还。生产、维护和数据库测试均使用同一 PostgreSQL 实现，不再提供文件数据库分支。
 
@@ -31,6 +33,12 @@ PDF/HTML 内容按用户级 `lunar_api.config.Settings` 的 documents 路径保�
 接受 AI 提案表示编辑器已应用修改，不是保存 HTML。用户保存操作才调用 HTML 写入接口；历史消息和 Run 不具有再次执行编辑操作的权限。
 
 本模块管理文档文件、案例和文档聊天。Studio 管理模型运行记录，Search 与 Citations 分别管理法律会话和上传 HTML 标注副本。
+
+Data Bank 共享目录聚合各用户的 `LibraryService`，Documents 仍在原归属 schema 保存 `library_files` 持久文件引用和 `library_references` 检索快照，不复制文件或迁移上传元数据。新增上传仍保存到操作者工作区。资料库上传无需配对；恰好一份 PDF 与一份 HTML 仍可建立审阅案例，并按一组显示。资料所有者和管理员可在同一 Human Loop 编辑独立 HTML 或配对案例中的 HTML。管理员的修改写回资料所属工作区，私有聊天仅由所属用户访问。非演示检索来源按归属用户和来源 ID 分别管理；原演示快照已删除，对应 ID 返回 404，Tools 生产默认目录为空。对话附件与 Citations 结果仍留在原会话。清理临时文件、保存 HTML 和删除案例时均保护已入库资料；编辑后的新哈希继承持久引用，原已入库版本保留。资料库删除审阅组时保留两份源文件，解除分组后分别显示。完整行为见 [Data Bank](../../../../../docs/DATA_BANK.md)。
+
+Data Bank 的 `POST /api/library/files` 使用 multipart `files` 与必填的 `document_type`，后者仅接受 `law`、`case`、`contract`、`report`、`business`、`other`，同批及配对文件共用所选业务类型。后端从认证会话取得上传身份，不信任客户端指定的上传者；条目返回 `uploaderName` 和 `documentType`。历史未记录身份的资料显示“原始文档”，未记录类型返回 `null` 并显示“未分类”，不推断或伪造历史元数据。旧 `/api/files` 临时上传接口保持原有约定。
+
+资料重命名通过 JSON `{ "title": "新资料名称" }` 提交，返回更新后的 `{ "item": ... }`。名称去除首尾空白后须为 1—180 个字符，禁止控制字符和路径分隔符。同文件关联的多个案例名称独立，重复上传及导入保留用户命名。仍关联案例的文件别名直接改名返回 409，应通过资料组操作。下载名称随逻辑名称更新，并保留正确格式扩展名。共享条目及组内文件使用 12 位资料 ID，管理权限按服务端记录的实际归属校验，普通用户写他人条目返回 403。删除共享审阅组使用该组的资料 ID。完整规则见[资料重命名](../../../../../docs/DATA_BANK.md#资料重命名)。
 
 ## 验证
 

@@ -19,10 +19,10 @@ class ReviewCaseHtmlUpdate(BaseModel):
 
 
 class ReviewCase(BaseModel):
-    """A PDF/HTML pair under review."""
+    """An HTML document under review, with an optional source PDF."""
 
     review_case_id: str
-    pdf_file_id: str
+    pdf_file_id: str | None
     html_file_id: str
     created_at: str
     update_at: str
@@ -31,8 +31,9 @@ class ReviewCase(BaseModel):
 class ReviewCaseListItem(ReviewCase):
     """Review case row enriched with display metadata."""
 
-    pdf_filename: str
+    pdf_filename: str | None
     html_filename: str
+    display_name: str | None = None
 
 
 class ReviewCaseList(BaseModel):

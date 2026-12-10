@@ -1,5 +1,5 @@
-import { Outlet } from 'react-router-dom';
+import type { PropsWithChildren } from "react";
 
-export default function DocumentLayout() {
-  return <div className="studio-workspace"><Outlet /></div>;
+export function DocumentLayout({ children }: PropsWithChildren) {
+  return <div className="studio-workspace">{children}</div>;
 }

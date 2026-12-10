@@ -2,9 +2,9 @@
 
 项目后端保持两个服务和一个进程内共享库：[Lunar API](../lunar-api/README.md) 提供业务 HTTP API，默认端口 8000；本 Tools 服务提供 MCP 能力，默认端口 4322；[lunar-gateway](../lunar-gateway/README.md) 由业务进程导入，负责访问外部模型 Gateway，没有独立启动命令或端口。
 
-Tools 的发行名称为 `lunar-tools-service`，Python 包名为 `lunar_tools`。服务内部区分 MCP 协议入口与具体能力模块，当前提供十条固定合成法律资料的检索和读取。业务 Agent 通过 MCP Client 访问本服务，运行依赖为 MCP SDK 和 Pydantic，不依赖业务 Agent、LangGraph 或会话存储。
+Tools 的发行名称为 `lunar-tools-service`，Python 包名为 `lunar_tools`。服务内部区分 MCP 协议入口与具体能力模块，提供法律资料检索和读取接口，生产默认资料目录为空。原十条合成示例已移至测试夹具，不随服务启用，也不包含用户上传的合同文件。业务 Agent 通过 MCP Client 访问本服务，运行依赖为 MCP SDK 和 Pydantic，不依赖业务 Agent、LangGraph 或会话存储。
 
-当前保留独立进程，主要用于明确 MCP 协议边界、验证独立发行，以及供平台以外的 MCP 客户端复用。现阶段的十条演示资料没有独立扩缩的实际需要，后续能力仍在这一服务内扩展。
+当前保留独立进程，主要用于明确 MCP 协议边界、验证独立发行，以及供平台以外的 MCP 客户端复用。当前尚未接入真实资料源，后续能力仍在这一服务内扩展。
 
 ## 启动
 
@@ -51,13 +51,9 @@ stdio 等待标准输入中的 MCP 消息；直接在终端启动后等待输入
 {"query":"合同 交付","jurisdiction":"纽约州","year_from":2024,"limit":2}
 ```
 
-返回 `DEMO-DELIVERY-3` 后，可以调用原文工具：
+默认目录为空，上述搜索正常返回空列表。接入资料后，使用搜索结果中的真实编号调用 `get_legal_document` 读取全文；不存在的编号会返回工具错误，不会回退到原合成示例。
 
-```json
-{"document_id":"DEMO-DELIVERY-3"}
-```
-
-目前只访问能力模块中的十条固定合成资料，无需 `.env`、模型密钥或启动其他服务。搜索返回元信息，按编号读取才返回全文；结果均携带合成资料与适用限制。默认 `year_from=0`、`limit=2`，年份范围 0—2100，数量范围 1—10。输入拒绝额外字段和整数类型转换，文本去除首尾空白并校验长度。空结果正常返回，非法参数、不存在的编号映射为 MCP 工具错误，后续调用可继续。
+服务无需 `.env`、模型密钥或启动其他服务。搜索返回元信息，按编号读取才返回全文；结果保留合成资料标识与适用限制。默认 `year_from=0`、`limit=2`，年份范围 0—2100，数量范围 1—10。输入拒绝额外字段和整数类型转换，文本去除首尾空白并校验长度。空结果正常返回，非法参数、不存在的编号映射为 MCP 工具错误，后续调用可继续。
 
 只读资源 `legal://catalog/manifest` 返回 `contract`、`fingerprint` 和资料元信息列表，不含正文。指纹覆盖能力源码、MCP 适配器、契约版本、发行版本、内存 BM25 引擎与 Unicode 分词版本，以及保持顺序的资料内容。两个工具结果都携带 `catalogFingerprint`，搜索还返回真正执行的 `queryExpression`。查询按空白分隔字面量短语并以 AND 组合，符号不作为查询操作符；完整词匹配忽略大小写和重音，标点分隔的词需连续出现，不进行子串或通配符匹配。BM25 按词频和长度排序，分数相同保留资料顺序；地区、年份过滤后再限制条数。全文始终经读取工具取得。
 
@@ -93,5 +89,7 @@ uv run --directory services/tools python scripts/check_distribution.py
 ```
 
 分别验证能力模块、MCP 协议与真实 stdio／HTTP 进程，以及构建产物的独立安装。产物验证从本服务的 wheel 和 sdist 创建新的非 editable 环境，在无业务 Agent 的环境中调用工具，不通过修改 `PYTHONPATH` 寻找仓库源码。
+
+合成示例集中在[测试夹具](tests/fixtures.py)的 `sample_documents()`，测试显式通过 `DocumentCatalog(sample_documents())` 注入，不由生产目录自动加载。生产 `DocumentCatalog()` 和正式 CLI 均使用空目录；测试专用的 stdio／HTTP 启动夹具与正式启动入口分开。
 
 此前的 `services/legal-tools` 已迁移至 `services/tools`，共享检索包已收回服务内部。外部客户端需更新启动目录，stdio 配置要显式传入 `--transport stdio`。平台聊天和业务 HTTP 接口统一由 Lunar API 提供，仓库根目录启动命令为 `uv run --directory services/lunar-api lunar-api`；本服务仅提供 MCP 能力。

@@ -1,0 +1,43 @@
+.library-material-review {
+  --review-gutter: clamp(12px, 2vw, 28px);
+
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--document-surface);
+}
+
+.library-material-review__content {
+  padding-top: var(--document-header-space);
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: auto;
+  scrollbar-color: #cbd5cb transparent;
+
+  .citation-file-preview { min-height: 100%; }
+
+  .citation-file-preview .lunar-editor__document {
+    padding: var(--review-gutter);
+  }
+}
+
+.library-material-review__text {
+  margin: 0;
+  padding: var(--review-gutter);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+
+.library-material-review__source {
+  padding: var(--review-gutter);
+  border-top: 1px solid var(--document-border);
+  overflow-wrap: anywhere;
+
+  h2 { margin: 0 0 12px; font-size: 14px; }
+  dl { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px 12px; margin: 0; }
+  dt { color: var(--document-muted); }
+  dd { margin: 0; }
+}

@@ -1,0 +1,87 @@
+export type LibrarySource = "file" | "reference";
+export type LibraryFilter = LibrarySource | "all";
+export type LibraryIntakeSource = "manual_upload" | "existing_sync" | "search_import";
+export type LibraryIntakeSourceFilter = LibraryIntakeSource | "unrecorded";
+export type LibraryDocumentType = "law" | "case" | "contract" | "report" | "business" | "other";
+export type LibraryDocumentTypeFilter = LibraryDocumentType | "uncategorized";
+
+export interface LibraryOrigin {
+  sourceId: string;
+  title: string;
+  jurisdiction: string;
+  year: number;
+  topic: string;
+  synthetic: boolean;
+}
+
+export interface LibraryFileVariant {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+export interface LibraryItem {
+  id: string;
+  sourceId?: string;
+  intakeSource?: LibraryIntakeSource | null;
+  title: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  createdAt: string;
+  updatedAt: string;
+  uploaderName: string;
+  documentType: LibraryDocumentType | null;
+  reviewCaseId?: string;
+  synthetic?: boolean;
+  files?: LibraryFileVariant[];
+  sources?: LibraryOrigin[];
+  canDelete: boolean;
+  canRename: boolean;
+  canDeleteReview: boolean;
+  canEdit: boolean;
+  requiresReview: boolean;
+  canOpenPrivateWorkspace: boolean;
+}
+
+export interface LibraryQuery {
+  page: number;
+  size: number;
+  id?: string;
+  title?: string;
+  uploader?: string;
+  uploader_name?: readonly string[];
+  document_type?: readonly LibraryDocumentTypeFilter[];
+  intake_source?: readonly LibraryIntakeSourceFilter[];
+  q?: string;
+  source?: LibraryFilter;
+}
+
+export type LibraryCounts = Record<LibrarySource, number>;
+
+export interface LibraryList {
+  items: LibraryItem[];
+  total: number;
+  page: number;
+  size: number;
+  counts: LibraryCounts;
+  uploaderNames?: string[];
+}
+
+export interface LibraryItemContent {
+  item: LibraryItem;
+  content: string | null;
+}
+
+export interface LibraryUpload {
+  items: LibraryItem[];
+  skipped: Array<{ filename: string; reason: string }>;
+}
+
+export interface LibraryImport {
+  files: number;
+  references: number;
+  skippedSynthetic?: number;
+  warnings: string[];
+}

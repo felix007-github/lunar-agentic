@@ -3,6 +3,7 @@ from fastapi import APIRouter, FastAPI
 from .. import __version__
 from . import documents, search, studio
 from .citations.routes import router as citations_router
+from .library.routes import router as library_router
 
 router = APIRouter(tags=["platform"])
 
@@ -22,4 +23,5 @@ def register_routes(app: FastAPI) -> None:
     studio.register_routes(app)
     search.register_routes(app)
     app.include_router(citations_router)
+    app.include_router(library_router)
     app.include_router(router)

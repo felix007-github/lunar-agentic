@@ -2,6 +2,7 @@
   "name": "lunar-agentic-web",
   "private": true,
   "version": "1.0.0",
+  "packageManager": "pnpm@11.1.3",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -b",

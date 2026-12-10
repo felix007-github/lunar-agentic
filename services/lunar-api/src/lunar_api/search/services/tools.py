@@ -87,7 +87,7 @@ class LegalTools:
 
 
 def summary_messages(task, sources):
-    return [{"role":"system","content":"你是法律资料搜索 Agent 的总结器。资料均为合成演示，不是真实判例。仅根据提供资料回答，保留地区和年份限制；资料越界时指出不足，不把它当作有效依据。只返回 JSON：{\"conclusion\":\"简短总结\",\"points\":[{\"text\":\"资料支持的要点\",\"citationIds\":[\"资料ID\"]}],\"limitations\":\"资料范围和缺失说明\"}。不得编造资料、真实案名或法律结论。"},
+    return [{"role":"system","content":"你是法律资料搜索 Agent 的总结器。若资料标记 synthetic=true，明确说明其演示属性，不能作为真实判例依据。仅根据提供资料回答，保留地区和年份限制；资料越界时指出不足，不把它当作有效依据。只返回 JSON：{\"conclusion\":\"简短总结\",\"points\":[{\"text\":\"资料支持的要点\",\"citationIds\":[\"资料ID\"]}],\"limitations\":\"资料范围和缺失说明\"}。不得编造资料、真实案名或法律结论。"},
             {"role":"user","content":json.dumps({"question":task["question"],"constraints":{"jurisdiction":task["jurisdiction"],"yearFrom":task["yearFrom"]},"documents":sources},ensure_ascii=False)}]
 
 

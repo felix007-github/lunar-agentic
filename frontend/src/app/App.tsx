@@ -6,14 +6,12 @@ import { usePlatformNavigation } from "@/hooks/usePlatformNavigation";
 import { useRouteMetadata } from "@/hooks/useRouteMetadata";
 
 export default function App() {
-  const { location, hidePlatformNavigation } = useRouteMetadata();
-  const navigation = usePlatformNavigation(location.key, hidePlatformNavigation);
+  const location = useRouteMetadata();
+  const navigation = usePlatformNavigation(location.key);
 
   return (
     <div className={`app-container${navigation.collapsed ? " is-navigation-collapsed" : ""}${navigation.navigationOpen ? " is-navigation-open" : ""}`}>
-      {!hidePlatformNavigation && (
-        <PlatformSidebar pathname={location.pathname} {...navigation} />
-      )}
+      <PlatformSidebar pathname={location.pathname} {...navigation} />
       <div className="app-content">
         <Suspense fallback={<RouteLoadingFallback />}>
           <Outlet />

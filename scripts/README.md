@@ -1,6 +1,6 @@
 # 本地平台启动器
 
-安装锁定依赖后，从仓库根目录运行 `uv run lunar-dev`。它是平台启动器的正式入口，最终执行 `scripts/dev.py`；`uv run --no-sync scripts/dev.py` 和 `pnpm dev:platform` 是等价入口，后者保留给前端优先的工作流。启动器只使用 Python 标准库，不安装依赖、不修改锁文件、不重装 editor 包。原 `pnpm dev` 仍只启动前端。
+在仓库根目录运行 `uv run --locked scripts/setup.py` 同步锁定依赖。安装脚本分别在 `frontend/` 和 `experiments/dex/web/` 执行 `pnpm install --frozen-lockfile`。整站通过 `uv run lunar-dev` 启动，也可直接执行 `uv run --no-sync scripts/dev.py`。启动器使用 Python 标准库和已安装的依赖。只启动主站前端时，从仓库根目录运行 `pnpm --dir frontend dev`。
 
 | profile | 进程 |
 | --- | --- |
@@ -31,7 +31,9 @@ uv run lunar-dev --data-root C:/work/lunar-private-data --api-port 8100 --web-po
 
 未显式指定总根时，API 统一使用默认 `data/` 或显式配置的文件根，不再发现旧业务服务目录。已完成迁移的旧源快照、校验报告与退役工具代码保留在 `data/backups/`；当前源码不再提供 SQLite 导入或旧目录归并命令。启动器本身不复制、备份或删除数据，模型与其他业务配置由 Lunar API 读取。
 
-`--check` 仅检查解释器、依赖和空闲端口，不启动数据库；`--smoke` 启动并等待就绪后退出。后端并行启动，通过 readiness 后才启动 Web，避免浏览器在 API 监听前发起代理请求；两个阶段共用一次启动超时预算，已有后端在等待 Web 时仍受监控。readiness 不调用模型；Tools 仅检查 TCP 监听，不声称验证了 MCP 协议。数据库配置完成后，即使保留 `STUDIO_AI_PROVIDER=none` 且未配置模型端点，仍可读取历史；启用 `gateway` 后必须满足 Studio 的模型配置校验。
+`--check` 仅检查解释器、依赖和空闲端口，不启动数据库；`--smoke` 启动并等待就绪后退出。后端并行启动，通过 readiness 后才启动 Web，避免浏览器在 API 监听前发起代理请求；两个阶段共用一次启动超时预算，已有后端在等待 Web 时仍受监控。API 检查 `/health`，Web 检查 Vite 专用的 `/__lunar_dev_health`，均验证 JSON 状态和服务标识；Web 探测不请求首页，不等待 HTML/CSS 转换或完整应用编译。readiness 不调用模型；Tools 仅检查 TCP 监听，不声称验证了 MCP 协议。数据库配置完成后，即使保留 `STUDIO_AI_PROVIDER=none` 且未配置模型端点，仍可读取历史；启用 `gateway` 后必须满足 Studio 的模型配置校验。
+
+Vite 仅以 `frontend/index.html` 扫描应用依赖，文件监听排除 `.cache/` 和 `coverage/`；Git 忽略不会自动排除开发服务器的扫描、监听。缓存内的测试 HTML、构建产物和报告保留在原处，不参与主站预热，也不因启动失败被删除。
 
 端口重复或占用时启动前失败，不接管或终止已有服务。子进程启动／运行失败时清理本次启动的其他进程。Ctrl+C 先请求退出，默认每进程最多等待 5 秒，再清理自有进程树。Windows 通过隐藏窗口、独立进程组和 Job Object 管理子孙进程；无法发送控制台信号时按有界超时关闭自有 Job。`--startup-timeout`、`--shutdown-timeout` 可调整等待秒数。业务恢复仍须显式操作，退出不表示远端模型未计费。
 

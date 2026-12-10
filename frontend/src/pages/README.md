@@ -6,10 +6,13 @@
 
 | 页面 | 路由 | 用途 |
 | --- | --- | --- |
-| `DocumentLibraryPage.tsx` | `/files-center` | 文件上传、审阅案例列表与分页 |
-| `DocumentWorkspacePage.tsx` | `/human-loop/:id` | 文档编辑、AI 助手、提案处理与保存 |
+| `DocumentLibraryPage.tsx` | `/files-center` | Data Bank 资料列表、筛选、入库、下载与人工审核入口 |
+| `DocumentWorkspacePage.tsx` | `/human-loop/:id` | 所有者和管理员编辑及保存 HTML，所有者可使用自己的 AI 助手。PDF、检索资料和无编辑权限的共享资料均使用同一个入口查看 |
 | `SearchPage.tsx` | `/search` | 搜索会话、流式回答、HTML 上传、自动引用标注、右侧文件预览与显式恢复 |
-| `CitationsPage.tsx` | `/citations`、`/citations/:id` | 旧引用链接转到 `/search`，复用已保存文件 |
+
+引用标注通过 `/search` 的对话上传与文件卡片使用，已保存结果随会话载入。
+
+Data Bank 保留用户上传的 PDF/HTML，同一审阅案例只显示一条资料。原演示检索快照已从业务库删除，旧 ID 返回 404；Tools 生产默认目录为空，合成示例仅用于测试。会话附件仍留在原对话，不进入资料库。
 
 文档工作区隐藏平台侧栏，桌面编辑器在左、助手在右，窄屏按编辑器、助手的顺序排列。关闭操作由页面处理，确认后直接关闭当前页。编辑器模式、预览是否仍有效、人工决定和文件保存保持原有约束。
 

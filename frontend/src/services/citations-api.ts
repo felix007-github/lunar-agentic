@@ -1,9 +1,6 @@
 import { API_BASE_URL, resolveApiEndpoint } from "./api-config";
 import { authenticatedFetch } from "./authenticated-fetch.mjs";
-import type {
-  CitationDocument,
-  CitationDocumentSummary,
-} from "../types/citations";
+import type { CitationDocument } from "../types/citations";
 import type { Conversation } from "../types/search";
 
 const root = resolveApiEndpoint(API_BASE_URL, "citations/documents");
@@ -33,11 +30,6 @@ const jsonBody = (body: unknown): RequestInit => ({
 });
 
 export const citationsApi = {
-  list: (signal?: AbortSignal) =>
-    request<{ items: CitationDocumentSummary[]; configured: boolean }>(
-      root,
-      signal
-    ),
   get: (id: string, signal?: AbortSignal) =>
     request<CitationDocument>(documentUrl(id), signal),
   upload: (

@@ -88,11 +88,20 @@ def test_admin_http_management_and_member_access_are_checked_against_database(cl
         ).status_code
         == 200
     )
-    assert client.get("/api/auth/users").status_code == 403
+    listed = client.get("/api/auth/users")
+    assert listed.status_code == 200
+    assert len(listed.json()["items"]) == 2
+    for account in listed.json()["items"]:
+        assert set(account) == {"id", "username", "displayName", "role", "active", "createdAt"}
+    assert client.patch(f"/api/auth/users/{identifier}", json={"active": False}).status_code == 403
+    assert client.patch(f"/api/auth/users/{identifier}", json={"active": True}).status_code == 403
+    assert client.patch(f"/api/auth/users/{identifier}", json={"role": "admin"}).status_code == 403
     assert (
         client.post("/api/auth/users", json={"username": "third", "password": PASSWORD}).status_code
         == 403
     )
+    client.post("/api/auth/logout")
+    assert client.get("/api/auth/users").status_code == 401
 
 
 def test_bad_account_payload_is_not_reflected_and_cannot_set_a_role_on_registration(client):

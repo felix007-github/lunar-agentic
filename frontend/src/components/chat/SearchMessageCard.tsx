@@ -57,7 +57,7 @@ export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFi
       {!user && !pending && message.requestId && <details className="turn-info">
         <summary>{sources.length ? `引用资料 ${sources.length} 条 · ` : ''}查看依据与请求信息</summary>
         {sources.map((source, index) => <article className="source" id={`source-${message.requestId}-${index}`} key={source.id}>
-          <strong>{source.title}</strong><small>{source.jurisdiction} · {source.year} 年 · 合成演示资料 · [{source.id}]</small><p>{source.text}</p>
+          <strong>{source.title}</strong><small>{source.jurisdiction} · {source.year} 年{(source.synthetic ?? source.id.startsWith('DEMO-')) && ' · 合成演示资料'} · [{source.id}]</small><p>{source.text}</p>
         </article>)}
         <div className="request-info">请求编号：<span data-request-id>{message.requestId}</span><br />
           使用版本：<span data-used-skill>{message.skillId}</span>

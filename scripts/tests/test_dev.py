@@ -95,6 +95,13 @@ class PlanTests(unittest.TestCase):
             plan = dev.build_services(dev.arguments(["--profile", "studio"]), root, {})
             self.assertEqual([item.name for item in plan], ["api", "web"])
 
+    def test_web_readiness_uses_its_own_identity_and_never_the_application_page(self):
+        web = next(
+            item for item in dev.build_services(dev.arguments([])) if item.name == "web"
+        )
+        self.assertEqual(web.health_path, "/__lunar_dev_health")
+        self.assertEqual(web.identity, "lunar-web")
+
     def test_custom_ports_propagate_one_api_host_guard_mcp_and_web_proxy(self):
         options = dev.arguments(
             ["--web-port", "5100", "--api-port", "8100", "--tools-port", "4422"]
@@ -212,6 +219,66 @@ class PlanTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def test_web_readiness_is_independent_of_homepage_and_rejects_invalid_responses(
+        self,
+    ):
+        paths = []
+        payload = {"status": "ok", "service": "lunar-web"}
+        status, content_type = 200, "application/json; charset=utf-8"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                if self.path != dev.WEB_HEALTH_PATH:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer((dev.HOST, 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        web = dev.Service(
+            "web",
+            Path.cwd(),
+            (),
+            {},
+            server.server_port,
+            dev.WEB_HEALTH_PATH,
+            "lunar-web",
+        )
+        try:
+            self.assertTrue(
+                dev.ready(web), "The application page need not be compiled yet"
+            )
+            payload["service"] = "different-server"
+            self.assertFalse(dev.ready(web))
+            payload["service"] = "lunar-web"
+            content_type = "text/html"
+            self.assertFalse(
+                dev.ready(web), "The SPA fallback must not count as readiness"
+            )
+            content_type = "application/json"
+            status = 503
+            self.assertFalse(dev.ready(web))
+            status = 200
+            payload = []
+            self.assertFalse(dev.ready(web))
+            self.assertEqual(paths, [dev.WEB_HEALTH_PATH] * 5)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self.assertFalse(
+            dev.ready(web), "A closed listener must not count as readiness"
+        )
+
     def test_http_readiness_checks_only_health_and_validates_service_identity(self):
         payload = {
             "status": "ok",
@@ -336,18 +403,15 @@ class ProcessTests(unittest.TestCase):
             )
             handle = None
             try:
-                deadline = time.monotonic() + 10
-                while not pid_path.exists() and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                self.assertTrue(pid_path.exists())
+                self.assertEqual(child.process.wait(timeout=5), 0)
                 descendant = int(pid_path.read_text())
+                deadline = time.monotonic() + 10
                 while not dev.ready(service) and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertTrue(
                     dev.ready(service),
                     "The owned descendant must have actually started",
                 )
-                child.process.wait(timeout=5)
                 if os.name == "nt":
                     from ctypes import wintypes
 

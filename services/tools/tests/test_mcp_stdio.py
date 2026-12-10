@@ -66,7 +66,7 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("合成", result.structured_content["limitation"])
         return result.structured_content
 
-    async def exercise_stdio(self, command, args, mode):
+    async def exercise_stdio(self, command, args, mode, *, populated=False):
         parameters = StdioServerParameters(
             command=str(command),
             args=args,
@@ -107,6 +107,7 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
                     .text
                 )
                 self.assertEqual(manifest["contract"], "legal-tools/v2")
+                self.assertEqual(len(manifest["documents"]), 10 if populated else 0)
                 self.assertTrue(
                     all("text" not in document for document in manifest["documents"])
                 )
@@ -124,7 +125,9 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
                         "search_legal_documents", {"query": "合同 交付"}
                     )
                 )
-                self.assertEqual(default["count"], 2)
+                self.assertEqual(default["count"], 2 if populated else 0)
+                if not populated:
+                    self.assertEqual(default["documents"], [])
                 search = self.structured(
                     await client.call_tool(
                         "search_legal_documents",
@@ -138,24 +141,34 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     search["filters"], {"jurisdiction": "纽约州", "year_from": 2024}
                 )
-                self.assertEqual(search["count"], 1)
+                self.assertEqual(search["count"], 1 if populated else 0)
                 self.assertEqual(search["catalogFingerprint"], manifest["fingerprint"])
                 self.assertEqual(search["queryExpression"], '"合同" AND "交付"')
-                metadata = search["documents"][0]
-                self.assertEqual(metadata["id"], "DEMO-DELIVERY-3")
-                self.assertEqual(metadata["jurisdiction"], "纽约州")
-                self.assertNotIn(
-                    "text",
-                    metadata,
-                    "search returns metadata rather than document bodies",
-                )
-                document = self.structured(
-                    await client.call_tool(
-                        "get_legal_document", {"document_id": metadata["id"]}
+                if populated:
+                    metadata = search["documents"][0]
+                    self.assertEqual(metadata["id"], "DEMO-DELIVERY-3")
+                    self.assertEqual(metadata["jurisdiction"], "纽约州")
+                    self.assertNotIn(
+                        "text",
+                        metadata,
+                        "search returns metadata rather than document bodies",
                     )
-                )["document"]
-                self.assertEqual({key: document[key] for key in metadata}, metadata)
-                self.assertIn("合成", document["text"])
+                    document = self.structured(
+                        await client.call_tool(
+                            "get_legal_document", {"document_id": metadata["id"]}
+                        )
+                    )["document"]
+                    self.assertEqual({key: document[key] for key in metadata}, metadata)
+                    self.assertIn("合成", document["text"])
+                else:
+                    self.assertEqual(search["documents"], [])
+                    self.assertTrue(
+                        (
+                            await client.call_tool(
+                                "get_legal_document", {"document_id": "DEMO-DELIVERY-3"}
+                            )
+                        ).is_error
+                    )
 
                 invalid_calls = [
                     ("search_legal_documents", {"query": "合同", "limit": True}),
@@ -179,12 +192,20 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
                             )
                         )
                 # Tool errors are results, not a reason to corrupt or terminate the stdio session.
-                recovered = self.structured(
-                    await client.call_tool(
-                        "get_legal_document", {"document_id": metadata["id"]}
+                if populated:
+                    recovered = self.structured(
+                        await client.call_tool(
+                            "get_legal_document", {"document_id": metadata["id"]}
+                        )
                     )
-                )
-                self.assertEqual(recovered["document"], document)
+                    self.assertEqual(recovered["document"], document)
+                else:
+                    recovered = self.structured(
+                        await client.call_tool(
+                            "search_legal_documents", {"query": "合同 交付"}
+                        )
+                    )
+                    self.assertEqual(recovered, default)
 
             errors.flush()
             errors.seek(0)
@@ -239,6 +260,16 @@ class MCPStdioTests(unittest.IsolatedAsyncioTestCase):
             "uv sync --locked must install the tools console entry point",
         )
         await self.exercise_stdio(script, ["--transport", "stdio"], mode="auto")
+
+    async def test_explicit_sample_catalog_supports_real_stdio_search_and_document_reads(
+        self,
+    ):
+        await self.exercise_stdio(
+            sys.executable,
+            ["-I", "-B", str(Path(__file__).with_name("fixtures.py"))],
+            mode="legacy",
+            populated=True,
+        )
 
 
 if __name__ == "__main__":

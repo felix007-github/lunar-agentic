@@ -13,7 +13,7 @@
 React 开发服务器默认 5100，因此全平台开发组合共三个应用进程：前端、Lunar API、Tools。PostgreSQL 是独立管理的数据基础设施，不改变两个后端业务服务和共享库的划分；Windows 项目本地实例默认 `127.0.0.1:55432`。仅使用 Studio 时可省略 Tools。外部模型 Gateway 和可选的 Embedding/Qdrant 属于外部依赖，`lunar-gateway` 指的是本仓库中的客户端库。
 
 - 文档、Studio、Search、Citations 围绕文件、会话和运行记录协作，Search 与 Citations 还共用会话锁和数据库事务。保留在同一业务进程，便于维护现有数据一致性与执行生命周期。
-- Tools 当前只有十条固定合成法律资料，独立边界的价值在于 MCP 协议验证、独立发行及其他客户端复用；当前选择保留该边界。
+- Tools 生产默认资料目录为空，原合成示例仅用于测试；独立边界的价值在于 MCP 协议验证、独立发行及其他客户端复用，当前选择保留该边界。
 - Gateway 库集中模型传输和响应策略，提示词、业务编排、数据与会话留在 Lunar API。库本身不提供 HTTP 服务或独立任务调度。
 
 documents、studio、search、citations 是四个进程内业务模块，`conversation_service.py` 负责跨模块编排，`common/` 和 `storage/` 分别提供公共业务基础能力与数据库适配。
@@ -37,6 +37,7 @@ documents、studio、search、citations 是四个进程内业务模块，`conver
 | `services/lunar-api/src/lunar_api/auth` | 注册、密码哈希、服务端会话、登录限速和管理员账号操作 |
 | `services/lunar-api/src/lunar_api/tenancy.py` | 按已认证用户分派独立业务应用、连接池、文件根及可选向量 collection |
 | `services/lunar-api/src/lunar_api/conversation_service.py` | 跨模块会话与文件关联、事务编排，由各用户业务应用创建并注入模块 |
+| `services/lunar-api/src/lunar_api/library.py` | 归属用户的资料投影，由共享 Data Bank 聚合，保留文件、案例与检索来源的原始归属 |
 | `services/lunar-api/src/lunar_api/common` | 公共错误、协议、并发、线程卸载及不可变文本快照契约 |
 | `services/lunar-api/src/lunar_api/storage` | PostgreSQL 连接池、参数绑定与事务适配 |
 | `services/tools` | MCP 协议入口、只读资料检索与能力身份 |
@@ -46,7 +47,7 @@ documents、studio、search、citations 是四个进程内业务模块，`conver
 
 前端按技术职责分类，不设置 `features/`、`modules/` 或平行的 Studio／Search 源码树；统一 `@/` 指向 `src/`，具体放置规则见[源码说明](../frontend/src/README.md)。
 
-Lunar API 使用一个 `pyproject.toml`、`uv.lock`、`.venv`、公开生产入口与 `lunar_api` 命名空间。生产启动使用 `lunar_api.app:create_app`，根应用持有全局认证资源、用户应用管理器和 HTTP 策略；它注册业务路由以提供统一 OpenAPI，实际业务请求由认证中间件分派，不在根应用中装配全局业务仓储。`create_user_app` 按已认证身份创建内部 FastAPI 应用及独立的 `app.state`、模块资源和协调器，请求复制自己的 scope，异步任务不会因其他用户请求而切换仓储。内部应用不增加进程或端口，工厂仅供受保护的分派器和显式隔离测试使用。
+Lunar API 使用一个 `pyproject.toml`、`uv.lock`、`.venv`、公开生产入口与 `lunar_api` 命名空间。生产入口 `lunar_api.app:create_app` 管理认证、共享资料聚合、用户应用和 HTTP 策略，并注册统一 OpenAPI。私有业务请求由认证中间件分派，`create_user_app` 按身份创建独立 `app.state`、模块资源和协调器，请求复制自己的 scope，异步任务不会因其他用户请求切换仓储。共享资料通过账号注册表解析归属，只打开目标 Documents/Library 窄资源，不初始化他人的整套业务应用。内部资源不增加进程或端口，应用工厂仅供受保护的分派器和隔离测试使用。
 
 Documents、Studio 与 Search 在各自的 `module.py` 装配资源。`lunar_api/api/routes.py` 统一注册路由，各模块的 HTTP 接口位于 `lunar_api/api/` 下对应的子目录。Search 的 `services/` 承载 Agent、问答和恢复逻辑，`runtime.py` 维护执行身份，`ports.py` 声明注入接口，`app.py` 供隔离模块测试使用。
 
@@ -59,7 +60,9 @@ flowchart LR
         API["FastAPI 统一入口"] --> Auth["认证与 HTTP 访问边界"]
         Auth --> Accounts["auth：注册、登录与账号管理"]
         Auth -->|"初始化用户应用后复验会话"| Tenants["按服务器用户身份分派"]
-        Tenants --> Documents["documents：文件与聊天"]
+        Auth --> Library["Data Bank：登录用户共享资料"]
+        Library --> SharedDocuments["Documents/Library：归属用户的窄资源"]
+        Tenants --> Documents["documents：私有案例与聊天"]
         Tenants --> Studio["studio：文档任务"]
         Tenants --> Search["search：搜索 Agent"]
         Tenants --> Citations["citations：HTML 自动标注"]
@@ -73,6 +76,7 @@ flowchart LR
         Citations -->|"复用 Search 模型适配"| Gateway
     end
     Search -->|"MCP Client"| Tools["独立 MCP Tools :4322/mcp"]
+    Library -->|"MCP 导入：过滤合成示例"| Tools
     Gateway -->|"HTTP/SSE"| Model["外部模型 Gateway"]
 ```
 
@@ -88,7 +92,7 @@ Search 在用户应用内按会话互斥；`TenantApplications` 在根生命周�
 
 用户可以自行注册。本地开发启动器默认为 API 开启 `AUTH_LOCAL_ADMIN`，在用户表为空时初始化 `admin` / `Abc123` 并认领现有工作区；API 配置本身默认关闭，也可用启动器 `--no-local-admin` 禁用。初始化在根应用的启动生命周期内执行，认证写事务复查空表；已有任何用户就跳过，不重置密码或启用状态，也不自动登录。未启用初始化时，空库首个注册账号在认证写事务中成为管理员。具体开关优先级及本地密码例外见 [Auth 本地初始化](../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。
 
-后续注册账号为普通用户，从空工作区开始。管理员可以创建账号、列出账号、修改显示名、角色和启用状态；至少保留一位启用的管理员，不能停用当前账号。管理员角色不授予跨用户业务数据读取权，变更角色也不转移工作区所有权。
+后续注册账号为普通用户，私有工作区从空开始，同时可浏览已有共享资料。管理员可创建和管理账号，并管理共享 Data Bank 条目；至少保留一位启用的管理员，不能停用当前账号。共享资料管理不授予他人的会话、Run 或私有编辑工作区读取权，变更角色也不转移工作区所有权。
 
 根认证中间件保护业务 `/api`、SSE、下载及 Swagger/OpenAPI。`/health`、注册状态的公开读取方法，以及注册、登录、退出的公开 POST 方法不要求已有会话；退出仍会撤销所带会话。`OPTIONS` 交由 CORS 策略处理。API 写请求必须带配置允许的 Origin，登录和注册也不例外；Host/Origin 与 CORS 负责 HTTP 访问边界，账号身份与权限由认证模块校验。
 
@@ -100,7 +104,13 @@ Search 在用户应用内按会话互斥；`TenantApplications` 在根生命周�
 
 ## 数据与生命周期
 
-账号、密码哈希和会话摘要保存在全局 `<基础前缀>_auth`；业务数据的隔离依靠服务端已认证用户选择 PostgreSQL schema、文件根和可选向量 collection，并非数据库行级安全策略（RLS）。请求中的用户 ID、存储前缀、资源 ID 或额外请求头不能切换工作区，公开用户资料不暴露存储前缀。其他用户的业务资源 ID 在当前工作区内不存在时返回 404。
+Data Bank 沿用 `/files-center`，为所有登录用户聚合现有 Documents 文件和 MCP 快照。源文件、名称、类型、上传者及入库来源仍留在各自命名空间。不同归属用户下相同文件哈希、来源 ID 是独立条目，筛选、计数和分页在聚合后计算。服务端将 12 位资料 ID 映射到归属账号和本地资料标识，再从账号注册表读取真实存储前缀和文件根。
+
+所有登录用户可读和下载，归属用户或当前管理员才可重命名、删除，并受原案例引用保护；权限依据每次请求的当前身份与实际命名空间归属，不依赖上传者显示快照。停用账号的已有共享资料仍可读。配对 PDF/HTML 显示一组。资料所有者和管理员可在 Human Loop 编辑和保存 HTML，管理员通过 Data Bank 写回资料所属工作区。原案例聊天仅所属账号可访问。Search/Citations 附件、聊天、Run 和检查点仍私有。范围和权限字段见 [Data Bank](DATA_BANK.md)。
+
+Tools 使用 `legal-tools/v2` 契约，生产默认目录为空，原合成示例仅用于测试，尚未接入真实 MCP 资料源。已导入的演示快照已删除，对应 ID 返回 404，上传文件、审阅案例、聊天与备份保留。导入仅读取 `synthetic: false` 的 manifest 条目并复验整个目录，快照仍保存在归属用户的 Documents schema。资料入库不会替代 Assistant 现有检索源或自动执行 Embedding，默认空目录下 Search 检索返回空结果。
+
+账号、密码哈希和会话摘要保存在全局 `<基础前缀>_auth`；私有业务数据依靠认证身份选择 PostgreSQL schema、文件根和可选向量 collection，并非数据库行级安全策略（RLS）。共享 Library 只通过已登记的归属用户访问资料。其他请求中的用户 ID、存储前缀、资源 ID 或额外请求头不能切换私有工作区，公开用户资料不暴露存储前缀；他人的私有业务资源仍返回 404。
 
 正式业务元数据和 Agent 检查点统一使用 PostgreSQL，API 与当前业务文件清理必须配置 `DATABASE_URL`，全局基础前缀 `DATABASE_SCHEMA_PREFIX` 默认为 `lunar`。首用户沿用原前缀；后续用户使用不可由客户端修改的独立前缀，覆盖四个业务模块、检索缓存、文件根绑定和检查点。根应用管理全局认证池及按需初始化的用户资源与连接池，跨模块事务在同一用户的业务连接内完成。运行、维护和数据库测试共用 PostgreSQL 实现，不再保留 SQLite 驱动、存储分支或测试适配。缺少配置、连接或初始化失败都会报错。Tools 以独立的内存索引提供只读检索，不使用数据库文件。
 
@@ -119,6 +129,8 @@ Search 在用户应用内按会话互斥；`TenantApplications` 在根生命周�
 表中展示默认基础前缀下的全局认证与原工作区业务 schema。新用户使用自己的服务端业务前缀，认证仍查询全局 schema；各工作区的文件根绑定保存在其 `<业务前缀>_metadata`。新用户文件位于 `data/users/<用户 ID>/documents/files/`；若启用 Qdrant，新用户使用独立 collection，原用户保留既有 collection。四个业务模块在各自用户工作区内保持数据所有权。PDF/HTML 按哈希保存在对应目录，元数据和图进度全部保存在 PostgreSQL；PG schema、文件分区、业务模块与部署进程分别定义。数据库迁移不会自动改用 pgvector。
 
 Windows 项目独立 PostgreSQL 的二进制位于 `.runtime/postgresql/`，集群、连接凭据和日志位于 `data/postgres/`，均由 Git 忽略。`scripts/postgres.py` 显式管理安装、初始化、启停和 API 配置；统一启动器在正常启动 API 且连接匹配项目记录时按需启动本地 PG，`--check` 不启动，退出应用也不停止 PG。当前 SQLite 数据迁移已经完成，旧源快照、校验报告及退役工具归档保留在 `data/backups/`，运行目录中的旧库已移除。新工作副本执行 `init`、`configure` 后由 API 初始化 PostgreSQL 业务表。
+
+Documents 的 `library_files` 持久引用保护 Data Bank 资料，不受临时上传租约或案例删除回收影响；已入库 HTML 编辑生成的新哈希也保留，原已入库版本不自动删除。资料归属用户或当前管理员删除共享审阅组时先保留两份源文件，再按原规则删除案例及聊天，解除分组后按独立文件显示；管理操作不提供私聊读取权。`library_references` 保存经 MCP 取得并复验目录身份的快照，导入成功后可离线查看；删除只影响目标归属工作区的指定来源，不改其他用户或 Tools 原文。对话附件、聊天、运行日志和检查点不作为资料条目移动。
 
 法律对话页面先上传 HTML，再显式调用分析接口；后端校验引用位置后一次性接受并保存标注，聊天提供查看和下载入口，无需人工确认。单独调用上传 API 只保存文档，不会启动后台分析。上传并关联会话、从文件建立会话、删除会话并解除文件关联，由应用层在同一个 PostgreSQL 连接中跨 Search/Citations schema 提交或回滚，并共用事务级写锁域。各模块仍通过自己的仓储方法读写所属表。跨模块事务和并发回归同样直接使用 PostgreSQL。
 

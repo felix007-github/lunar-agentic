@@ -438,5 +438,7 @@ async def test_parallel_real_cookie_sessions_keep_private_data_and_ignore_namesp
                 await owner.get(f"/api/legal/conversations/{created.json()['id']}")
             ).status_code == 404
             assert len((await owner.get("/api/auth/users")).json()["items"]) == 2
-            assert (await member.get("/api/auth/users")).status_code == 403
+            listed = await member.get("/api/auth/users")
+            assert listed.status_code == 200
+            assert len(listed.json()["items"]) == 2
             assert set(app.state.tenants._applications) == {first_user["id"], second_user["id"]}

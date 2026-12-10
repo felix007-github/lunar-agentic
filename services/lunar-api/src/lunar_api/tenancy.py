@@ -46,9 +46,12 @@ def user_settings(settings: Settings, database: PostgresDatabase, user: dict) ->
 class TenantApplications:
     """Lazily initialize each user's pool, stores and tasks once per API lifecycle."""
 
-    def __init__(self, settings: Settings, database: PostgresDatabase, *, overrides=None):
+    def __init__(
+        self, settings: Settings, database: PostgresDatabase, *, overrides=None, shared_library=None
+    ):
         self.settings = settings
         self.database = database
+        self.shared_library = shared_library
         self.overrides = {
             key: value for key, value in (overrides or {}).items() if key in _PROVIDER_OVERRIDES
         }
@@ -108,6 +111,7 @@ class TenantApplications:
                     overrides=self.overrides,
                     model_capacity=self._model_capacity,
                 )
+                application.state.shared_library = self.shared_library
                 await stack.enter_async_context(application.router.lifespan_context(application))
                 # Initialization can outlive shutdown (or a later manager lifespan).
                 # Keep ownership until the same running lifespan accepts cleanup.

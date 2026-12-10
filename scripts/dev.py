@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
 DEFAULT_PORTS = {"web": 5100, "api": 8000, "tools": 4322}
+WEB_HEALTH_PATH = "/__lunar_dev_health"
 PROFILES = {
     "all": ("tools", "api", "web"),
     "studio": ("api", "web"),
@@ -179,7 +180,8 @@ def build_services(
                     (node, str(cwd / "node_modules/vite/bin/vite.js"), "--host", HOST),
                     child_env,
                     ports[name],
-                    "/",
+                    WEB_HEALTH_PATH,
+                    "lunar-web",
                 )
             )
             continue
@@ -531,8 +533,9 @@ def ready(service: Service) -> bool:
         with opener.open(service.url + service.health_path, timeout=1) as response:
             if response.status != 200:
                 return False
-            if service.name == "web":
-                return "text/html" in response.headers.get("Content-Type", "")
+            content_type = response.headers.get("Content-Type", "").split(";", 1)[0]
+            if content_type.strip().lower() != "application/json":
+                return False
             value = json.loads(response.read(65536))
             return (
                 isinstance(value, dict)

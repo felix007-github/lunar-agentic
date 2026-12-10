@@ -1,0 +1,31 @@
+.user-management-page .current-account-tag {
+  margin-inline-start: 8px;
+  font-size: 11px;
+}
+
+.user-management-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.user-management-modal {
+  --wt-color-primary: #31584f;
+  --wt-color-primary-500: #274a42;
+  --wt-color-primary-600: #203f38;
+  --wt-button-border-radius: 8px;
+
+  .ant-alert { margin-bottom: 18px; }
+  .user-management-form { margin-top: 20px; }
+
+  .user-display-name-form {
+    display: grid;
+    gap: 8px;
+    margin-block: 18px;
+
+    small { color: #64756f; }
+    .ant-alert { margin-bottom: 0; }
+  }
+
+  .ant-modal-footer > wt-button + wt-button { margin-inline-start: 8px; }
+}

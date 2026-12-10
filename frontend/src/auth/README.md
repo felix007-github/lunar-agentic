@@ -9,18 +9,18 @@
 | 入口 | 职责 |
 | --- | --- |
 | `AuthProvider.tsx`、`AuthContext.ts`、`useAuth.ts` | 当前身份、校验状态及登录／注册／退出操作 |
-| `LoginPage.tsx`、`AuthStatus.tsx` | `/login` 登录／注册表单，以及校验中、连接失败与重试界面 |
+| `LoginPage.tsx`、`AuthStatus.tsx` | `/login` 登录／注册表单，以及可嵌入表单的会话校验、连接失败和重试提示 |
 | `RequireAuth.tsx` | 保护业务路由，未登录时跳转并保留站内返回路径 |
 | `safe-return.mjs` | 校验返回路径，拒绝外部地址、异常斜线和登录循环 |
-| `AccountMenu.tsx`、`UserManagementDrawer.tsx` | 退出、管理员账号列表、新建及启用／停用 |
+| `AccountMenu.tsx`、`UserManagementPage.tsx` | 账号菜单退出；侧边栏 `/users` 所有已登录用户可查看，管理员可新建账号、修改显示名称及启用／停用账号 |
 | `auth-api.ts` | `/api/auth` 账号请求及错误转换 |
 | `session-cache.ts` | 用户作用域的本地偏好键及旧会话偏好清理 |
 
-`/login?mode=register` 使用注册表单。本地开发启动器可在空用户库预先初始化管理员，默认凭据及开关见[后端本地初始化](../../../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。Vite 开发模式的登录表单预填可修改的 `admin` / `Abc123`，注册表单保持空白；生产构建不预填，页面不会自动提交登录。未初始化管理员的空库，首个注册账号由后端原子分配为管理员并接收已有工作区；后续账号从独立的空工作区开始。已有用户时仍使用原凭据，重启不会重置。管理员菜单只提供额外的账号管理入口，不代表可以读取其他用户的文档、会话或引用结果。角色与启用状态的最终判断在服务端。
+`/login?mode=register` 使用注册表单。本地开发启动器可在空用户库预先初始化管理员，默认凭据及开关见[后端本地初始化](../../../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。Vite 开发模式的登录表单预填可修改的 `admin` / `Abc123`，注册表单保持空白；生产构建不预填，页面不会自动提交登录。未初始化管理员的空库，首个注册账号由后端原子分配为管理员并接收已有工作区；后续账号的私有工作区从空开始，登录后仍可浏览共享 Data Bank。已有用户时仍使用原凭据，重启不会重置。管理员可管理账号及共享资料，不因此获得他人会话、引用结果或私有编辑工作区读取权。角色与启用状态的最终判断在服务端。
 
 ## 登录状态生命周期
 
-首次装配先请求 `/api/auth/me`，没有有效会话时再读取注册状态。`RequireAuth` 在加载中或首次校验失败时显示状态界面，未登录时跳转到 `/login?next=...`，不会提前挂载业务页面。登录后仅接受经过校验的同源站内返回路径；无法接受的地址回到文件中心。
+首次装配先请求 `/api/auth/me`，没有有效会话时再读取注册状态。主工作台在侧栏账号区域显示校验状态或重试入口，Human Loop 使用独立提示。`RequireAuth` 确认会话后才挂载业务页面，未登录时跳转到 `/login?next=...`。登录后仅接受经过校验的同源站内返回路径；无法接受的地址回到文件中心。
 
 同一标签页内，登录、注册和退出按队列发送，等待上一条 Cookie 写入响应后才开始下一条；请求失败不会堵塞后续操作。状态更新还受校验代次限制：迟到的退出和旧 `/me` 结果不能覆盖较新的身份。会话校验会等待本标签页尚未完成的 Cookie 写操作。
 
@@ -43,7 +43,9 @@
 
 仅取消传输不足以清理已经解析的结果。根 Redux 在 `auth/sessionCleared` 时重置，文件列表 reducer 校验 `requestId` 后才处理成功或失败；聊天状态也校验文档、会话及请求归属。新增异步状态不得让迟到结果在重置后恢复旧账号数据。
 
-搜索会话选择和消息书签使用 `lunar-user:<用户 ID>:` 命名空间。退出或切换身份时清除旧会话选择及未分用户的遗留键，保留按用户划分的书签 ID 和通用布局偏好；这些键不保存聊天正文或认证令牌，也不代替服务端授权。复制文档、会话或下载链接不会切换数据归属，后端只选择已认证用户的资源。
+搜索会话选择和消息书签使用 `lunar-user:<用户 ID>:` 命名空间。退出或切换身份时清除旧会话选择及未分用户的遗留键，保留按用户划分的书签 ID 和通用布局偏好；这些键不保存聊天正文或认证令牌，也不代替服务端授权。复制私有文档、会话或下载链接不会切换数据归属；共享资料则由后端解析完整共享 ID 并校验当前登录身份。
+
+Data Bank 的内容可供所有登录用户读取。前端按后端返回的能力展示管理操作，并根据 `canEdit` 在 Human Loop 为资料所有者和管理员启用 HTML 编辑与保存。只有所属账号拥有 `canOpenPrivateWorkspace` 和该案例的私有聊天与 Run。账号切换后继续取消旧请求并清空列表状态。规则见[共享访问与管理权限](../../../docs/DATA_BANK.md#共享访问与管理权限)。
 
 前端取消表示停止当前客户端读取，不保证服务器已启动的任务或远端模型调用停止；恢复、取消任务和文档保存仍遵循各业务接口约束。
 
@@ -52,10 +54,10 @@
 从仓库根目录使用现有测试入口：
 
 ```powershell
-pnpm test:unit studio
-pnpm test:browser citations
-pnpm typecheck
-pnpm build
+pnpm --dir frontend test:unit studio
+pnpm --dir frontend test:browser citations
+pnpm --dir frontend typecheck
+pnpm --dir frontend build
 ```
 
-`frontend/test/auth-*.test.mjs` 覆盖 Provider 并发校验、Cookie 写队列、账号广播、失败与取消、返回路径、会话请求版本、本地偏好和 Redux 迟到响应。`citations` 浏览器回归使用真实 Cookie 验证注册、登录、退出、私有文件下载、跨用户资源拒绝及 API 重启后的会话恢复；它使用独立 PostgreSQL 测试库、随机 schema、隔离文件目录和受控模型，不操作真实工作区。数据库准备见[后端验证](../../../docs/development/services.md#验证)，完整前端测试范围见[统一前端](../../README.md#验证)。
+`frontend/tests/auth-*.test.mjs` 覆盖 Provider 并发校验、Cookie 写队列、账号广播、失败与取消、返回路径、会话请求版本、本地偏好和 Redux 迟到响应。`citations` 浏览器回归使用真实 Cookie 验证注册、登录、退出、私有文件下载、跨用户资源拒绝及 API 重启后的会话恢复；它使用独立 PostgreSQL 测试库、随机 schema、隔离文件目录和受控模型，不操作真实工作区。数据库准备见[后端验证](../../../docs/development/services.md#验证)，完整前端测试范围见[统一前端](../../README.md#验证)。

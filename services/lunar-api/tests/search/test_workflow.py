@@ -8,10 +8,12 @@ from uuid import uuid4
 
 from lunar_api.api.search.chat_stream import chat_response
 from lunar_api.common.errors import ServiceError
+from lunar_api.search.infrastructure.tools_client import ToolsClient
 from lunar_api.search.services.agent import SearchAgent
 from lunar_api.search.services.chat import ChatAgent
 from lunar_api.search.services.tools import BASE_SKILL, task_for
 from tests.search import test_agent as fixtures
+from tests.search.tools_service import ToolsServer
 
 
 def scoped_skill():
@@ -81,6 +83,24 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['trace'][-1]['input']['modelCalled'])
         self.assertTrue(result['evaluation']['passed'])
         self.assertEqual(completed_steps[-1], ('compose_summary', 'skipped'))
+
+    async def test_empty_remote_catalog_returns_no_sources_without_calling_model(self):
+        server = ToolsServer(control={'empty': True}).start()
+        self.addCleanup(server.close)
+
+        async def unexpected_call(_messages):
+            self.fail('未配置任何检索资料时不应调用总结模型。')
+
+        result = await SearchAgent(tools_client=ToolsClient(url=server.url)).execute(
+            task_for('ny-delivery'), scoped_skill(), unexpected_call,
+        )
+        self.assertEqual(result['sources'], [])
+        self.assertEqual(result['summary']['points'], [])
+        self.assertEqual(result['calls'], 0)
+        self.assertTrue(result['evaluation']['passed'])
+        self.assertNotIn('合成资料库', result['summary']['conclusion'])
+        self.assertIn('空结果', result['summary']['limitations'])
+        self.assertEqual([call['operation'] for call in server.calls()], ['search'])
 
     async def test_records_actual_messages_after_call_mutates_history_in_place(self):
         received = []

@@ -1,16 +1,33 @@
 import unittest
 
+from lunar_tools.capabilities import legal
 from lunar_tools.capabilities.legal import (
     CatalogValidationError,
     DocumentCatalog,
     DocumentNotFoundError,
-    documents,
 )
+
+try:
+    from ..fixtures import sample_documents
+except ImportError:
+    from fixtures import sample_documents
 
 
 class CatalogTests(unittest.TestCase):
-    def test_search_preserves_baseline_order_and_filters_before_limit(self):
+    def test_default_catalog_is_empty_and_has_no_embedded_sample_factory(self):
         catalog = DocumentCatalog()
+        self.assertEqual(catalog.rows, [])
+        self.assertEqual(catalog.search("合同", limit=10), [])
+        self.assertEqual(catalog.open([]), [])
+        with self.assertRaises(DocumentNotFoundError):
+            catalog.get("DEMO-DELIVERY-1")
+        self.assertFalse(hasattr(legal, "documents"))
+        self.assertFalse(hasattr(legal.catalog, "documents"))
+        catalog.rows.append(sample_documents()[0])
+        self.assertEqual(DocumentCatalog().rows, [])
+
+    def test_search_preserves_baseline_order_and_filters_before_limit(self):
+        catalog = DocumentCatalog(sample_documents())
         baseline = catalog.search("合同 交付")
         self.assertEqual(
             [row["id"] for row in baseline], ["DEMO-DELIVERY-1", "DEMO-DELIVERY-2"]
@@ -28,7 +45,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(catalog.search("合同", limit=10)), 10)
 
     def test_operator_names_and_sql_fragments_are_literal_keywords(self):
-        rows = documents()[:2]
+        rows = sample_documents()[:2]
         rows[0]["topic"] = "合同 OR 交付"
         rows[1]["topic"] = "合同 付款"
         catalog = DocumentCatalog(rows)
@@ -51,7 +68,7 @@ class CatalogTests(unittest.TestCase):
     def test_unicode_words_are_case_and_accent_insensitive_without_substring_matches(
         self,
     ):
-        rows = documents()[:2]
+        rows = sample_documents()[:2]
         rows[0]["topic"] = "Café CONTRACT"
         rows[1]["topic"] = "Cafeteria contracts"
         catalog = DocumentCatalog(rows)
@@ -65,7 +82,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(catalog.search(query), [])
 
     def test_chinese_words_and_punctuated_phrases_preserve_token_boundaries(self):
-        rows = documents()[:2]
+        rows = sample_documents()[:2]
         rows[0]["topic"] = "合同 交付"
         rows[1]["topic"] = "合同交付"
         catalog = DocumentCatalog(rows)
@@ -79,7 +96,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.search("交付-合同"), [])
 
     def test_bm25_uses_frequency_and_length_then_stable_corpus_order(self):
-        rows = documents()[:3]
+        rows = sample_documents()[:3]
         rows[0]["topic"] = "contract payment"
         rows[1]["topic"] = "contract contract payment"
         rows[2]["topic"] = "contract warranty warranty warranty payment"
@@ -95,7 +112,7 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_reads_are_independent_copies_and_open_preserves_order_and_duplicates(self):
-        rows = documents()
+        rows = sample_documents()
         rows[0]["details"] = {"tags": ["original"]}
         catalog = DocumentCatalog(rows)
         searched = catalog.search("合同 交付")
@@ -114,7 +131,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.open([]), [])
 
     def test_unknown_ids_are_exact_catalog_lookups(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         for identifier in (
             "missing",
             "../README.md",
@@ -130,7 +147,7 @@ class CatalogTests(unittest.TestCase):
             catalog.open(["DEMO-DELIVERY-1", "missing"])
 
     def test_invalid_search_inputs_are_domain_validation_errors(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         invalid = [
             {"query": value}
             for value in (None, True, 1, "", "  \t\n", "x" * 501, "合同\x00交付")
@@ -155,7 +172,7 @@ class CatalogTests(unittest.TestCase):
                 catalog.search(**arguments)
 
     def test_search_accepts_documented_boundaries(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         self.assertEqual(catalog.search("x" * 500), [])
         self.assertEqual(len(catalog.search("合同", year_from=0, limit=1)), 1)
         self.assertEqual(catalog.search("合同", year_from=2100, limit=10), [])
@@ -164,7 +181,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(DocumentCatalog([]).search("合同"), [])
 
     def test_invalid_read_inputs_are_domain_validation_errors(self):
-        catalog = DocumentCatalog()
+        catalog = DocumentCatalog(sample_documents())
         for identifier in (None, True, 1, "", " \t"):
             with (
                 self.subTest(identifier=identifier),

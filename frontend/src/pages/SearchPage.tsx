@@ -100,7 +100,7 @@ export function SearchPage() {
           const id = params.get('conversation') || readConversationPreference() || next.conversations[0]?.id;
           if (id && next.conversations.some(item => item.id === id)) {
             await select(id); setStatus('继续这段对话，或新建一个问题。');
-          } else { remember(null); setStatus('直接输入问题开始对话。'); }
+          } else { remember(null); setStatus(''); }
         }
       } catch (error) {
         if (!controller.signal.aborted) setStatus(errorText(error));
@@ -149,7 +149,7 @@ export function SearchPage() {
     setConversation(undefined); remember(null); setInput(''); setSidebar(false);
     setPreview(undefined);
     previewTrigger.current = null;
-    setStatus('直接输入问题，开始新的对话。'); textarea.current?.focus();
+    setStatus(''); textarea.current?.focus();
   }
   async function streamReply(chat: Conversation, requestId: string, endpoint: string, payload: unknown, instruction?: string) {
     const previous = chat.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
@@ -277,7 +277,7 @@ export function SearchPage() {
       <div className="sidebar-footer"><p id="connection">{state ? state.configured ? '服务已连接' : '需要配置助手模型' : '正在连接助手服务…'}</p></div>
     </aside>
     <main aria-label="智能助手">
-      <header className="workspace-header search-heading"><p className="search-heading-label">ASSISTANT WORKSPACE</p><span className="search-heading-note">对话 / 资料 / 文档</span></header>
+      <header className="workspace-header search-heading"><p className="search-heading-label">ASSISTANT WORKSPACE</p></header>
       <div className="chat-body">
       <MessageNavigator key={conversation?.id || 'new'} conversationId={conversation?.id} entries={navigationEntries} scrollRef={scroll} onNavigate={() => { follow.current = false; }} />
       <div className="chat-scroll" id="chat-scroll" ref={scroll} onScroll={() => { const element = scroll.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }}>
@@ -300,8 +300,18 @@ export function SearchPage() {
               onViewFile={viewFile}
               onSelectAttachment={index === conversation.messages.length - 1 ? option => void send({ message, index: option }) : undefined}
             />}</div>) :
-          <section className="welcome"><div className="welcome-emblem" aria-hidden="true"><WtIcon name="article" size="23px" /></div><p className="eyebrow">A LITTLE CONTEXT. A CLEARER ANSWER.</p><h2>从一个问题，<br />找到有据可循的答案。</h2><p>直接提问，或上传 HTML，让引用清晰可见。<br />文件、引用标注与最终结果，都会留在这段对话里。</p>
-            <div className="suggestions">{state?.tasks.slice(0, 3).map((task, index) => <UiButton plain key={task.id} disabled={busy} data-prompt={task.question} onPress={() => { setInput(task.question); textarea.current?.focus(); }}><span className="suggestion-number" aria-hidden="true">0{index + 1}</span><span className="suggestion-question">{task.question}</span><span className="suggestion-arrow" aria-hidden="true">↗</span></UiButton>)}</div>
+          <section className="welcome">
+            <div className="welcome-emblem" aria-hidden="true"><WtIcon name="article" size="23px" /></div>
+            <h2>文档问答与引用标注</h2>
+            <p>上传 HTML 后可查看引用标注，也可以基于原文生成摘要、整理条款或继续追问。</p>
+            <div className="welcome-actions">
+              <UiButton id="assistant-welcome-upload" type="primary" size="medium" disabled={busy}
+                aria-describedby="assistant-welcome-formats" onPress={() => fileInput.current?.click()}>
+                <WtIcon slot="before" name="upload" size="16px" aria-hidden="true" />上传 HTML
+              </UiButton>
+              <span id="assistant-welcome-formats">支持 .html 和 .htm，单文件最大 2 MB。</span>
+            </div>
+            <p className="welcome-search-scope">法律检索范围为已接入的合同交付和合同付款资料。</p>
           </section>}
         </div>
       </div>
@@ -316,7 +326,7 @@ export function SearchPage() {
         </div>
         <form id="chat-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           <label className="sr-only" htmlFor="message">输入你的问题</label>
-          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入你的问题，或围绕资料继续追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入问题，或围绕已上传的 HTML 追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <input ref={fileInput} type="file" accept=".html,.htm,text/html" aria-label="选择 HTML 文件" className="citation-file-input" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadHtml(file); }} />
           <div className="composer-bottom">
             <div className="composer-tools">
@@ -336,7 +346,6 @@ export function SearchPage() {
             <UiButton id="send" disabled={busy || !state?.configured || !input.trim()} onPress={() => void send()}>发送<WtIcon slot="after" name="msg_send" size="16px" aria-hidden="true" /></UiButton>
           </div>
         </form>
-        <p className="composer-note">回答会说明引用依据与资料限制。</p>
       </div>
     </main>
     <aside

@@ -1,44 +1,15 @@
-"""Account HTTP contract; private sessions are carried only in HttpOnly cookies."""
+"""Authentication HTTP contract; private sessions are carried in HttpOnly cookies."""
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 
 from lunar_api.auth import SESSION_COOKIE, public_user
 from lunar_api.common.blocking import run_blocking
-from lunar_api.common.errors import ServiceError
-from lunar_api.common.protocol import read_body
-from lunar_api.storage.database import DATABASE_ERRORS
 
-
-class AuthRoute(APIRoute):
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def handle(request):
-            try:
-                return await handler(request)
-            except DATABASE_ERRORS:
-                raise ServiceError(503, "登录服务暂不可用，请稍后重试。") from None
-
-        return handle
-
+from .http import AuthRoute, read_account_body, require_actor
+from .users import router as users_router
 
 router = APIRouter(prefix="/api/auth", tags=["users"], route_class=AuthRoute)
-
-
-async def _body(request, *, required=(), optional=()):
-    body = await read_body(request)
-    if set(body) - set(required) - set(optional) or set(required) - set(body):
-        raise ServiceError(400, "请提交完整且有效的账号信息。")
-    return body
-
-
-def _actor(request):
-    actor = getattr(request.state, "user", None)
-    if actor is None:
-        raise ServiceError(401, "请先登录。")
-    return actor
 
 
 def _session_response(request, session, *, status_code=200):
@@ -70,7 +41,9 @@ async def status(request: Request):
 
 @router.post("/register", status_code=201)
 async def register(request: Request):
-    body = await _body(request, required=("username", "password"), optional=("displayName",))
+    body = await read_account_body(
+        request, required=("username", "password"), optional=("displayName",)
+    )
     session = await run_blocking(
         request.app.state.auth.register,
         body["username"],
@@ -84,7 +57,7 @@ async def register(request: Request):
 
 @router.post("/login")
 async def login(request: Request):
-    body = await _body(request, required=("username", "password"))
+    body = await read_account_body(request, required=("username", "password"))
     session = await run_blocking(
         request.app.state.auth.login,
         body["username"],
@@ -98,7 +71,7 @@ async def login(request: Request):
 @router.get("/me")
 async def me(request: Request):
     return JSONResponse(
-        {"user": public_user(_actor(request))}, headers={"Cache-Control": "no-store"}
+        {"user": public_user(require_actor(request))}, headers={"Cache-Control": "no-store"}
     )
 
 
@@ -118,10 +91,10 @@ async def logout(request: Request):
 
 @router.post("/password")
 async def password(request: Request):
-    body = await _body(request, required=("currentPassword", "newPassword"))
+    body = await read_account_body(request, required=("currentPassword", "newPassword"))
     await run_blocking(
         request.app.state.auth.change_password,
-        _actor(request),
+        require_actor(request),
         body["currentPassword"],
         body["newPassword"],
         current_token=request.cookies.get(SESSION_COOKIE),
@@ -129,39 +102,4 @@ async def password(request: Request):
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
-@router.get("/users")
-async def users(request: Request):
-    items = await run_blocking(
-        request.app.state.auth.users,
-        _actor(request),
-        current_token=request.cookies.get(SESSION_COOKIE),
-    )
-    return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
-
-
-@router.post("/users", status_code=201)
-async def create_user(request: Request):
-    body = await _body(request, required=("username", "password"), optional=("displayName", "role"))
-    user = await run_blocking(
-        request.app.state.auth.create_user,
-        _actor(request),
-        body["username"],
-        body["password"],
-        body.get("displayName"),
-        role=body.get("role", "member"),
-        current_token=request.cookies.get(SESSION_COOKIE),
-    )
-    return JSONResponse({"user": user}, status_code=201, headers={"Cache-Control": "no-store"})
-
-
-@router.patch("/users/{identifier}")
-async def update_user(identifier: str, request: Request):
-    body = await _body(request, optional=("active", "role", "displayName"))
-    user = await run_blocking(
-        request.app.state.auth.update_user,
-        _actor(request),
-        identifier,
-        body,
-        current_token=request.cookies.get(SESSION_COOKIE),
-    )
-    return JSONResponse({"user": user}, headers={"Cache-Control": "no-store"})
+router.include_router(users_router)

@@ -22,7 +22,7 @@ module.exports = {
       },
     ],
   },
-  setupFilesAfterEnv: ['<rootDir>/test/editor-setup.cjs'],
+  setupFilesAfterEnv: ['<rootDir>/tests/editor-setup.cjs'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },

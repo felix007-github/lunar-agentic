@@ -1,65 +1,22 @@
-import { type TableProps } from "antd";
-import type { DocumentListRow } from "@/types/documents";
-import type { ReactNode } from "react";
+import type { LibraryIntakeSource, LibraryIntakeSourceFilter } from "@/types/library";
 
-type ColumnRenderers = {
-  id: (id: string, record: DocumentListRow) => ReactNode;
-  created_at: (value: DocumentListRow["created_at"]) => ReactNode;
-  updated_at: (value: DocumentListRow["updated_at"]) => ReactNode;
-  action: (value: unknown, record: DocumentListRow) => ReactNode;
-  custom: (value: string) => ReactNode;
+const intakeSourceNames: Record<LibraryIntakeSourceFilter, string> = {
+  manual_upload: "手动上传",
+  existing_sync: "已有文档同步",
+  search_import: "检索导入",
+  unrecorded: "来源未记录",
 };
 
-export const getColumns = (
-  renders: ColumnRenderers,
-  pagination: { page: number; size: number },
-): TableProps<DocumentListRow>["columns"] => {
-  const columns: TableProps<DocumentListRow>["columns"] = [
-    {
-      title: "Index",
-      key: "index",
-      width: 80,
-      align: "center",
-      render: (_value, _record, index) => (pagination.page - 1) * pagination.size + index + 1,
-    },
-    {
-      title: "ID",
-      dataIndex: "id",
-      width: 300,
-      render: renders.id,
-    },
-    {
-      title: "PDF Name",
-      dataIndex: "fileName",
-    },
-    {
-      title: "HTML Name",
-      dataIndex: "htmlName",
-    },
-    {
-      title: "Created Time",
-      dataIndex: "created_at",
-      width: 150,
-      render: renders.created_at,
-    },
-    {
-      title: "Updated Time",
-      dataIndex: "updated_at",
-      width: 150,
-      render: renders.updated_at,
-    },
-    {
-      title: "Action",
-      align: "center",
-      width: 130,
-      fixed: "right",
-      render: renders.action,
-    },
-  ];
-  columns.map((col) => {
-    if (!col.render) {
-      col.render = (text) => renders.custom(text);
-    }
-  });
-  return columns;
-};
+export const intakeSourceOptions = Object.entries(intakeSourceNames)
+  .map(([value, label]) => ({ value: value as LibraryIntakeSourceFilter, label }));
+
+export function intakeSourceName(source?: LibraryIntakeSource | null) {
+  return (source && intakeSourceNames[source]) || intakeSourceNames.unrecorded;
+}
+
+export function contentTypeName(contentType: string) {
+  if (contentType === "application/vnd.lunar.review") return "PDF / HTML";
+  if (contentType === "application/pdf") return "PDF";
+  if (contentType.startsWith("text/html")) return "HTML";
+  return "文本";
+}

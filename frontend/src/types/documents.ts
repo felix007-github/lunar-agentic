@@ -1,20 +1,12 @@
-export interface DocumentListRow {
-  key: string;
-  id: string;
-  fileName: string;
-  htmlName: string;
-  created_at: {
-    time: string;
-    user: string;
-  };
-  updated_at: {
-    time: string;
-    user: string;
-  };
-}
+import type { LibraryCounts, LibraryItem } from "./library";
+
+export interface DocumentListRow extends LibraryItem { key: string }
 
 export interface DocumentListState {
   loading: boolean;
   tabledata?: DocumentListRow[];
   total: number;
+  counts: LibraryCounts;
+  uploaderNames: string[];
+  error: string;
 }

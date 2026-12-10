@@ -10,6 +10,7 @@ export type AuthState = Readonly<{
 
 export type AuthContextValue = AuthState & Readonly<{
   refresh: () => Promise<void>;
+  revalidate: () => Promise<void>;
   login: (credentials: AccountCredentials) => Promise<void>;
   register: (credentials: AccountCredentials) => Promise<void>;
   logout: () => Promise<void>;

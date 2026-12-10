@@ -5,6 +5,7 @@ import http.client
 import json
 import sys
 import unittest
+from pathlib import Path
 
 from mcp import Client
 
@@ -34,8 +35,7 @@ class MCPHTTPTests(unittest.IsolatedAsyncioTestCase):
             sys.executable,
             "-I",
             "-B",
-            "-m",
-            "lunar_tools",
+            str(Path(__file__).with_name("fixtures.py")),
             "--port",
             str(self.port),
         )
@@ -63,6 +63,7 @@ class MCPHTTPTests(unittest.IsolatedAsyncioTestCase):
                 .text
             )
             self.assertEqual(manifest["contract"], "legal-tools/v2")
+            self.assertEqual(len(manifest["documents"]), 10)
             tools = {tool.name for tool in (await client.list_tools()).tools}
             self.assertEqual(tools, {"search_legal_documents", "get_legal_document"})
             result = await client.call_tool(
@@ -104,6 +105,40 @@ class MCPHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(modern, legacy)
         # A fresh third client still works after both connections have closed.
         self.assertEqual(await self.exercise_client("auto"), modern)
+
+    async def test_default_module_http_has_no_documents_or_demo_access(self):
+        port = available_port()
+        process = self.workspace.launch(
+            sys.executable, "-I", "-B", "-m", "lunar_tools", "--port", str(port)
+        )
+        await asyncio.to_thread(
+            wait_for_port, process, port, self.workspace.diagnostics
+        )
+        async with Client(
+            f"http://127.0.0.1:{port}/mcp",
+            mode="legacy",
+            cache=None,
+            read_timeout_seconds=10,
+        ) as client:
+            manifest = json.loads(
+                (await client.read_resource("legal://catalog/manifest"))
+                .contents[0]
+                .text
+            )
+            self.assertEqual(manifest["documents"], [])
+            search = await client.call_tool(
+                "search_legal_documents", {"query": "合同 交付"}
+            )
+            self.assertFalse(search.is_error)
+            self.assertEqual(search.structured_content["documents"], [])
+            self.assertEqual(search.structured_content["count"], 0)
+            self.assertEqual(
+                search.structured_content["catalogFingerprint"], manifest["fingerprint"]
+            )
+            missing = await client.call_tool(
+                "get_legal_document", {"document_id": "DEMO-DELIVERY-1"}
+            )
+            self.assertTrue(missing.is_error)
 
     def raw_request(self, headers=None, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)

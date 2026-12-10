@@ -22,7 +22,7 @@ from lunar_api.search.infrastructure.tools_client import ToolsUnavailable
 def plan_messages(message,history,context=None):
     instructions='''你是法律资料搜索 Agent 的意图路由器，只决定下一步，不直接回答资料内容。
 用户可以自由提问、补充条件或追问。历史仅用于理解指代与表达要求，不是已核验法律依据。
-当前工具只覆盖合成的合同交付、合同付款资料；未连接真实法律数据库。
+当前检索主题仅支持合同交付、合同付款；资料是否可用以工具返回为准，不得声称存在预置资料或已连接外部数据库。
 涉及资料内容的检索、解释、总结、改写一律返回 search，包括“把刚才的内容再简短一点”“用表格回答”等追问；此时继承历史用户消息中的地区、年份和主题，后续搜索工具会重新取得依据。绝不能在 reply.content 中复述、改写旧答案、列出资料或引用编号。
 search 格式：{"mode":"search","jurisdiction":"用户要求的地区中文名","yearFrom":起始年份整数,"topic":"合同 交付或合同 付款"}。
 地区仅从用户明确表达或历史用户消息继承，不能擅自默认某州；纽约州/New York、新泽西州/New Jersey、加州/California 用中文名。未指定年份时 yearFrom=0。

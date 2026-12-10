@@ -15,13 +15,14 @@ PYTHON_PROJECTS = (
     "services/tools",
     "experiments/dex/api",
 )
+PNPM_PROJECTS = ("frontend", "experiments/dex/web")
 
 
-def run(*args: str) -> None:
+def run(*args: str, cwd: Path = ROOT) -> None:
     env = os.environ.copy()
     if args[0] == "uv":
         env.pop("VIRTUAL_ENV", None)
-    subprocess.run(args, cwd=ROOT, check=True, env=env)
+    subprocess.run(args, cwd=cwd, check=True, env=env)
 
 
 def install_hooks() -> None:
@@ -68,11 +69,11 @@ def main() -> int:
 
     if os.name == "nt":
         # pnpm is a Windows command shim. Keep the shell command fixed.
-        run(
-            "cmd.exe", "/d", "/s", "/c", "pnpm install --frozen-lockfile"
-        )
+        pnpm_install = ("cmd.exe", "/d", "/s", "/c", "pnpm install --frozen-lockfile")
     else:
-        run("pnpm", "install", "--frozen-lockfile")
+        pnpm_install = ("pnpm", "install", "--frozen-lockfile")
+    for project in PNPM_PROJECTS:
+        run(*pnpm_install, cwd=ROOT / project)
     print("Project setup completed.", flush=True)
     return 0
 

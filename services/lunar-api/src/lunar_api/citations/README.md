@@ -60,7 +60,7 @@ Citations 是 [Lunar API](../../../README.md) 同一业务进程内的 HTML 引�
 
 ```powershell
 uv run scripts/postgres.py test
-pnpm test:browser citations
+pnpm --dir frontend test:browser citations
 ```
 
 浏览器验证使用独立 PostgreSQL 命名空间、真实认证 API 和受控模型，覆盖注册、登录、退出、跨用户文件与会话隔离，以及上传、自动生成、原文定位、导出、重启恢复及移动端，不请求真实模型。启动与配置见 [Lunar API](../../../README.md)。

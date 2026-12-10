@@ -39,7 +39,6 @@
   > main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100dvh; max-width: none; margin: 0; padding: 0; overflow: hidden; background: var(--search-paper); }
   .search-heading.workspace-header { --workspace-header-height: 50px; position: absolute; inset: 0 0 auto; }
   .search-heading-label { min-width: 0; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; letter-spacing: .17em; }
-  .search-heading-note { flex: none; padding-inline: 4px; color: var(--muted); font-size: 10px; letter-spacing: .08em; white-space: nowrap; }
   .mobile-only { display: none; }
   .chat-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
   .chat-scroll { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: auto; scroll-padding-top: calc(var(--search-header-clearance) + 16px); scrollbar-color: #cbd5cb transparent; scrollbar-width: thin; }
@@ -47,15 +46,11 @@
   #messages { max-width: 950px; margin: auto; padding: calc(var(--search-header-clearance) + 14px) 32px 28px 42px; }
   .welcome { max-width: 650px; margin: auto; padding: clamp(36px, 8vh, 90px) 8px 32px; }
   .welcome-emblem { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 26px; border: 1px solid #cfdbd0; border-radius: 50%; background: var(--search-sage); color: var(--brand); }
-  .welcome .eyebrow { margin: 0 0 18px; color: var(--muted); font-size: 9px; letter-spacing: .16em; }
   .welcome h2 { margin: 0 0 20px; color: var(--search-ink); font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif; font-size: clamp(28px, 2.7vw, 40px); font-weight: 400; line-height: 1.5; letter-spacing: -.02em; }
-  .welcome > p:not(.eyebrow) { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.95; }
-  .suggestions { display: grid; gap: 9px; margin-top: 28px; }
-  .suggestions wt-button { height: auto; min-height: 52px; padding: 12px 16px; text-align: left; white-space: normal; }
-  .suggestions .btn-text { display: flex; align-items: center; gap: 15px; width: 100%; line-height: 1.85; white-space: normal; }
-  .suggestion-number { flex: none; color: var(--muted); font: 12px Georgia, serif; }
-  .suggestion-question { flex: 1; font-weight: 400; }
-  .suggestion-arrow { flex: none; color: var(--muted); font-size: 16px; font-weight: 400; }
+  .welcome > p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.95; }
+  .welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 22px; }
+  .welcome-actions > span { color: var(--muted); font-size: 12px; }
+  .welcome > .welcome-search-scope { margin-top: 18px; }
 
   .message { display: flex; gap: 12px; min-width: 0; padding: 26px 0; }
   .avatar { display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid #d3ded3; border-radius: 50%; background: var(--search-sage); color: var(--brand); font-size: 18px; }
@@ -98,7 +93,6 @@
   .composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
   .composer-hint { color: var(--muted); font-size: 10px; }
   #send { flex: none; }
-  .composer-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; text-align: center; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 
   /* Preserve WT host layout and its slotted icon/text alignment. */
@@ -113,20 +107,14 @@
     transition-property: grid-template-rows;
     &.search-page--with-preview { --citation-preview-track: 1fr; }
     > .sidebar { grid-row: 1 / span 2; }
-    .search-heading-note { display: none; }
   }
   @media (max-width: 1400px) {
-    &.search-page--with-preview .composer-hint,
-    &.search-page--with-preview .search-heading-note { display: none; }
+    &.search-page--with-preview .composer-hint { display: none; }
   }
   @media (max-height: 800px) {
     .welcome { padding-block: 32px 24px; }
     .welcome-emblem { display: none; }
     .welcome h2 { font-size: 30px; }
-    .welcome h2 br { display: none; }
-    .welcome .eyebrow { margin-bottom: 12px; }
-    .suggestions { margin-top: 20px; }
-    .suggestions wt-button { min-height: 46px; padding-block: 9px; }
   }
   @media (max-width: 760px) {
     --search-header-clearance: 66px;
@@ -142,17 +130,12 @@
     .welcome { padding: 30px 0 25px; }
     .welcome-emblem { width: 38px; height: 38px; margin-bottom: 20px; }
     .welcome h2 { font-size: 28px; }
-    .welcome > p:not(.eyebrow) { font-size: 12px; }
-    .welcome .eyebrow { font-size: 8px; letter-spacing: .1em; }
-    .suggestions { margin-top: 22px; }
-    .suggestions wt-button { padding: 10px 12px; }
-    .suggestions .btn-text { gap: 10px; }
+    .welcome > p { font-size: 12px; }
     .composer-wrap { padding: 8px 17px 12px; }
     .composer-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
     .composer-status #status { min-width: 0; margin: 0; }
     .composer-navigation { flex: none; gap: 6px; }
     #message { font-size: 13px; }
-    .composer-note { font-size: 9px; }
   }
   @media (prefers-reduced-motion: reduce) {
     &, .conversation, #chat-form { transition: none; }

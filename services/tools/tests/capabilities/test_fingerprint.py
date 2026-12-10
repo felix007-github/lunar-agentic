@@ -15,6 +15,11 @@ from lunar_tools.capabilities.legal import (
 )
 from lunar_tools.capabilities.legal import fingerprint as fingerprint_module
 
+try:
+    from ..fixtures import sample_documents
+except ImportError:
+    from fixtures import sample_documents
+
 
 class FingerprintTests(unittest.TestCase):
     def test_engine_identity_is_part_of_recovery_fingerprint(self):
@@ -25,22 +30,28 @@ class FingerprintTests(unittest.TestCase):
             self.assertNotEqual(before, implementation_fingerprint())
 
     def test_stable_fingerprint_tracks_data_content_and_corpus_order(self):
-        original = implementation_fingerprint()
-        self.assertEqual(original, implementation_fingerprint())
+        documents = sample_documents()
+        original = implementation_fingerprint(documents)
+        self.assertEqual(original, implementation_fingerprint(documents))
         self.assertEqual(len(original), 64)
-        documents = catalog.documents()
-        with patch.object(catalog, "documents", return_value=list(reversed(documents))):
-            self.assertNotEqual(original, implementation_fingerprint())
+        self.assertNotEqual(
+            original, implementation_fingerprint(list(reversed(documents)))
+        )
         changed = copy.deepcopy(documents)
         changed[0]["text"] += " Changed evidence."
-        with patch.object(catalog, "documents", return_value=changed):
-            self.assertNotEqual(original, implementation_fingerprint())
+        self.assertNotEqual(original, implementation_fingerprint(changed))
         # JSON key insertion order is not a semantic document change.
         reordered_keys = [
             dict(reversed(list(document.items()))) for document in documents
         ]
-        with patch.object(catalog, "documents", return_value=reordered_keys):
-            self.assertEqual(original, implementation_fingerprint())
+        self.assertEqual(original, implementation_fingerprint(reordered_keys))
+
+    def test_default_fingerprint_matches_an_explicit_empty_catalog(self):
+        self.assertEqual(implementation_fingerprint(), implementation_fingerprint([]))
+        self.assertEqual(
+            implementation_fingerprint(),
+            implementation_fingerprint(catalog.DocumentCatalog().rows),
+        )
 
     def test_fingerprint_is_portable_across_install_locations_and_newlines_but_tracks_code(
         self,

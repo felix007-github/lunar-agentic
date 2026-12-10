@@ -1,4 +1,4 @@
-"""Bounded Argon2id work; plaintext passwords never leave the current operation."""
+"""Password validation and bounded Argon2id work."""
 
 from functools import lru_cache
 from threading import BoundedSemaphore
@@ -6,8 +6,23 @@ from threading import BoundedSemaphore
 from argon2 import PasswordHasher, Type, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
 
+from lunar_api.common.errors import ServiceError
+
+LOGIN_ERROR = "账号或密码错误。"
 _HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1, type=Type.ID)
 _WORK = BoundedSemaphore(2)
+
+
+def validate_password(value, *, creating=True):
+    minimum = 10 if creating else 1
+    if not isinstance(value, str) or not minimum <= len(value) <= 128 or "\x00" in value:
+        raise ServiceError(400, "密码需为 10—128 个字符。" if creating else LOGIN_ERROR)
+    try:
+        if len(value.encode("utf-8")) > 512:
+            raise ValueError
+    except (UnicodeEncodeError, ValueError):
+        raise ServiceError(400, "密码包含不支持的字符。") from None
+    return value
 
 
 def hash_password(password: str) -> str:

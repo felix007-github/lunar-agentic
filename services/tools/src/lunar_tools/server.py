@@ -23,7 +23,8 @@ HTTP_HOST = "127.0.0.1"
 HTTP_PATH = "/mcp"
 MANIFEST_URI = "legal://catalog/manifest"
 LIMITATION = (
-    "仅检索本地十条固定合成演示资料，未连接真实法律数据库，不对应真实判例或法律结论。"
+    "仅检索显式配置的本地资料，默认目录为空，未连接真实法律数据库。"
+    "合成资料不对应真实判例或法律结论。"
 )
 Query = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)

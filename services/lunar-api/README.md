@@ -27,13 +27,17 @@ uv run --directory services/lunar-api lunar-api
 | [citations](src/lunar_api/citations/README.md) | HTML 引用识别、自动标注和结果导出，复用 Search 模型配置 | `/api/citations` |
 | [auth](src/lunar_api/auth/README.md)（公共能力） | 注册、登录、会话、改密及管理员账号管理 | `/api/auth` |
 
-生产根应用注册认证路由和业务路由描述，由认证中间件先验证登录，再将业务请求分派给相应用户的业务应用；不会直接用根应用中的全局业务存储处理请求。用户级应用仍在同一进程，Studio 使用本地 ChatStore，Search 保存会话上下文和已确认的用户要求，各模块通过接口访问该用户的存储。生产启动使用根 CLI，必须配置 PostgreSQL；内部 `create_user_app` 和模块 `create_app` 工厂不含完整生产认证边界，仅供装配或隔离测试，不能作为对外部署入口。
+生产根应用注册认证与业务路由，认证后把私有请求分派给相应用户的业务应用，共享 Data Bank 则聚合各归属用户的 Documents/Library 窄资源。共享读取不会初始化他人的整套业务应用。用户级应用仍在同一进程，Studio 使用本地 ChatStore，Search 保存私有会话上下文，各模块通过接口访问所属用户存储。生产启动使用根 CLI，必须配置 PostgreSQL；内部 `create_user_app` 和模块测试工厂不含完整生产认证边界，不能作为对外部署入口。
 
 根 `app.py` 负责公共认证及用户级跨模块依赖装配，`tenancy.py` 管理用户应用和生命周期，`src/lunar_api/api/routes.py` 统一注册业务路由。认证及四个业务模块的 HTTP 接口分别位于 `src/lunar_api/api/` 下对应的子目录。Documents、Studio 和 Search 通过各自的 `module.py` 提供运行资源，Search 的业务流程与执行身份分别由 `search/services/` 和 `search/runtime.py` 维护。
 
+Data Bank 的 `/api/library` 对所有登录用户共享 Documents 资料和非演示 MCP 快照，底层文件、数据库及上传元数据保留各自归属，不搬迁或复制。归属用户或当前管理员可重命名、删除和编辑 HTML。配对 PDF/HTML 合为一条，管理员通过资料库接口保存共享正文。原 `/api/files`、`/api/review-cases`、Studio、Search、Citations 及检查点仍私有。共享 ID 携带归属信息，旧未限定 ID 仅解析操作者工作区。Tools 默认目录为空，演示快照已删除，旧 ID 返回 404，真实 MCP 资料源尚未接入。不增加服务，规则见[资料库说明](../../docs/DATA_BANK.md)。
+
+资料库上传要求选择文档业务类型，后端校验 `document_type` 枚举并从认证会话记录上传者；列表分别展示文件格式、文档类型及上传者。历史资料保留“原始文档／未分类”的明确状态，不以当前登录身份补填或推断类型。
+
 ## 用户与登录
 
-支持自行注册、登录、退出及修改密码。本地 `uv run lunar-dev` 默认在尚无任何账号时初始化 `admin` / `Abc123`，原子认领现有工作区；已有任何账号时不新增、不重置密码或启用状态。可用 `--no-local-admin` 关闭启动器的初始化。API 的 `AUTH_LOCAL_ADMIN` 默认 `false`，直接启动 API 默认不创建账号；未启用初始化时，空库首个注册账号成为管理员。之后注册的账号为普通用户，工作区初始为空。
+支持自行注册、登录、退出及修改密码。本地 `uv run lunar-dev` 默认在尚无任何账号时初始化 `admin` / `Abc123`，原子认领现有工作区；已有任何账号时不新增、不重置密码或启用状态。可用 `--no-local-admin` 关闭启动器的初始化。API 的 `AUTH_LOCAL_ADMIN` 默认 `false`，直接启动 API 默认不创建账号；未启用初始化时，空库首个注册账号成为管理员。之后注册的账号为普通用户，私有工作区初始为空，同时可浏览已有共享资料。
 
 注册、管理员创建账号及改密的密码仍需 10—128 个字符；六位密码仅为本地初始化例外，保存为 Argon2id 哈希，登录仍使用正常认证。初始化发生在 API 启动生命周期内，不创建登录会话，也不跳过权限检查。开关优先级和并发规则见 [Auth 本地默认管理员](src/lunar_api/auth/README.md#本地默认管理员)。
 
@@ -87,7 +91,7 @@ DATABASE_SCHEMA_PREFIX=lunar
 | `lunar_auth` | 全局账号、密码哈希与会话令牌摘要 |
 | `lunar_metadata` | 原工作区的文件根绑定与历史迁移验证记录 |
 
-表中的 `lunar` 为默认全局前缀，也对应首个账号的原工作区。后续用户的业务表、文件根绑定和检查点使用服务端分配的 `user_<24 位十六进制>_<模块名>` schema，账号与会话仍保存在全局 `lunar_auth`。各 schema 位于同一个数据库，前端不会获得内部存储前缀；更改管理员角色不会切换业务数据归属。`storage/database.py` 适配连接、绑定参数、行读取与事务；建表和业务 SQL 仍由所属仓储管理。
+表中的 `lunar` 为默认全局前缀，也对应首个账号的原工作区。后续用户的业务表、文件根绑定和检查点使用服务端分配的 `user_<24 位十六进制>_<模块名>` schema，账号与会话仍在全局 `lunar_auth`。各 schema 位于同一数据库，前端不会获得内部存储前缀，更改角色不切换数据归属；共享 Data Bank 经认证注册表定位资料，仅读取 Documents/Library 窄资源，其他私有模块边界不变。`storage/database.py` 适配连接、参数、行与事务，建表及业务 SQL 由所属仓储管理。
 
 源码 checkout 的默认文件根仍是 Git 忽略的 `data/`。上传的 PDF/HTML 保留在 `documents/files/`；本地集群、凭据和备份同样不提交：
 

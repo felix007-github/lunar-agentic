@@ -11,6 +11,7 @@ export default defineConfig([
     'dist',
     'src/pages/SearchPage.tsx',
     'tests/search/**',
+    'tests/browser/search/**',
   ]),
   {
     files: ['**/*.{ts,tsx}'],

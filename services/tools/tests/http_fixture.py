@@ -4,9 +4,10 @@ import argparse
 import json
 import time
 from pathlib import Path
+from runpy import run_path
 
 import uvicorn
-from lunar_tools.capabilities.legal import CatalogError, DocumentCatalog, documents
+from lunar_tools.capabilities.legal import CatalogError, DocumentCatalog
 from lunar_tools.server import create_http_app
 
 
@@ -14,8 +15,14 @@ class ControlledCatalog(DocumentCatalog):
     def __init__(self, control):
         self.control = control
         configuration = json.loads(control.read_text(encoding="utf-8"))
-        rows = documents()
-        if configuration.get("variant"):
+        rows = (
+            []
+            if configuration.get("empty")
+            else run_path(str(Path(__file__).with_name("fixtures.py")))[
+                "sample_documents"
+            ]()
+        )
+        if rows and configuration.get("variant"):
             rows[0]["text"] += " " + configuration["variant"]
         super().__init__(rows)
 

@@ -34,7 +34,7 @@ uv run lunar-dev --profile studio --web-port 5100 --api-port 8100 --data-root C:
 以下命令从仓库根目录执行，各持续运行进程使用独立终端：
 
 ```powershell
-pnpm dev
+pnpm --dir frontend dev
 uv run --directory services/lunar-api lunar-api
 uv run --directory services/tools tools
 ```
@@ -43,17 +43,17 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 
 ## 登录、权限与排查
 
-未登录访问业务页面会进入前端 `/login`。`uv run lunar-dev` 默认在空用户库创建 `admin` / `Abc123` 并沿用现有数据；已有任何账号时不新增或重置，使用原凭据。可用 `--no-local-admin` 关闭初始化；直接启动 API 默认关闭，开关与规则见 [Auth 本地默认管理员](../../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。未启用初始化时，空库首个注册账号成为管理员；后续账号从独立工作区开始，管理员的账号管理权限不授予跨用户业务数据读取权。业务 API、SSE、文件下载及 Swagger/ReDoc/OpenAPI 都要求登录，`/health` 仍供启动器公开检查。注册状态及注册、登录、退出接口允许匿名调用，其中写请求同样要求允许的 `Origin`；CORS 预检不读取业务数据。
+未登录访问业务页面会进入前端 `/login`。`uv run lunar-dev` 默认在空用户库创建 `admin` / `Abc123` 并沿用现有数据；已有账号时不新增或重置。可用 `--no-local-admin` 关闭初始化；直接启动 API 默认关闭，规则见 [Auth 本地默认管理员](../../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。未启用时，空库首个注册账号成为管理员；后续账号私有工作区从空开始，但可浏览和下载共享 Data Bank。归属用户或当前管理员可管理共享资料，原案例、聊天和运行记录仍私有。业务 API、SSE、下载及 Swagger/OpenAPI 均要求登录，`/health` 仍公开；注册状态及注册、登录、退出允许匿名调用，写请求仍要求允许的 `Origin`，CORS 预检不读取业务数据。
 
 公开注册、管理员创建账号和改密仍要求 10—128 个字符，本地默认密码仅在空库初始化时例外。会话使用 HttpOnly Cookie，`AUTH_SESSION_HOURS=12` 为默认固定有效期，不因页面活动自动续期；`AUTH_COOKIE_SECURE=false` 用于本地 HTTP，经 HTTPS 提供页面时应设为 `true`。退出撤销当前会话，改密撤销其他会话，停用或角色变化撤销该账号全部会话。重新启用账号不会恢复旧会话。
 
-业务请求认证后才按用户初始化、选择资源，初始化完成后再次校验会话；账号管理与改密在事务写锁内重新检查会话、用户身份及权限。前端菜单与路由守卫配合状态清理，实际访问边界由服务端校验。撤销会话会阻止后续认证通过，不表示自动终止所有已启动的流或后台任务。
+私有业务请求认证后按用户初始化资源，初始化后再次校验会话；共享 Data Bank 从认证注册表定位目标 Documents/Library 窄资源，不初始化他人整套应用。账号管理、改密及共享资料写入各自复核当前身份和权限。前端菜单、路由守卫和状态清理不替代后端授权。撤销会话阻止后续认证通过，不表示自动终止所有已启动的流或后台任务。
 
 | 响应 | 排查方向 |
 | --- | --- |
 | `401` | Cookie 缺失、会话过期或已撤销；重新登录，不将存储前缀或用户 ID 当作凭据 |
-| `403` | 当前账号缺少管理员权限，或 Host/Origin 不符合本地 HTTP 策略；写 API 请求必须带已配置的页面来源 |
-| `404` | 资源不在当前用户工作区；复制他人的文件、会话或运行 ID 不会切换身份 |
+| `403` | 当前账号缺少管理权限，例如普通用户修改他人共享资料；也可能为 Host/Origin 不符合策略，写 API 需配置允许的页面来源 |
+| `404` | 资源不存在或私有资源不属于当前用户；共享 Library 使用完整共享 ID，旧未限定 ID 只查本人范围 |
 | `503` | 认证数据库或用户工作区初始化暂不可用，查看服务端状态；不通过跳过认证绕过错误 |
 
 HTTP 契约、账号规则和实现边界以 [Auth 说明](../../services/lunar-api/src/lunar_api/auth/README.md)为准；前端会话同步见[前端开发说明](frontend.md)。
@@ -64,9 +64,9 @@ HTTP 契约、账号规则和实现边界以 [Auth 说明](../../services/lunar-
 
 业务配置统一读取 `services/lunar-api/.env`，模板为同目录 `.env.example`。公共 `AI_*` 提供默认值，`STUDIO_`、`SEARCH_` 前缀覆盖各角色；Studio 模型执行需启用 `STUDIO_AI_PROVIDER=gateway`。客户端不能提交任意 Gateway 地址或密钥。
 
-`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 的资料检索经 MCP 访问 Tools；无附件的新聊天在进入意图判断前也需要工具 manifest，包括问候消息。未启动 Tools 时历史仍可读，已完成请求可命中缓存；文档编辑、HTML 引用识别和有附件的文档问答可以在 Tools 离线时运行。Tools 当前只提供十条固定合成资料，不调用模型。
+`TOOLS_MCP_URL` 默认 `http://127.0.0.1:4322/mcp`。Search 的资料检索经 MCP 访问 Tools；无附件的新聊天在进入意图判断前也需要工具 manifest，包括问候消息。未启动 Tools 时历史仍可读，已完成请求可命中缓存；文档编辑、HTML 引用识别和有附件的文档问答可以在 Tools 离线时运行。Tools 生产默认资料目录为空，不调用模型；原合成示例已移入测试夹具，不随服务启用，默认检索正常返回空结果。
 
-`SEARCH_MODEL_CONCURRENCY` 控制整个平台 Search 与 Citations 共享的模型调用容量，默认 `2`，范围 `1`—`64`，不会按注册用户数放大。会话锁和业务资源按用户隔离，不同用户可以独立操作；当前仍按单个 API 进程管理后台任务和登录限速。
+`SEARCH_MODEL_CONCURRENCY` 控制整个平台 Search 与 Citations 共享的模型调用容量，默认 `2`，范围 `1`—`64`，不会按注册用户数放大。私有会话锁和任务资源仍按用户隔离；共享 Data Bank 只改变资料授权可见性。当前仍按单个 API 进程管理后台任务和登录限速。
 
 ### PostgreSQL 与本地文件
 
@@ -99,7 +99,7 @@ uv run scripts/postgres.py configure
 
 ### 数据所有权
 
-账号与会话保存在全局 `<基础前缀>_auth`。业务请求依据服务端验证的用户身份选择资源；每个用户分别拥有四个模块、检索缓存、文件根绑定和检查点 schema。首个账号沿用原前缀和 `data/documents/files/`，新用户使用独立的 `user_<24 位十六进制>` 前缀、`data/users/<32 位账号 ID>/documents/files/` 与可选 Qdrant collection。客户端提交的用户 ID、存储前缀或资源 ID 不能切换工作区；这是应用按命名空间选择资源的隔离，不是 PostgreSQL 行级安全策略（RLS）。下面展示原工作区的默认名称，模块分工在每个用户内一致：
+账号与会话位于全局 `<基础前缀>_auth`。各用户保留四个模块、检索缓存、文件根绑定和检查点 schema；首用户沿用原前缀和 `data/documents/files/`，后续用户使用 `user_<24 位十六进制>` 前缀、`data/users/<32 位账号 ID>/documents/files/` 及可选 Qdrant collection。共享 Data Bank 聚合既有归属，不复制文件或元数据；通过认证注册表将共享 ID 的归属用户映射到真实存储，不接受客户端 schema 或路径。其他私有接口仍按当前身份选择工作区，这是应用层隔离而非 RLS。下面展示原工作区默认名称：
 
 | 模块 | PostgreSQL | 本地内容 |
 | --- | --- | --- |
