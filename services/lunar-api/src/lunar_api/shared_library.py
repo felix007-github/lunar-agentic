@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import threading
-from collections import defaultdict
+import time
+from collections import OrderedDict, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -16,6 +17,10 @@ from .storage.library_ids import LibraryIdStore
 from .tenancy import user_settings
 
 _OWNER = re.compile(r"[0-9a-f]{32}\Z")
+_OWNER_CACHE_SECONDS = 30.0
+_ITEMS_CACHE_SECONDS = 10.0
+_MAX_OWNER_LIBRARIES = 64
+_MAX_ITEMS_ENTRIES = 64
 
 
 def _not_found():
@@ -37,7 +42,9 @@ class SharedLibraryCatalog:
         self.database = base_database
         self.tools = tools_client
         self.ids = LibraryIdStore(base_database)
-        self._libraries: dict[str, _OwnerLibrary] = {}
+        self._libraries: OrderedDict[str, _OwnerLibrary] = OrderedDict()
+        self._owners_cache: tuple[float, list[dict]] | None = None
+        self._items_cache: OrderedDict[str, tuple[int, float, list[dict]]] = OrderedDict()
         self._lock = threading.RLock()
         self._closed = False
 
@@ -57,6 +64,11 @@ class SharedLibraryCatalog:
     def _owners(self, identifier=None):
         with self._lock:
             self._require_open()
+            now = time.monotonic()
+            if identifier is None and self._owners_cache is not None:
+                cached_at, rows = self._owners_cache
+                if now - cached_at < _OWNER_CACHE_SECONDS:
+                    return list(rows)
             with closing(self.database.existing_connection("auth", mapping_rows=True)) as db:
                 statement = "SELECT id,storage_prefix FROM users"
                 rows = (
@@ -64,7 +76,10 @@ class SharedLibraryCatalog:
                     if identifier is None
                     else db.execute(statement + " WHERE id=?", (identifier,)).fetchall()
                 )
-            return [dict(row) for row in rows]
+            owners = [dict(row) for row in rows]
+            if identifier is None:
+                self._owners_cache = (now, owners)
+            return list(owners)
 
     def _library_for(self, owner):
         """Resolve paths and namespaces exclusively from the server's account registry."""
@@ -78,6 +93,7 @@ class SharedLibraryCatalog:
             if cached is not None:
                 if cached.prefix != prefix:
                     raise ServiceError(503, "资料存储身份已变化，请重启服务后重试。")
+                self._libraries.move_to_end(owner_id)
                 return cached.library
             # Checking through an existing root schema creates neither an empty
             # user's documents schema nor a pool for every registered account.
@@ -93,14 +109,52 @@ class SharedLibraryCatalog:
                 owned = database = PostgresDatabase(self.database.dsn, prefix, max_size=2)
             try:
                 database.validate_file_root(scoped.paths["documents"])
-                documents = Store(scoped.paths["documents"], database=database)
-                library = LibraryService(documents, self.tools)
+                # Shared reads must not run DDL or create owner directories.
+                documents = Store(scoped.paths["documents"], database=database, initialize=False)
+                library = LibraryService(documents, self.tools, initialize=False)
             except BaseException:
                 if owned is not None:
                     owned.close()
                 raise
             self._libraries[owner_id] = _OwnerLibrary(prefix, library, owned)
+            self._libraries.move_to_end(owner_id)
+            while len(self._libraries) > _MAX_OWNER_LIBRARIES:
+                _evicted_id, evicted = self._libraries.popitem(last=False)
+                if evicted.owned_database is not None:
+                    evicted.owned_database.close()
             return library
+
+    def _items_for(self, owner, library):
+        owner_id = owner["id"]
+        generation = library.database.write_generation
+        with self._lock:
+            self._require_open()
+            cached = self._items_cache.get(owner_id)
+            if (
+                cached is not None
+                and cached[0] == generation
+                and time.monotonic() - cached[1] < _ITEMS_CACHE_SECONDS
+            ):
+                self._items_cache.move_to_end(owner_id)
+                return list(cached[2])
+        items = library.list(size=2**31 - 1, include_uploader_names=False)["items"]
+        with self._lock:
+            self._require_open()
+            # A write during the scan invalidates this snapshot immediately.
+            self._items_cache[owner_id] = (generation, time.monotonic(), items)
+            self._items_cache.move_to_end(owner_id)
+            while len(self._items_cache) > _MAX_ITEMS_ENTRIES:
+                self._items_cache.popitem(last=False)
+        return list(items)
+
+    def invalidate(self, owner_id=None):
+        with self._lock:
+            if self._closed:
+                return
+            if owner_id is None:
+                self._items_cache.clear()
+            else:
+                self._items_cache.pop(owner_id, None)
 
     def _owner_library(self, owner_id):
         if not isinstance(owner_id, str) or not _OWNER.fullmatch(owner_id):
@@ -124,6 +178,8 @@ class SharedLibraryCatalog:
                 if value.owned_database is not None
             ]
             self._libraries.clear()
+            self._items_cache.clear()
+            self._owners_cache = None
         for database in owned:
             database.close()
 
@@ -214,9 +270,7 @@ class SharedLibraryView:
                 if library is not None:
                     items.extend(
                         {**item, "ownerId": owner_id}
-                        for item in library.list(size=2**31 - 1, include_uploader_names=False)[
-                            "items"
-                        ]
+                        for item in self.catalog._items_for(owner, library)
                     )
         result = LibraryService.project(items, include_uploader_names=not identifier, **params)
         result["items"] = self._publish_items(
@@ -251,12 +305,15 @@ class SharedLibraryView:
     def open_html_review(self, identifier):
         owner_id, local_id, library = self._html_editor(identifier)
         result = library.open_html_review(local_id)
+        self.catalog.invalidate(owner_id)
         local_review_id = result["itemId"]
         return {"itemId": self.catalog.ids.ids_for(owner_id, [local_review_id])[local_review_id]}
 
     def update_review_html(self, identifier, html):
         owner_id, local_id, library = self._html_editor(identifier)
-        return self._publish(owner_id, library.update_review_html(local_id, html))
+        item = self._publish(owner_id, library.update_review_html(local_id, html))
+        self.catalog.invalidate(owner_id)
+        return item
 
     def resolve(self, identifier, *, for_download=False):
         owner_id, local_id, library = self._route(identifier)
@@ -272,21 +329,26 @@ class SharedLibraryView:
 
     def rename(self, identifier, title):
         owner_id, local_id, library = self._writable(identifier)
-        return self._publish(owner_id, library.rename(local_id, title))
+        item = self._publish(owner_id, library.rename(local_id, title))
+        self.catalog.invalidate(owner_id)
+        return item
 
     def delete(self, identifier):
-        _owner_id, local_id, library = self._writable(identifier)
+        owner_id, local_id, library = self._writable(identifier)
         library.delete(local_id)
+        self.catalog.invalidate(owner_id)
 
     def delete_review(self, identifier):
-        _owner_id, local_id, library = self._writable(identifier)
+        owner_id, local_id, library = self._writable(identifier)
         if not local_id.startswith("review:"):
             raise _not_found()
         library.delete_review(local_id.split(":", 1)[1])
+        self.catalog.invalidate(owner_id)
 
     def upload(self, uploads, document_type, *, uploader=None):
         self.catalog._require_open()
         result = self.local.upload(uploads, document_type, uploader=self.user)
+        self.catalog.invalidate(self.owner_id)
         return {
             "skipped": result["skipped"],
             "items": self._publish_items((self.owner_id, item) for item in result["items"]),
@@ -294,4 +356,6 @@ class SharedLibraryView:
 
     async def import_existing(self):
         self.catalog._require_open()
-        return await self.local.import_existing()
+        result = await self.local.import_existing()
+        self.catalog.invalidate(self.owner_id)
+        return result

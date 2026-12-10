@@ -6,6 +6,7 @@ from contextlib import closing
 from secrets import token_hex
 
 from .database import DBConnection, PostgresDatabase
+from .migrations import apply_migrations, register
 
 _PUBLIC_ID = re.compile(r"[0-9a-f]{12}")
 
@@ -18,12 +19,13 @@ CREATE TABLE IF NOT EXISTS library_item_ids (
 );
 """
 
+register("auth", 2, _SCHEMA)
+
 
 class LibraryIdStore:
     def __init__(self, database: PostgresDatabase):
         self.database = database
-        with closing(database.connect("auth")) as db, db:
-            db.executescript(_SCHEMA)
+        apply_migrations(database, "auth")
 
     @staticmethod
     def _lookup(db: DBConnection, owner_id: str, local_ids: list[str]) -> dict[str, str]:

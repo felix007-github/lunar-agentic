@@ -112,7 +112,7 @@ Tools 使用 `legal-tools/v2` 契约，生产默认目录为空，原合成示�
 
 账号、密码哈希和会话摘要保存在全局 `<基础前缀>_auth`；私有业务数据依靠认证身份选择 PostgreSQL schema、文件根和可选向量 collection，并非数据库行级安全策略（RLS）。共享 Library 只通过已登记的归属用户访问资料。其他请求中的用户 ID、存储前缀、资源 ID 或额外请求头不能切换私有工作区，公开用户资料不暴露存储前缀；他人的私有业务资源仍返回 404。
 
-正式业务元数据和 Agent 检查点统一使用 PostgreSQL，API 与当前业务文件清理必须配置 `DATABASE_URL`，全局基础前缀 `DATABASE_SCHEMA_PREFIX` 默认为 `lunar`。首用户沿用原前缀；后续用户使用不可由客户端修改的独立前缀，覆盖四个业务模块、检索缓存、文件根绑定和检查点。根应用管理全局认证池及按需初始化的用户资源与连接池，跨模块事务在同一用户的业务连接内完成。运行、维护和数据库测试共用 PostgreSQL 实现，不再保留 SQLite 驱动、存储分支或测试适配。缺少配置、连接或初始化失败都会报错。Tools 以独立的内存索引提供只读检索，不使用数据库文件。
+正式业务元数据和 Agent 检查点统一使用 PostgreSQL，API 与当前业务文件清理必须配置 `DATABASE_URL`，全局基础前缀 `DATABASE_SCHEMA_PREFIX` 默认为 `lunar`。首用户沿用原前缀；后续用户使用不可由客户端修改的独立前缀，覆盖四个业务模块、检索缓存、文件根绑定和检查点。根应用管理全局认证池及按需初始化的用户资源与连接池，跨模块事务在同一用户的业务连接内完成。运行、维护和数据库测试共用 PostgreSQL 实现，不再保留 SQLite 驱动、存储分支或测试适配。各模块 schema 使用 `schema_migrations` 记录已应用版本；业务应用初始化时应用一次，Data Bank 共享读取使用只读 Store，不执行 DDL、不创建目录。缺少配置、连接或初始化失败都会报错。Tools 以独立的内存索引提供只读检索，不使用数据库文件。
 
 原工作区内容仍位于仓库根 Git 忽略的 `data/documents/files/`，新账号的文件根由服务端在 `data/users/<用户 ID>/documents/` 下分配。显式 `DATA_DIR`、CLI `--data-dir` 或启动器绝对路径 `--data-root` 选择整个实例的文件数据根；相对路径仍以 API 项目目录解析，模板 `../../data` 指向仓库根。独立实例验收还需要独立数据库或全局前缀及对应初始化；已有用户的 Documents 文件根会与其数据库绑定，不能任意改目录。发行包找不到源码仓库时，默认文件根为工作目录下的 `data/`。
 
@@ -128,7 +128,7 @@ Tools 使用 `legal-tools/v2` 契约，生产默认目录为空，原合成示�
 
 表中展示默认基础前缀下的全局认证与原工作区业务 schema。新用户使用自己的服务端业务前缀，认证仍查询全局 schema；各工作区的文件根绑定保存在其 `<业务前缀>_metadata`。新用户文件位于 `data/users/<用户 ID>/documents/files/`；若启用 Qdrant，新用户使用独立 collection，原用户保留既有 collection。四个业务模块在各自用户工作区内保持数据所有权。PDF/HTML 按哈希保存在对应目录，元数据和图进度全部保存在 PostgreSQL；PG schema、文件分区、业务模块与部署进程分别定义。数据库迁移不会自动改用 pgvector。
 
-Windows 项目独立 PostgreSQL 的二进制位于 `.runtime/postgresql/`，集群、连接凭据和日志位于 `data/postgres/`，均由 Git 忽略。`scripts/postgres.py` 显式管理安装、初始化、启停和 API 配置；统一启动器在正常启动 API 且连接匹配项目记录时按需启动本地 PG，`--check` 不启动，退出应用也不停止 PG。当前 SQLite 数据迁移已经完成，旧源快照、校验报告及退役工具归档保留在 `data/backups/`，运行目录中的旧库已移除。新工作副本执行 `init`、`configure` 后由 API 初始化 PostgreSQL 业务表。
+项目独立 PostgreSQL 在 Windows 下载校验过的运行时，macOS/Linux 自动链接本机安装；二进制位于 `.runtime/postgresql/`，集群、连接凭据和日志位于 `data/postgres/`，均由 Git 忽略。`scripts/postgres.py` 显式管理安装、初始化、启停和 API 配置；统一启动器在正常启动 API 且连接匹配项目记录时按需启动本地 PG，`--check` 不启动，退出应用也不停止 PG。当前 SQLite 数据迁移已经完成，旧源快照、校验报告及退役工具归档保留在 `data/backups/`，运行目录中的旧库已移除。新工作副本执行 `init`、`configure` 后由 API 初始化 PostgreSQL 业务表。
 
 Documents 的 `library_files` 持久引用保护 Data Bank 资料，不受临时上传租约或案例删除回收影响；已入库 HTML 编辑生成的新哈希也保留，原已入库版本不自动删除。资料归属用户或当前管理员删除共享审阅组时先保留两份源文件，再按原规则删除案例及聊天，解除分组后按独立文件显示；管理操作不提供私聊读取权。`library_references` 保存经 MCP 取得并复验目录身份的快照，导入成功后可离线查看；删除只影响目标归属工作区的指定来源，不改其他用户或 Tools 原文。对话附件、聊天、运行日志和检查点不作为资料条目移动。
 

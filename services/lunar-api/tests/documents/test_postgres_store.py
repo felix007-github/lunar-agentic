@@ -223,3 +223,25 @@ def test_postgres_cleanup_refuses_missing_schema_without_creating_it(
         ).fetchone()[0]
     assert count == 0
     assert not (tmp_path / "files").exists()
+
+
+def test_read_only_store_does_not_create_files_directory(tmp_path, postgres_database):
+    from lunar_api.documents.storage.store import Store as DocumentStore
+
+    store = DocumentStore(tmp_path, database=postgres_database, initialize=False)
+    assert store.files_dir == tmp_path / "files"
+    assert not (tmp_path / "files").exists()
+
+
+def test_documents_migrations_record_versions_once(postgres_database):
+    import lunar_api.library  # noqa: F401  (registers the documents migrations)
+    from lunar_api.storage.migrations import apply_migrations
+
+    apply_migrations(postgres_database, "documents")
+    with closing(postgres_database.connect("documents")) as db:
+        versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations")]
+    assert {1, 2, 3} <= set(versions)
+    assert len(versions) == len(set(versions))
+    apply_migrations(postgres_database, "documents")
+    with closing(postgres_database.connect("documents")) as db:
+        assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == versions

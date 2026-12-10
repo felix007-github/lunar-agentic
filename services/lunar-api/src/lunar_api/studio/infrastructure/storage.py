@@ -4,8 +4,23 @@ import json
 from contextlib import closing
 
 from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.migrations import apply_migrations, register
 
 from ..core.errors import ServiceError
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS embeddings (
+    namespace TEXT NOT NULL, text_hash TEXT NOT NULL, vector TEXT NOT NULL,
+    PRIMARY KEY (namespace, text_hash)
+);
+CREATE TABLE IF NOT EXISTS publications (
+    owner_key TEXT PRIMARY KEY, index_id TEXT NOT NULL UNIQUE,
+    content_digest TEXT NOT NULL, storage_id TEXT NOT NULL,
+    chunk_count INTEGER NOT NULL, namespace TEXT NOT NULL
+);
+"""
+
+register("retrieval", 1, _SCHEMA)
 
 
 class RetrievalStorage:
@@ -13,18 +28,7 @@ class RetrievalStorage:
         if database is None:
             raise ValueError("A PostgreSQL database is required.")
         self.database = database
-        with closing(self.connect()) as conn, conn:
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS embeddings (
-                    namespace TEXT NOT NULL, text_hash TEXT NOT NULL, vector TEXT NOT NULL,
-                    PRIMARY KEY (namespace, text_hash)
-                );
-                CREATE TABLE IF NOT EXISTS publications (
-                    owner_key TEXT PRIMARY KEY, index_id TEXT NOT NULL UNIQUE,
-                    content_digest TEXT NOT NULL, storage_id TEXT NOT NULL,
-                    chunk_count INTEGER NOT NULL, namespace TEXT NOT NULL
-                );
-            """)
+        apply_migrations(database, "retrieval")
 
     def connect(self):
         return self.database.connect("retrieval", mapping_rows=True)

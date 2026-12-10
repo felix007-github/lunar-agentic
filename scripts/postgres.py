@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -41,6 +42,16 @@ def configuration() -> dict:
     if not path.is_file():
         raise RuntimeError("Run `uv run scripts/postgres.py init` first.")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _identifier(value: object, label: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", value):
+        raise RuntimeError(f"Invalid PostgreSQL {label} in data/postgres/connection.json.")
+    return value
+
+
+def _sql_literal(value: str) -> str:
+    return value.replace("'", "''")
 
 
 def database_url(
@@ -113,14 +124,61 @@ def run_binary(name: str, arguments: list[str], *, query: str | None = None, env
     )
 
 
-def install() -> None:
-    if (RUNTIME / "bin" / "postgres.exe").is_file():
-        print("Project PostgreSQL runtime is already installed.")
-        return
-    if os.name != "nt":
-        raise RuntimeError(
-            "Use your platform's PostgreSQL installation or container on non-Windows."
+def _binary(name: str) -> Path:
+    return RUNTIME / "bin" / (name + (".exe" if os.name == "nt" else ""))
+
+
+def _installed() -> bool:
+    return _binary("postgres").is_file()
+
+
+def _posix_bindirs() -> list[Path]:
+    """Locate PostgreSQL binaries from pg_config, Homebrew, or PATH."""
+    candidates: list[Path] = []
+    pg_config = shutil.which("pg_config")
+    if pg_config:
+        result = subprocess.run(
+            [pg_config, "--bindir"], capture_output=True, text=True, check=False
         )
+        if result.returncode == 0 and result.stdout.strip():
+            candidates.append(Path(result.stdout.strip()))
+    brew = shutil.which("brew")
+    if brew:
+        for formula in ("postgresql@18", "postgresql@17", "postgresql@16", "postgresql"):
+            result = subprocess.run(
+                [brew, "--prefix", formula], capture_output=True, text=True, check=False
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                candidates.append(Path(result.stdout.strip()) / "bin")
+    postgres = shutil.which("postgres")
+    if postgres:
+        candidates.append(Path(postgres).resolve().parent)
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(candidate)
+    return unique
+
+
+def _link_runtime(bindir: Path) -> None:
+    link = RUNTIME / "bin"
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink() or link.is_file():
+        link.unlink()
+    elif link.is_dir():
+        try:
+            link.rmdir()
+        except OSError as error:
+            raise RuntimeError(
+                f"{link} is a non-empty directory; remove it or point it at {bindir}."
+            ) from error
+    link.symlink_to(bindir, target_is_directory=True)
+
+
+def _install_windows_runtime() -> None:
     package_dir = ROOT / ".codex-temp" / "postgresql-package"
     package_dir.mkdir(parents=True, exist_ok=True)
     package_path = package_dir / PACKAGE
@@ -147,6 +205,26 @@ def install() -> None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(archive.read(member))
     print("Installed verified PostgreSQL runtime inside .runtime/postgresql.")
+
+
+def install() -> None:
+    if _installed():
+        print("Project PostgreSQL runtime is already installed.")
+        return
+    if os.name == "nt":
+        _install_windows_runtime()
+        return
+    required = ("postgres", "initdb", "pg_ctl", "psql")
+    for bindir in _posix_bindirs():
+        if all((bindir / name).is_file() for name in required):
+            _link_runtime(bindir)
+            print(f"Linked project PostgreSQL runtime to {bindir}.")
+            return
+    raise RuntimeError(
+        "PostgreSQL binaries were not found. Install PostgreSQL 18 first "
+        "(macOS: brew install postgresql@18; Linux: use your package manager), "
+        "then rerun `uv run scripts/postgres.py install`."
+    )
 
 
 def start() -> None:
@@ -244,32 +322,39 @@ def initialize(port: int) -> None:
         "-d",
         "postgres",
     ]
-    # Generated passwords contain only URL-safe characters. Credentials stay in
-    # stdin/environment, never command-line arguments, console output, or tracked files.
-    role = run_binary(
+    # Names come from the private connection record; identifiers are validated
+    # and quoted, and passwords never leave stdin/environment.
+    role_name = _identifier(value["user"], "application role")
+    database_name = _identifier(value["database"], "database")
+    test_name = _identifier(
+        value.get("test_database", "lunar_agentic_test"), "test database"
+    )
+    password = _sql_literal(value["password"])
+    role_result = run_binary(
         "psql",
         arguments,
         env=environment,
         query=(
-            "SELECT 'CREATE ROLE lunar LOGIN PASSWORD ''"
-            + value["password"]
-            + "''' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='lunar')\\gexec\n"
+            f"SELECT 'CREATE ROLE \"{role_name}\" LOGIN PASSWORD ''{password}''' "
+            f"WHERE NOT EXISTS (SELECT FROM pg_roles "
+            f"WHERE rolname='{_sql_literal(role_name)}')\\gexec\n"
         ),
     )
-    database = (
+    database_result = (
         run_binary(
             "psql",
             arguments,
             env=environment,
             query=(
-                "SELECT 'CREATE DATABASE lunar_agentic OWNER lunar' "
-                "WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname='lunar_agentic')\\gexec\n"
+                f"SELECT 'CREATE DATABASE \"{database_name}\" OWNER \"{role_name}\"' "
+                f"WHERE NOT EXISTS (SELECT FROM pg_database "
+                f"WHERE datname='{_sql_literal(database_name)}')\\gexec\n"
             ),
         )
-        if role.returncode == 0
+        if role_result.returncode == 0
         else None
     )
-    if role.returncode or database is None or database.returncode:
+    if role_result.returncode or database_result is None or database_result.returncode:
         raise RuntimeError(
             "Could not initialize the project database and application role."
         )
@@ -278,9 +363,9 @@ def initialize(port: int) -> None:
         arguments,
         env=environment,
         query=(
-            "SELECT 'CREATE DATABASE lunar_agentic_test OWNER lunar' "
-            "WHERE NOT EXISTS (SELECT FROM pg_database "
-            "WHERE datname='lunar_agentic_test')\\gexec\n"
+            f"SELECT 'CREATE DATABASE \"{test_name}\" OWNER \"{role_name}\"' "
+            f"WHERE NOT EXISTS (SELECT FROM pg_database "
+            f"WHERE datname='{_sql_literal(test_name)}')\\gexec\n"
         ),
     )
     if testing_database.returncode:

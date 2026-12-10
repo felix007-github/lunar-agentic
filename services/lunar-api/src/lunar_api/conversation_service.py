@@ -18,7 +18,6 @@ class ConversationService:
         if self.repository.database is not self.citations.database:
             raise ValueError("Coordinated repositories must share one PostgreSQL database.")
         with self.repository.transaction() as db:
-            self.citations.ensure_schema(db)
             yield db
 
     async def delete(self, identifier):

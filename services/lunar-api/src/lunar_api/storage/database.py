@@ -13,6 +13,20 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 DATABASE_ERRORS = (psycopg.Error,)
+_WRITE_GENERATIONS: dict[tuple[str, str], int] = {}
+_WRITE_GENERATION_LOCK = threading.Lock()
+_WRITE_STATEMENT = re.compile(
+    r"\s*(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|TRUNCATE|REPLACE|GRANT|REVOKE|COMMENT)\b",
+    re.IGNORECASE,
+)
+
+
+def _bump_write_generation(dsn: str, prefix: str) -> None:
+    with _WRITE_GENERATION_LOCK:
+        key = (dsn, prefix)
+        _WRITE_GENERATIONS[key] = _WRITE_GENERATIONS.get(key, 0) + 1
+
+
 _MODULES = frozenset(
     {
         "auth",
@@ -133,6 +147,7 @@ class PostgresConnection:
         self.module = module
         self.mapping_rows = mapping_rows
         self.closed = False
+        self.dirty = False
 
     def begin_write(self):
         # Search and Citations deliberately share one lock and transaction domain.
@@ -143,16 +158,21 @@ class PostgresConnection:
         )
 
     def execute(self, statement, parameters=None):
+        if _WRITE_STATEMENT.match(statement):
+            self.dirty = True
         query, bound = _bindings(statement, parameters)
         return PostgresCursor(self.raw.execute(query, bound), self.mapping_rows)
 
     def executescript(self, statement):
+        self.dirty = True
         # psycopg's simple protocol supports trusted, parameterless DDL batches.
         # DDL never commits the caller's transaction implicitly.
         self.begin_write()
         self.raw.execute(statement, prepare=False)
 
     def executemany(self, statement, parameters):
+        if _WRITE_STATEMENT.match(statement):
+            self.dirty = True
         cursor = self.raw.cursor()
         items = list(parameters)
         if items:
@@ -161,6 +181,9 @@ class PostgresConnection:
         return PostgresCursor(cursor, self.mapping_rows)
 
     def commit(self):
+        if self.dirty:
+            _bump_write_generation(self.database.dsn, self.database.schema_prefix)
+            self.dirty = False
         self.raw.commit()
 
     def rollback(self):
@@ -212,6 +235,8 @@ class PostgresDatabase:
         self.schema_prefix = schema_prefix
         self._schemas: set[str] = set()
         self._schema_lock = threading.Lock()
+        self._migrations_applied: dict[str, int] = {}
+        self._migration_lock = threading.Lock()
         self._pool = ConnectionPool(
             dsn,
             min_size=0,
@@ -220,6 +245,11 @@ class PostgresDatabase:
             open=True,
             kwargs={"connect_timeout": 5, "prepare_threshold": None},
         )
+
+    @property
+    def write_generation(self) -> int:
+        with _WRITE_GENERATION_LOCK:
+            return _WRITE_GENERATIONS.get((self.dsn, self.schema_prefix), 0)
 
     def __repr__(self):
         return f"PostgresDatabase(schema_prefix={self.schema_prefix!r})"

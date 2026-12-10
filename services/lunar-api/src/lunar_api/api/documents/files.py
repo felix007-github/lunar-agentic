@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from ...citations.html import CSP
 from ...documents.schemas import FileRecord, SkippedFile, UploadResult
 from ...documents.storage import ALLOWED_TYPES, FileNotFoundInStore, InvalidHtml, Store
 from .dependencies import get_store
@@ -57,14 +58,24 @@ async def upload_files(
 
 @router.get("/{file_id}/download")
 def download_file(file_id: str, *, store: Annotated[Store, Depends(get_store)]) -> FileResponse:
-    """Return the file's bytes inline (the frontend fetches and reads content)."""
+    """Return the file's bytes. HTML is always a download, never a rendered page."""
     try:
         row = store.get_file(file_id)
     except FileNotFoundInStore:
         raise HTTPException(status_code=404, detail=f"Unknown file: {file_id}") from None
+    html = row["content_type"] == "text/html"
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    }
+    if html:
+        # Defense in depth: the frontend fetches this URL and reads text, while a
+        # direct navigation must not execute stored HTML on the API origin.
+        headers["Content-Security-Policy"] = CSP
     return FileResponse(
         path=store.files_dir / file_id,
         media_type=row["content_type"],
         filename=row["filename"],
-        content_disposition_type="inline",
+        content_disposition_type="attachment" if html else "inline",
+        headers=headers,
     )

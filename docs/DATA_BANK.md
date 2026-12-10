@@ -102,7 +102,7 @@ Documents 的 `library_files` 为资料建立持久引用，清理临时上传�
 
 条目字段 `uploaderName` 为上传者显示文本，无法确认历史身份时返回“原始文档”；`documentType` 为上述枚举值，历史未分类返回 `null`。上传请求使用 snake_case 的 `document_type`，响应字段使用 camelCase 的 `documentType`。缺少必填类型或类型不在枚举内时拒绝上传，不将未知值自动归为“其他”。
 
-共享目录聚合各归属用户现有的 `LibraryService`，持久文件引用和检索快照仍留在各自的 Documents schema。服务端从认证注册表将归属用户映射到真实存储前缀与文件根，不接受客户端提供 schema 或路径；读取他人资料只打开 Documents/Library 所需的窄资源，不初始化对方的完整业务应用。原文件哈希、身份快照及名称等元数据不复制、不转移，后台任务、会话、对话附件和检查点的所有权不变。
+共享目录聚合各归属用户现有的 `LibraryService`，持久文件引用和检索快照仍留在各自的 Documents schema。服务端从认证注册表将归属用户映射到真实存储前缀与文件根，不接受客户端提供 schema 或路径；读取他人资料只打开 Documents/Library 所需的窄资源，不初始化对方的完整业务应用。共享读取使用只读 Store 和 Library，不执行 DDL、不创建目录；owner 库按最近使用有界缓存，资料列表按写入生成号失效，避免写后仍返回旧列表。原文件哈希、身份快照及名称等元数据不复制、不转移，后台任务、会话、对话附件和检查点的所有权不变。
 
 导入响应包含 `files`、`references`、`skippedSynthetic` 和 `warnings`，不包含会话附件计数。`skippedSynthetic` 是跳过的演示条目数，前端在同步成功提示中说明，跳过演示资料不属于警告或导入失败。
 

@@ -220,13 +220,13 @@ def main(argv: list[str] | None = None) -> int:
         print("nothing deleted; pass --apply to remove the listed paths")
         return 0
 
-    if options.deps and (port := _platform_port()) is not None:
+    if (options.deps or options.all) and (port := _platform_port()) is not None:
         if not options.force:
             raise CleanError(
                 f"platform is running on port {port}; stop it first or pass --force"
             )
 
-    if (options.deps or options.global_caches) and not options.yes:
+    if (options.deps or options.all or options.global_caches) and not options.yes:
         if not _confirm("delete dependencies/global caches? type 'yes' to continue: "):
             raise CleanError("aborted; no changes made")
 

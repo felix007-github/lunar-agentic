@@ -6,8 +6,14 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import anyio
+import httpx2
+from mcp.shared.exceptions import MCPError
 
-from lunar_api.search.infrastructure.tools_client import ToolsClient, ToolsUnavailable
+from lunar_api.search.infrastructure.tools_client import (
+    ToolsClient,
+    ToolsUnavailable,
+    _translate,
+)
 
 
 class ToolsClientCancellationTests(unittest.IsolatedAsyncioTestCase):
@@ -68,3 +74,35 @@ class ToolsClientCancellationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ToolsUnavailable):
             async with ToolsClient(client_factory=transport).session():
                 self.fail("A failed connection cannot enter the execution body")
+
+
+class ToolsErrorClassificationTests(unittest.TestCase):
+    """A stopped or failing Tools service is an outage, not a protocol violation."""
+
+    def test_server_internal_error_is_unavailable(self):
+        error = _translate(MCPError(-32603, "internal error"))
+        self.assertIsInstance(error, ToolsUnavailable)
+        self.assertEqual(error.status, 503)
+
+    def test_request_error_stays_protocol_failure(self):
+        error = _translate(MCPError(-32602, "invalid params"))
+        self.assertNotIsInstance(error, ToolsUnavailable)
+        self.assertEqual(error.status, 502)
+
+    def test_upstream_5xx_is_unavailable(self):
+        request = httpx2.Request("POST", "http://127.0.0.1:4322/mcp")
+        response = httpx2.Response(503, request=request)
+        error = _translate(
+            httpx2.HTTPStatusError("unavailable", request=request, response=response)
+        )
+        self.assertIsInstance(error, ToolsUnavailable)
+        self.assertEqual(error.status, 503)
+
+    def test_upstream_4xx_stays_protocol_failure(self):
+        request = httpx2.Request("POST", "http://127.0.0.1:4322/mcp")
+        response = httpx2.Response(400, request=request)
+        error = _translate(
+            httpx2.HTTPStatusError("bad request", request=request, response=response)
+        )
+        self.assertNotIsInstance(error, ToolsUnavailable)
+        self.assertEqual(error.status, 502)

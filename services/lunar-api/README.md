@@ -107,7 +107,7 @@ data/
 
 ### 项目独立 PostgreSQL
 
-Windows 本地运行文件位于 Git 忽略的 `.runtime/postgresql/`，使用校验过的 PostgreSQL 18.7 二进制；集群、随机生成的连接凭据和日志位于 `data/postgres/`。默认地址为 `127.0.0.1:55432`，应用角色为 `lunar`，不安装 Windows 服务、不绑定外网。以下命令均从仓库根目录执行：
+Windows 本地运行文件位于 Git 忽略的 `.runtime/postgresql/`，使用校验过的 PostgreSQL 18.7 二进制；macOS/Linux 自动链接本机安装（macOS 优先 Homebrew `postgresql@18`）。集群、随机生成的连接凭据和日志位于 `data/postgres/`。默认地址为 `127.0.0.1:55432`，应用角色为 `lunar`，不安装系统服务、不绑定外网。以下命令均从仓库根目录执行：
 
 ```powershell
 uv run scripts/postgres.py install
@@ -117,7 +117,7 @@ uv run scripts/postgres.py start
 uv run scripts/postgres.py stop
 ```
 
-`init` 初始化本地集群、角色、业务库 `lunar_agentic` 和独立测试库 `lunar_agentic_test`，生成 `connection.json`，并启动数据库；它不切换 API 的存储配置。统一启动器在将启动 API 且 `DATABASE_URL` 与本项目记录的本机地址、端口、数据库匹配时自动执行 `start`；`--check` 不启动数据库，远程或其他 PostgreSQL 实例不由它启停。它不会自动安装 PG，也不将数据库纳入应用子进程生命周期，Ctrl+C 保留数据库；单独运行 API 时仍需自行确保数据库已就绪。其他平台使用已有 PostgreSQL，直接配置服务端连接地址。
+`init` 初始化本地集群、角色、业务库 `lunar_agentic` 和独立测试库 `lunar_agentic_test`，生成 `connection.json`，并启动数据库；它不切换 API 的存储配置。统一启动器在将启动 API 且 `DATABASE_URL` 与本项目记录的本机地址、端口、数据库匹配时自动执行 `start`；`--check` 不启动数据库，远程或其他 PostgreSQL 实例不由它启停。它不会自动安装 PG，也不将数据库纳入应用子进程生命周期，Ctrl+C 保留数据库；单独运行 API 时仍需自行确保数据库已就绪。macOS/Linux 上的 `install` 会自动探测 `pg_config`、Homebrew 和 PATH；未找到 PostgreSQL 18 时先安装它，或改用已有实例配置服务端连接地址。
 
 ### 初始化与备份
 

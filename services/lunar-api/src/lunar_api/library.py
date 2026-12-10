@@ -14,6 +14,8 @@ from typing import Literal, get_args
 from .common.blocking import run_blocking
 from .common.errors import ServiceError
 from .documents.storage import FileNotFoundInStore, InvalidHtml, ReviewCaseNotFound
+from .storage.database import table_columns
+from .storage.migrations import apply_migrations, register
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS library_references (
@@ -30,6 +32,8 @@ ALTER TABLE library_references
     ADD COLUMN IF NOT EXISTS display_name TEXT,
     ADD COLUMN IF NOT EXISTS intake_source TEXT;
 """
+
+register("documents", 3, _SCHEMA)
 _IDENTIFIER = re.compile(r"(file|review|reference):([0-9a-f]{32}|[0-9a-f]{64})\Z")
 DocumentType = Literal["law", "case", "contract", "report", "business", "other"]
 DocumentTypeFilter = DocumentType | Literal["uncategorized"]
@@ -73,11 +77,14 @@ def _download_name(title, original):
 
 
 class LibraryService:
-    def __init__(self, documents, tools):
+    def __init__(self, documents, tools, *, initialize: bool = True):
         self.documents, self.tools = documents, tools
         self.database = documents.database
-        with closing(self._connect()) as db, db:
-            db.executescript(_SCHEMA)
+        if initialize:
+            apply_migrations(self.database, "documents")
+            with closing(self._connect()) as db, db:
+                if not {"display_name", "intake_source"} <= table_columns(db, "library_references"):
+                    db.executescript(_SCHEMA)
 
     def _connect(self):
         return self.database.connect("documents", mapping_rows=True)

@@ -198,11 +198,15 @@
       background: #f0f2ec;
       color: #52665d;
       font-weight: 600;
+      font-size: 16px;
     }
 
     .ant-table-cell {
       border-bottom-color: var(--library-line);
-      font-size: 16px;
+    }
+
+    .ant-table-tbody .ant-table-cell {
+      font-size: 14px;
     }
 
     .table-row-even .ant-table-cell {

@@ -24,7 +24,7 @@ Studio 与法律搜索的关键步骤写入[结构化执行日志](docs/developm
 uv run --locked scripts/setup.py
 ```
 
-Windows 可使用项目独立的 PostgreSQL，运行文件和数据均不进入 Git：
+macOS/Linux 自动链接本机 PostgreSQL（macOS 优先 Homebrew `postgresql@18`），Windows 下载项目独立运行时；运行文件和数据均不进入 Git：
 
 ```powershell
 uv run scripts/postgres.py install

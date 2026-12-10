@@ -45,10 +45,23 @@ def test_upload_html_removes_script_tags(client: TestClient) -> None:
     downloaded = client.get(f"/api/files/{uploaded['file_id']}/download")
 
     assert downloaded.status_code == 200
+    assert downloaded.headers["content-disposition"].startswith("attachment;")
+    assert "script-src 'none'" in downloaded.headers["content-security-policy"]
+    assert downloaded.headers["x-content-type-options"] == "nosniff"
     assert b"<script" not in downloaded.content.lower()
     assert b"alert(1)" not in downloaded.content
     assert b"nav()" not in downloaded.content
     assert b"<p>safe</p>" in downloaded.content
+
+
+def test_pdf_download_stays_inline_without_html_sandbox(client: TestClient) -> None:
+    uploaded = _upload(client, ("doc.pdf", PDF_BYTES, "application/pdf")).json()["files"][0]
+    downloaded = client.get(f"/api/files/{uploaded['file_id']}/download")
+
+    assert downloaded.status_code == 200
+    assert downloaded.headers["content-disposition"].startswith("inline;")
+    assert "content-security-policy" not in downloaded.headers
+    assert downloaded.headers["x-content-type-options"] == "nosniff"
 
 
 def test_upload_html_rejects_unclosed_script(client: TestClient) -> None:

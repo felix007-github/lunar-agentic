@@ -5,25 +5,30 @@ from datetime import datetime, timezone
 from lunar_api.common.errors import ServiceError
 from lunar_api.search.services.tools import BASE_SKILL
 from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.migrations import apply_migrations, register
 from .execution_log import log_result, search_event
 
 
 def now():return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
 def encode(v):return json.dumps(v,ensure_ascii=False,separators=(',',':'),allow_nan=False)
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS head(id INTEGER PRIMARY KEY CHECK(id=1),skill_id TEXT NOT NULL,revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,kind TEXT NOT NULL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
+"""
+
+register("search", 1, _SCHEMA)
+
 
 class Repository:
     def __init__(self, database: PostgresDatabase):
         self.database=database
+        apply_migrations(database, "search")
         with closing(self.connect()) as db,db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,data TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS head(id INTEGER PRIMARY KEY CHECK(id=1),skill_id TEXT NOT NULL,revision INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,kind TEXT NOT NULL,data TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
-            ''')
             db.execute('INSERT INTO skills VALUES (?,?) ON CONFLICT DO NOTHING',(BASE_SKILL['id'],encode(BASE_SKILL)))
             db.execute('INSERT INTO head VALUES (1,?,0) ON CONFLICT DO NOTHING',(BASE_SKILL['id'],))
     def connect(self):

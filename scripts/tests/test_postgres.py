@@ -171,3 +171,29 @@ class PostgresCommandsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresOnboardingTest(unittest.TestCase):
+    def test_identifiers_are_validated_and_literals_are_escaped(self):
+        self.assertEqual(postgres._identifier("lunar_agentic", "database"), "lunar_agentic")
+        for value in ("Lunar", "bad-name", "", "x" * 41):
+            with self.assertRaises(RuntimeError):
+                postgres._identifier(value, "database")
+        self.assertEqual(postgres._sql_literal("a'b"), "a''b")
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX runtime linking only")
+    def test_install_links_a_local_postgresql_bindir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bindir = root / "postgres/bin"
+            bindir.mkdir(parents=True)
+            for name in ("postgres", "initdb", "pg_ctl", "psql"):
+                (bindir / name).touch()
+            runtime = root / ".runtime/postgresql"
+            with (
+                patch.object(postgres, "RUNTIME", runtime),
+                patch.object(postgres, "_posix_bindirs", return_value=[bindir]),
+            ):
+                postgres.install()
+            self.assertTrue((runtime / "bin").is_symlink())
+            self.assertEqual((runtime / "bin").resolve(), bindir.resolve())

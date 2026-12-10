@@ -45,10 +45,19 @@ def _translate(error):
             return _protocol_error()
         return next((item for item in errors if not isinstance(item, ToolsUnavailable)), errors[0])
     if isinstance(error, MCPError):
-        # SDK request timeouts / closed connections use transport error codes.
-        return ToolsUnavailable() if error.code in (-32000, -32001) else _protocol_error()
+        # SDK request timeouts, closed connections and server-internal failures
+        # are transport-level outages; other codes are protocol violations.
+        return (
+            ToolsUnavailable()
+            if error.code in (-32000, -32001, -32603)
+            else _protocol_error()
+        )
     if isinstance(error, httpx2.HTTPStatusError):
-        return _protocol_error()
+        return (
+            ToolsUnavailable()
+            if error.response.status_code in (502, 503, 504)
+            else _protocol_error()
+        )
     if isinstance(error, (TimeoutError, OSError, httpx2.RequestError)) or type(error).__name__ in (
         "EndOfStream", "ClosedResourceError", "BrokenResourceError", "StreamableHTTPError",
     ):

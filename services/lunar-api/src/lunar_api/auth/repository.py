@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 
 from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.migrations import apply_migrations, register
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -26,12 +27,13 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions(expires_at);
 """
 
+register("auth", 1, _SCHEMA)
+
 
 class AuthRepository:
     def __init__(self, database: PostgresDatabase):
         self.database = database
-        with closing(self.connect()) as connection, connection:
-            connection.executescript(_SCHEMA)
+        apply_migrations(database, "auth")
 
     def connect(self):
         return self.database.connect("auth", mapping_rows=True)

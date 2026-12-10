@@ -18,7 +18,7 @@ accepted 只表示编辑器报告已通过本地校验并应用到 SourceDocumen
 
 ## 存储与查询
 
-Studio 将运行快照、请求缓存与人工处理状态保存在自己的 `runs.sqlite3` 中。线上排障通过[结构化执行日志](../../docs/development/services.md#执行日志)查询，支持按 `runId` 或 `requestId` 关联。
+Studio 将运行快照、请求缓存与人工处理状态保存在 PostgreSQL 的 `lunar_studio.runs` 和 `lunar_studio.run_requests` 中。线上排障通过[结构化执行日志](../../docs/development/services.md#执行日志)查询，支持按 `runId` 或 `requestId` 关联。
 
 - `GET /api/ai-editor/runs?documentId=…` → `{items: Run[]}`。
 - `GET /api/ai-editor/runs/{id}` → `Run`。

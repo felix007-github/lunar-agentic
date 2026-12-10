@@ -19,7 +19,7 @@
 
 公开配置为 `LUNAR_API_PORT`／`PORT`、`LUNAR_FRONTEND_PORT`／`FRONTEND_PORT` 和 `TOOLS_MCP_URL`。前端默认使用相对地址 `VITE_API_URL=/api`，由 Vite 转发到 API 端口。启动器同步原有 Core/AI endpoint 覆盖项以兼容现有前端配置，不输出环境变量表，也不合并或重写本地 `.env`；数据库检查复用 API 的配置解析，不回显连接信息。
 
-正式 API 必须配置 PostgreSQL `DATABASE_URL`，缺失或连接失败会明确报错。Windows 项目本地实例由 `scripts/postgres.py install`、`init` 准备；随后由 `configure` 写入 API 的本地配置。日常启动器会核对连接是否匹配项目记录，仅匹配时按需执行 PG `start`；`--check` 不启动，远程或其他 PostgreSQL 不由它启停。退出应用不会停止 PG，可用 `uv run scripts/postgres.py start`、`status`、`stop` 独立管理。
+正式 API 必须配置 PostgreSQL `DATABASE_URL`，缺失或连接失败会明确报错。项目本地实例由 `scripts/postgres.py install`、`init` 准备：Windows 下载校验过的运行时，macOS/Linux 自动链接本机 PostgreSQL（macOS 优先 Homebrew `postgresql@18`）。随后由 `configure` 写入 API 的本地配置。日常启动器会核对连接是否匹配项目记录，仅匹配时按需执行 PG `start`；`--check` 不启动，远程或其他 PostgreSQL 不由它启停。退出应用不会停止 PG，可用 `uv run scripts/postgres.py start`、`status`、`stop` 独立管理。
 
 Lunar API 的默认文件根为 Git 忽略的 `data/`，API `.env` 模板中的 `DATA_DIR=../../data` 指向该位置。独立验收应先准备独立 PostgreSQL 数据库或 schema 前缀，并初始化与其匹配的文件根；之后才能指定相应绝对目录，例如：
 

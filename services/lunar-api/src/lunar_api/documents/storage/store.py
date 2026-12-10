@@ -22,7 +22,9 @@ from lunar_api.storage.database import (
     DBConnection,
     DBRow,
     PostgresDatabase,
+    table_columns,
 )
+from lunar_api.storage.migrations import apply_migrations, register
 
 # Accepted upload extensions → canonical content type.
 ALLOWED_TYPES: dict[str, str] = {
@@ -117,6 +119,43 @@ CREATE INDEX IF NOT EXISTS chat_messages_case_sequence
     ON chat_messages(review_case_id, sequence);
 """
 
+
+def _restrict_library_file_fk(conn):
+    """Upgrade a development-era cascading pin to RESTRICT exactly once."""
+    constraints = conn.execute(
+        "SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint "
+        "WHERE conrelid='library_files'::regclass AND confrelid='files'::regclass "
+        "AND contype='f' AND confdeltype='c' AND conkey=ARRAY["
+        "(SELECT attnum FROM pg_attribute WHERE attrelid='library_files'::regclass "
+        "AND attname='file_id')]"
+    ).fetchall()
+    for constraint in constraints:
+        definition = constraint["definition"].replace("ON DELETE CASCADE", "ON DELETE RESTRICT")
+        conn.raw.execute(
+            sql.SQL("ALTER TABLE library_files DROP CONSTRAINT {}, ADD CONSTRAINT {} {}").format(
+                sql.Identifier(constraint["conname"]),
+                sql.Identifier(constraint["conname"]),
+                sql.SQL(definition),
+            )
+        )
+
+
+register("documents", 1, _SCHEMA)
+register("documents", 2, _restrict_library_file_fk)
+
+_REQUIRED_TABLES = ("files", "review_cases", "library_files", "chat_messages")
+
+
+def _documents_schema_needs_repair(conn: DBConnection) -> bool:
+    for table in _REQUIRED_TABLES:
+        if conn.execute("SELECT to_regclass(?)", (table,)).fetchone()[0] is None:
+            return True
+    required = (*_LIBRARY_METADATA_FIELDS, "display_name")
+    return not set(required) <= table_columns(conn, "library_files") or not (
+        set(required) <= table_columns(conn, "review_cases")
+    )
+
+
 _LIBRARY_FILE_SELECT = """
 SELECT files.*, library_files.uploader_id, library_files.uploader_name,
     library_files.document_type, library_files.intake_source, library_files.display_name,
@@ -182,14 +221,21 @@ def _sanitize_html_bytes(data: bytes) -> bytes:
 
 
 class Store:
-    def __init__(self, data_dir: str | Path, *, database: PostgresDatabase) -> None:
+    def __init__(
+        self,
+        data_dir: str | Path,
+        *,
+        database: PostgresDatabase,
+        initialize: bool = True,
+    ) -> None:
         if database is None:
             raise ValueError("A PostgreSQL database is required.")
         self.data_dir = Path(data_dir)
         self.files_dir = self.data_dir / "files"
         self.database = database
-        self.files_dir.mkdir(parents=True, exist_ok=True)
-        self._init_db()
+        if initialize:
+            self.files_dir.mkdir(parents=True, exist_ok=True)
+            self._init_db()
 
     def _connect(self) -> DBConnection:
         return self.database.connect("documents", mapping_rows=True)
@@ -201,31 +247,13 @@ class Store:
             yield conn
 
     def _init_db(self) -> None:
+        apply_migrations(self.database, "documents")
         with closing(self._connect()) as conn, conn:
-            conn.executescript(_SCHEMA)
-            # A development version may already have installed a cascading pin.
-            # Upgrade only that unsafe action, in the same schema/write lock,
-            # so older API code cannot silently remove a retained resource.
-            constraints = conn.execute(
-                "SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint "
-                "WHERE conrelid='library_files'::regclass AND confrelid='files'::regclass "
-                "AND contype='f' AND confdeltype='c' AND conkey=ARRAY["
-                "(SELECT attnum FROM pg_attribute WHERE attrelid='library_files'::regclass "
-                "AND attname='file_id')]"
-            ).fetchall()
-            for constraint in constraints:
-                definition = constraint["definition"].replace(
-                    "ON DELETE CASCADE", "ON DELETE RESTRICT"
-                )
-                conn.raw.execute(
-                    sql.SQL(
-                        "ALTER TABLE library_files DROP CONSTRAINT {}, ADD CONSTRAINT {} {}"
-                    ).format(
-                        sql.Identifier(constraint["conname"]),
-                        sql.Identifier(constraint["conname"]),
-                        sql.SQL(definition),
-                    )
-                )
+            # A legacy or manually altered schema is repaired on startup;
+            # normal startups only run these cheap existence checks.
+            if _documents_schema_needs_repair(conn):
+                conn.executescript(_SCHEMA)
+            _restrict_library_file_fk(conn)
 
     # --- files -----------------------------------------------------------
 

@@ -7,17 +7,26 @@ from uuid import uuid4
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.migrations import apply_migrations, register
 
 
 def now():
     return datetime.now(UTC).isoformat()
 
 
+def _create_schema(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS citation_documents(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
+    )
+
+
+register("citations", 1, _create_schema)
+
+
 class CitationRepository:
     def __init__(self, database: PostgresDatabase):
         self.database = database
-        with self.transaction():
-            pass
+        apply_migrations(database, "citations")
 
     def _table(self):
         return self.database.schema_name("citations") + ".citation_documents"
@@ -31,11 +40,6 @@ class CitationRepository:
                     value.update(conversationId=None, updatedAt=now())
                     self.save(db, value)
 
-    def ensure_schema(self, db):
-        db.execute(
-            f"CREATE TABLE IF NOT EXISTS {self._table()}(id TEXT PRIMARY KEY,data TEXT NOT NULL)"
-        )
-
     @contextmanager
     def transaction(self, connection=None):
         if connection is not None:
@@ -43,7 +47,6 @@ class CitationRepository:
             return
         with closing(self.database.connect("citations")) as db, db:
             db.begin_write()
-            self.ensure_schema(db)
             yield db
 
     def load(self, db, identifier):

@@ -72,7 +72,7 @@ HTTP 契约、账号规则和实现边界以 [Auth 说明](../../services/lunar-
 
 正式 API 与当前业务文件清理命令必须配置 PostgreSQL `DATABASE_URL`，`DATABASE_SCHEMA_PREFIX` 默认为 `lunar`。Documents、Studio、Search、Citations、检索缓存和 LangGraph 检查点使用同一个数据库中的独立 schema，HTTP API 和模块所有权保持不变。运行、维护和数据库测试均只使用 PostgreSQL，缺少配置或连接失败会阻止启动或当前操作。模块测试工厂必须显式提供测试配置和隔离 PostgreSQL 数据库。
 
-Windows 项目独立实例使用校验过的 PostgreSQL 18.7，运行文件在 `.runtime/postgresql/`，集群与私有连接配置在 `data/postgres/`，默认仅监听 `127.0.0.1:55432`。这些路径由 Git 忽略，不安装 Windows 服务。首次准备：
+项目独立实例使用 PostgreSQL 18.7：Windows 下载校验过的运行时，macOS/Linux 自动链接本机安装（macOS 优先 Homebrew `postgresql@18`）。运行文件在 `.runtime/postgresql/`，集群与私有连接配置在 `data/postgres/`，默认仅监听 `127.0.0.1:55432`。这些路径由 Git 忽略，不安装系统服务。首次准备：
 
 ```powershell
 uv run scripts/postgres.py install
