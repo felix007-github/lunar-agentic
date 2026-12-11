@@ -13,13 +13,13 @@ afterEach(() => {
 });
 
 test('login return paths preserve internal document and conversation deep links', () => {
-  for (const path of ['/human-loop/document-1?tab=preview#selection', '/search?conversation=chat-1', '/files-center']) {
+  for (const path of ['/human-loop/document-1?tab=preview#selection', '/assistant?conversation=chat-1', '/files-center']) {
     assert.equal(safeReturnPath(path, 'http://127.0.0.1:5100'), path);
   }
 });
 
 test('login return paths reject other origins, alternate slashes and login loops', () => {
-  for (const path of [null, '', 'https://outside.test', '//outside.test/path', '/\\outside.test', '/%2foutside.test', '/%5coutside.test', '/login?next=/search', '/LOGIN', '/lo%67in', '/login/again', '/path\nnext', '/bad%']) {
+  for (const path of [null, '', 'https://outside.test', '//outside.test/path', '/\\outside.test', '/%2foutside.test', '/%5coutside.test', '/login?next=/assistant', '/LOGIN', '/lo%67in', '/login/again', '/path\nnext', '/bad%']) {
     assert.equal(safeReturnPath(path, 'http://127.0.0.1:5100'), '/files-center', String(path));
   }
 });

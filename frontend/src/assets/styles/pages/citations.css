@@ -1,4 +1,4 @@
-/* Layout for the citation card and document reader. */
+/* Layout for conversation attachments and the document reader. */
 .citations-workspace {
   box-sizing: border-box;
   color: var(--search-ink, #26334d);
@@ -19,7 +19,7 @@
   border-radius: 12px;
   background: var(--search-surface, #fff);
 }
-.search-page .citation-message .message-main {
+.assistant-page .citation-message .message-main {
   width: 100%;
 }
 .citation-chat-actions {
@@ -46,19 +46,19 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.search-page .composer-tools {
+.assistant-page .composer-tools {
   display: flex;
   align-items: center;
   gap: 14px;
 }
-.search-page .chat-file-card {
+.assistant-page .chat-file-card {
   width: 100%;
   height: auto;
   min-height: var(--wt-button-height-sm);
   margin-bottom: 12px;
   padding: 12px;
 }
-.search-page .chat-file-card .btn-text {
+.assistant-page .chat-file-card .btn-text {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -66,25 +66,25 @@
   min-width: 0;
   text-align: left;
 }
-.search-page .chat-file-card strong {
+.assistant-page .chat-file-card strong {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.search-page .chat-file-type,
-.search-page .chat-file-hint {
+.assistant-page .chat-file-type,
+.assistant-page .chat-file-hint {
   font-size: 11px;
   flex-shrink: 0;
 }
-.search-page .chat-file-hint {
+.assistant-page .chat-file-hint {
   margin-left: auto;
 }
-.search-page .attachment-choice-list {
+.assistant-page .attachment-choice-list {
   display: grid;
   gap: 8px;
   width: fit-content;
   max-width: 100%;
 }
-.search-page .attachment-choice-list .chat-file-card {
+.assistant-page .attachment-choice-list .chat-file-card {
   margin-bottom: 0;
 }
 .citation-file-panel {
@@ -109,7 +109,7 @@
   pointer-events: none;
   content: "";
 }
-.search-page--with-preview > .citation-file-panel {
+.assistant-page--with-preview > .citation-file-panel {
   opacity: 1;
   visibility: visible;
   transition-delay: 65ms, 0s;
@@ -251,10 +251,10 @@
   .citation-chat-workspace {
     padding: 12px;
   }
-  .search-page .composer-hint {
+  .assistant-page .composer-hint {
     display: none;
   }
-  .search-page .chat-file-card .btn-text {
+  .assistant-page .chat-file-card .btn-text {
     flex-wrap: wrap;
   }
 }

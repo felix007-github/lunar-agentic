@@ -6,7 +6,7 @@
 
 2026-10-31 运行时说明：当前由 Python Orchestrator 实现，旧 Node 目录已删除。
 匹配仍按 UTF-16 code unit 和 JavaScript `indexOf` 等价语义执行，不使用 Python
-字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
+字符串索引直接充当 wire offset。运行与验证见 [Orchestrator README](../services/lunar-api/docs/studio.md)。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
 > `frontend/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，

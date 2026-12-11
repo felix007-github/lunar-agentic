@@ -2,30 +2,32 @@ import { Markdown } from '../markdown/Markdown';
 import { SearchAnswer } from './SearchAnswer';
 import type { Message } from '../../types/search';
 import { UiButton } from '../common/UiButton';
+import { getLibrarySourcePath } from '../../models/contract-citation';
 
 type SearchMessageCardProps = {
   message: Message;
   actionsDisabled: boolean;
-  onResume: (message: Message) => void;
   onViewFile?: (id: string) => void;
-  onSelectAttachment?: (index: number) => void;
+  onSelectMaterial?: (index: number) => void;
 };
 
-export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFile, onSelectAttachment }: SearchMessageCardProps) {
+export function SearchMessageCard({ message, actionsDisabled, onViewFile, onSelectMaterial }: SearchMessageCardProps) {
   const user = message.role === 'user';
   const pending = message.status === 'pending' || message.status === 'streaming';
   const showMetadata = message.status === 'failed' || message.status === 'interrupted' || (pending && Boolean(message.content));
   const sources = message.sources || [];
   const attachment = message.attachmentContext;
-  const options = message.attachmentClarification?.options;
-  const attachmentChoices = onSelectAttachment && options?.length ? (
-    <div role="group" aria-label="选择 HTML 文件">
-      <p>选择一份 HTML，继续回答刚才的问题。</p>
+  const materialChoice = message.materialClarification;
+  const options = (materialChoice ?? message.attachmentClarification)?.options;
+  const materialChoices = onSelectMaterial && options?.length ? (
+    <div role="group" aria-label={materialChoice ? '选择资料' : '选择 HTML 文件'}>
+      <p>{materialChoice ? '选择一份资料，继续回答刚才的问题。' : '选择一份 HTML，继续回答刚才的问题。'}</p>
       <div className="attachment-choice-list">
         {options.map((option, index) => (
-          <UiButton plain key={option.id} className="chat-file-card" disabled={actionsDisabled} onPress={() => onSelectAttachment(index)}>
+          <UiButton plain key={'kind' in option ? `${option.kind}:${option.id}` : option.id} className="chat-file-card" disabled={actionsDisabled} onPress={() => onSelectMaterial(index)}>
             <span className="chat-file-type" aria-hidden="true">{index + 1}</span>
-            <strong>{option.filename}</strong>
+            <strong>{'title' in option ? option.title : option.filename}</strong>
+            {'kind' in option && <span className="chat-file-hint">{option.kind === 'library' ? 'Data Bank' : '会话附件'}</span>}
           </UiButton>
         ))}
       </div>
@@ -44,24 +46,23 @@ export function SearchMessageCard({ message, actionsDisabled, onResume, onViewFi
           <span className="chat-file-type" aria-hidden="true">HTML</span><strong>{message.citationFilename}</strong><span className="chat-file-hint">查看文件 →</span>
         </UiButton>}
         {pending && !message.content ? <div className="waiting">{message.stage || '正在回复…'}</div> :
-          pending || user ? <Markdown text={message.content} /> : attachmentChoices || <SearchAnswer message={message} />}
+          pending || user ? <Markdown text={message.content} /> : materialChoices || <SearchAnswer message={message} />}
         {attachment && <UiButton plain className="chat-file-card" onPress={() => onViewFile?.(attachment.id)}>
           <span className="chat-file-type" aria-hidden="true">HTML</span><strong>{attachment.filename}</strong><span className="chat-file-hint">查看原文 →</span>
         </UiButton>}
       </div>
-      {!user && !pending && message.run?.status === 'interrupted' && <section className="run-recovery" data-run-status={message.run.status}>
-        <p data-saved-stage={message.run.stage.id}>已保存进度：{message.run.stage.text}</p>
-        {message.run.reason && <p className="run-reason">{message.run.reason}</p>}
-        {message.run.resumable && <UiButton plain data-resume-request={message.requestId} disabled={actionsDisabled} onPress={() => onResume(message)}>继续执行</UiButton>}
-      </section>}
       {!user && !pending && message.requestId && <details className="turn-info">
         <summary>{sources.length ? `引用资料 ${sources.length} 条 · ` : ''}查看依据与请求信息</summary>
         {sources.map((source, index) => <article className="source" id={`source-${message.requestId}-${index}`} key={source.id}>
-          <strong>{source.title}</strong><small>{source.jurisdiction} · {source.year} 年{(source.synthetic ?? source.id.startsWith('DEMO-')) && ' · 合成演示资料'} · [{source.id}]</small><p>{source.text}</p>
+          <strong>{source.title}</strong>
+          {source.itemId === undefined
+            ? <small>{source.jurisdiction} · {source.year} 年{(source.synthetic ?? source.id.startsWith('DEMO-')) && ' · 合成演示资料'} · [{source.id}]</small>
+            : <small>{[source.section, source.match === 'name' ? '名称匹配' : `原文依据 ${index + 1}`].filter(Boolean).join(' · ')}</small>}
+          <p>{source.text}</p>
+          {source.itemId !== undefined && <a href={getLibrarySourcePath(source, message.requestId)}
+            target="_blank" rel="noopener noreferrer">{message.kind === 'library_contract' ? '打开合同原文' : '打开资料'}</a>}
         </article>)}
-        <div className="request-info">请求编号：<span data-request-id>{message.requestId}</span><br />
-          使用版本：<span data-used-skill>{message.skillId}</span>
-        </div>
+        <div className="request-info">请求编号：<span data-request-id>{message.requestId}</span></div>
       </details>}
     </div>
   </article>;

@@ -6,9 +6,9 @@ from fastapi import FastAPI, Request
 from tests.database import TestClient, database_for
 
 from lunar_api.api.auth import register_routes
-from lunar_api.auth import SESSION_COOKIE, AuthService
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError, error_response
+from lunar_api.services.auth.service import SESSION_COOKIE, AuthService
 
 PASSWORD = "Correct horse 123!"
 
@@ -36,6 +36,7 @@ def test_register_sets_a_private_cookie_and_never_returns_storage_or_password_fi
     assert client.get("/api/auth/me").status_code == 401
     response = client.post("/api/auth/register", json={"username": "admin", "password": PASSWORD})
     assert response.status_code == 201
+    assert response.json()["user"]["documentPermission"] == "edit"
     cookie = response.headers["set-cookie"].lower()
     assert all(value in cookie for value in ("httponly", "secure", "samesite=lax", "path=/"))
     assert response.headers["cache-control"] == "no-store"
@@ -68,6 +69,7 @@ def test_admin_http_management_and_member_access_are_checked_against_database(cl
     client.post("/api/auth/register", json={"username": "admin", "password": PASSWORD})
     created = client.post("/api/auth/users", json={"username": "member", "password": PASSWORD})
     assert created.status_code == 201
+    assert created.json()["user"]["documentPermission"] == "read"
     identifier = created.json()["user"]["id"]
     assert len(client.get("/api/auth/users").json()["items"]) == 2
     assert (
@@ -92,7 +94,15 @@ def test_admin_http_management_and_member_access_are_checked_against_database(cl
     assert listed.status_code == 200
     assert len(listed.json()["items"]) == 2
     for account in listed.json()["items"]:
-        assert set(account) == {"id", "username", "displayName", "role", "active", "createdAt"}
+        assert set(account) == {
+            "id",
+            "username",
+            "displayName",
+            "role",
+            "documentPermission",
+            "active",
+            "createdAt",
+        }
     assert client.patch(f"/api/auth/users/{identifier}", json={"active": False}).status_code == 403
     assert client.patch(f"/api/auth/users/{identifier}", json={"active": True}).status_code == 403
     assert client.patch(f"/api/auth/users/{identifier}", json={"role": "admin"}).status_code == 403
@@ -104,15 +114,105 @@ def test_admin_http_management_and_member_access_are_checked_against_database(cl
     assert client.get("/api/auth/users").status_code == 401
 
 
+def test_only_admin_can_change_document_permission_and_existing_session_observes_it(client):
+    admin = client.post("/api/auth/register", json={"username": "admin", "password": PASSWORD})
+    administrator = admin.json()["user"]
+    with TestClient(client.app, base_url=str(client.base_url)) as member:
+        created = member.post(
+            "/api/auth/register", json={"username": "member", "password": PASSWORD}
+        )
+        user = created.json()["user"]
+        assert user["documentPermission"] == "read"
+        original_session = member.cookies.get(SESSION_COOKIE)
+        path = f"/api/auth/users/{user['id']}"
+        for value in ("Edit", " edit ", "write", True, None, []):
+            assert client.patch(path, json={"documentPermission": value}).status_code == 400
+        assert (
+            client.patch(
+                f"/api/auth/users/{administrator['id']}", json={"documentPermission": "read"}
+            ).status_code
+            == 400
+        )
+        assert client.get("/api/auth/me").json()["user"]["documentPermission"] == "edit"
+        assert member.patch(path, json={"documentPermission": "edit"}).status_code == 403
+
+        for permission in ("edit", "read"):
+            changed = client.patch(path, json={"documentPermission": permission})
+            assert changed.status_code == 200, changed.text
+            assert changed.json()["user"]["documentPermission"] == permission
+            assert member.get("/api/auth/me").json()["user"]["documentPermission"] == permission
+            assert member.cookies.get(SESSION_COOKIE) == original_session
+        assert member.patch(path, json={"documentPermission": "edit"}).status_code == 403
+
+
 def test_bad_account_payload_is_not_reflected_and_cannot_set_a_role_on_registration(client):
     response = client.post(
         "/api/auth/register", json={"username": "admin", "password": PASSWORD, "role": "admin"}
     )
     assert response.status_code == 400
     assert PASSWORD not in response.text
-    invalid = client.post("/api/auth/register", json={"username": "admin", "password": "too-short"})
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={"username": "admin", "password": PASSWORD, "documentPermission": "edit"},
+        ).status_code
+        == 400
+    )
+    invalid = client.post("/api/auth/register", json={"username": "admin", "password": "short"})
     assert invalid.status_code == 400
-    assert "too-short" not in invalid.text
+    assert "short" not in invalid.text
+
+
+def test_account_password_writes_require_six_characters_and_only_admin_can_reset(client):
+    short = "甲乙丙丁戊"
+    initial = "甲乙丙丁戊己"
+    changed = "庚辛壬癸子丑"
+    reset = "寅卯辰巳午未"
+    for path, username in (("/api/auth/register", "admin"), ("/api/auth/users", "member")):
+        assert client.post(path, json={"username": username, "password": short}).status_code == 400
+        created = client.post(path, json={"username": username, "password": initial})
+        assert created.status_code == 201
+
+    path = f"/api/auth/users/{created.json()['user']['id']}"
+    with TestClient(client.app, base_url=str(client.base_url)) as member:
+        assert (
+            member.post(
+                "/api/auth/login", json={"username": "member", "password": initial}
+            ).status_code
+            == 200
+        )
+        for new_password, status in ((short, 400), (changed, 200)):
+            response = member.post(
+                "/api/auth/password", json={"currentPassword": initial, "newPassword": new_password}
+            )
+            assert response.status_code == status
+            assert new_password not in response.text
+        assert member.patch(path, json={"newPassword": reset}).status_code == 403
+
+        invalid = client.patch(path, json={"displayName": "Renamed", "newPassword": short})
+        assert invalid.status_code == 400
+        assert short not in invalid.text
+        unchanged = member.get("/api/auth/me")
+        assert unchanged.status_code == 200
+        assert unchanged.json()["user"]["displayName"] == "member"
+        assert (
+            member.post(
+                "/api/auth/login", json={"username": "member", "password": changed}
+            ).status_code
+            == 200
+        )
+
+        updated = client.patch(path, json={"displayName": "Renamed", "newPassword": reset})
+        assert updated.status_code == 200
+        assert updated.json()["user"]["displayName"] == "Renamed"
+        assert reset not in updated.text
+        assert member.get("/api/auth/me").status_code == 401
+        for candidate, status in ((changed, 401), (reset, 200)):
+            response = member.post(
+                "/api/auth/login", json={"username": "member", "password": candidate}
+            )
+            assert response.status_code == status
+        assert client.get("/api/auth/me").status_code == 200
 
 
 def test_database_failure_returns_a_safe_authentication_error(client, monkeypatch):

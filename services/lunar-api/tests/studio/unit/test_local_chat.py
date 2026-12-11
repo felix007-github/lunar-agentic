@@ -4,8 +4,8 @@ import threading
 import psycopg
 import pytest
 
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.infrastructure.local_chat import LocalChatStore
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.repositories.studio.chat import LocalChatStore
 from tests.database import Store
 
 

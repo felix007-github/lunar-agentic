@@ -2,7 +2,7 @@
 
 from fastapi import FastAPI
 
-from .routes import chat, consolidation, retrieval
+from lunar_api.api.studio import chat, consolidation, retrieval
 
 
 def register_routes(app: FastAPI) -> None:

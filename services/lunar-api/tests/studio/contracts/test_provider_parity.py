@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 
 import pytest
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
-from lunar_api.studio.schemas.contracts import transport_response, validate
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.schemas.studio.contracts import transport_response, validate
 
 CASES = json.loads((Path(__file__).parents[1] / "fixtures/provider-parity.json").read_text("utf-8"))
 

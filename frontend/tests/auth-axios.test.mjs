@@ -19,6 +19,17 @@ afterEach(() => {
 });
 after(() => vite.close());
 
+test('save conflicts retain their HTTP status and FastAPI error message', async () => {
+  const response = await client.responseError({
+    config: { sessionVersion: session.currentSessionVersion() },
+    response: { status: 409, data: { detail: 'Document has changed. Reload before saving.' } },
+    message: 'Request failed with status code 409',
+  });
+  assert.equal(response.success, false);
+  assert.equal(response.status, 409);
+  assert.equal(response.message, 'Document has changed. Reload before saving.');
+});
+
 test('a late Axios 401 from the previous account cannot expire the current session', async () => {
   const browser = new EventTarget();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: browser });

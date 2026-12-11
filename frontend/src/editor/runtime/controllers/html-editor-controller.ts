@@ -26,6 +26,7 @@ import {
   type LunarSourceStatusDetail,
 } from '../source/index';
 import { HtmlEditorSession } from '../utils/html-session';
+import { sanitizeHtml } from '../utils/html-handler';
 import type {
   EditorScrollPosition,
   HtmlEditorMode,
@@ -36,6 +37,7 @@ import type {
   LunarSourceVersion,
   ReviewChangeResolvedDetail,
   RichEditorNodeClickDetail,
+  RichEditorTarget,
   SelectionMenuActionDetail,
 } from '../utils/types';
 import {
@@ -65,6 +67,8 @@ export class HtmlEditorController extends EditorController {
 
   content = '';
 
+  readOnly = false;
+
   activePageNumber?: number;
 
   scrollToPageToken?: number;
@@ -86,6 +90,11 @@ export class HtmlEditorController extends EditorController {
   editorNodeClick = new ControllerEvent<RichEditorNodeClickDetail>();
 
   sourceStateChange = new ControllerEvent<LunarSourceStatusDetail>(true);
+
+  contentSnapshotChange = new ControllerEvent<string>();
+
+  private snapshotRequest = 0;
+  private publishedSnapshot?: string;
 
   sourceExportError = new ControllerEvent<LunarSourceExportErrorDetail>();
 
@@ -232,7 +241,7 @@ export class HtmlEditorController extends EditorController {
   }
 
   async getHistoryState(): Promise<LunarHistoryState> {
-    if (this.editorMode !== 'rich') return EMPTY_LUNAR_HISTORY_STATE;
+    if (this.readOnly || this.editorMode !== 'rich') return EMPTY_LUNAR_HISTORY_STATE;
     return (
       (
         this.richEditorEl as RichEditorWithHistory | undefined
@@ -241,19 +250,19 @@ export class HtmlEditorController extends EditorController {
   }
 
   async getTableState(): Promise<TableState> {
-    return this.editorMode === 'rich'
+    return !this.readOnly && this.editorMode === 'rich'
       ? this.richEditorEl?.getTableState?.() ?? EMPTY_TABLE_STATE
       : EMPTY_TABLE_STATE;
   }
 
   async runTableCommand(command: TableCommand): Promise<boolean> {
-    return this.editorMode === 'rich'
+    return !this.readOnly && this.editorMode === 'rich'
       ? this.richEditorEl?.runTableCommand?.(command) ?? false
       : false;
   }
 
   async undo(): Promise<boolean> {
-    if (this.editorMode !== 'rich') return false;
+    if (this.readOnly || this.editorMode !== 'rich') return false;
     return (
       (this.richEditorEl as RichEditorWithHistory | undefined)?.undo?.() ??
       false
@@ -261,7 +270,7 @@ export class HtmlEditorController extends EditorController {
   }
 
   async redo(): Promise<boolean> {
-    if (this.editorMode !== 'rich') return false;
+    if (this.readOnly || this.editorMode !== 'rich') return false;
     return (
       (this.richEditorEl as RichEditorWithHistory | undefined)?.redo?.() ??
       false
@@ -269,11 +278,13 @@ export class HtmlEditorController extends EditorController {
   }
 
   async getHtml(): Promise<string> {
+    if (this.readOnly) return this.getHtmlSnapshot();
     const epoch = this.contentEpoch;
     if (this.editorMode === 'raw') {
       const html =
         (await this.codeEditorEl?.getValue(false)) ?? this.codeEditorHtml;
       if (epoch !== this.contentEpoch) return this.getHtml();
+      if (this.readOnly) return this.getHtmlSnapshot();
       const result = this.session.commitCodeEditorHtml(html);
       await this.finalizeCodeCommit(result.checkpoint);
       if (epoch !== this.contentEpoch) return this.getHtml();
@@ -288,6 +299,41 @@ export class HtmlEditorController extends EditorController {
       if (epoch !== this.contentEpoch) return this.getHtml();
       this.reportSourceExportError(getLunarSourceExportErrorDetail(error));
       throw error;
+    }
+  }
+
+  /** Read accepted source without committing a raw checkpoint or resetting undo. */
+  async getHtmlSnapshot(): Promise<string> {
+    const epoch = this.contentEpoch;
+    const mode = this.editorMode;
+    if (mode === 'raw') {
+      const changed = await this.codeEditorEl?.isChanged();
+      const html = changed
+        ? sanitizeHtml(await this.codeEditorEl!.getValue(false))
+        : this.session.getState().documentHtml;
+      return epoch === this.contentEpoch && mode === this.editorMode
+        ? html
+        : this.getHtmlSnapshot();
+    }
+    const commit = await this.getRichSourceCommit();
+    if (epoch !== this.contentEpoch || mode !== this.editorMode) {
+      return this.getHtmlSnapshot();
+    }
+    return this.session.getCurrentHtmlFromRich(commit);
+  }
+
+  async publishContentSnapshot() {
+    const request = ++this.snapshotRequest;
+    const epoch = this.contentEpoch;
+    try {
+      const html = await this.getHtmlSnapshot();
+      if (request !== this.snapshotRequest || epoch !== this.contentEpoch) return;
+      if (html === this.publishedSnapshot) return;
+      this.publishedSnapshot = html;
+      this.contentSnapshotChange.emit(html);
+    } catch (error) {
+      if (request !== this.snapshotRequest || epoch !== this.contentEpoch) return;
+      this.reportSourceExportError(getLunarSourceExportErrorDetail(error));
     }
   }
 
@@ -309,8 +355,9 @@ export class HtmlEditorController extends EditorController {
     await this.richEditorEl?.focusFirstRemainingChange();
   }
 
-  async revealTarget(target: RichEditorNodeClickDetail) {
+  async revealTarget(target: RichEditorTarget) {
     if (this.editorMode === 'raw') {
+      if (typeof target === 'function') return false;
       return this.codeEditorEl?.revealTarget(target) ?? false;
     }
     if (this.editorMode !== 'rich') {
@@ -347,7 +394,7 @@ export class HtmlEditorController extends EditorController {
   async toggleInlineFormatting(
     tagName: LunarSelectionFormattingTagName
   ): Promise<boolean> {
-    if (this.editorMode !== 'rich') {
+    if (this.readOnly || this.editorMode !== 'rich') {
       return false;
     }
     return (
@@ -379,6 +426,14 @@ export class HtmlEditorController extends EditorController {
     proposal: unknown,
     requestId: string
   ): Promise<CreateAiEditPreviewResult> {
+    if (this.readOnly) {
+      return {
+        kind: 'rejected',
+        code: 'source-state-unavailable',
+        message: '当前文档为只读。',
+        requestId,
+      };
+    }
     return this.aiBridge.previewProposal(proposal, requestId);
   }
 
@@ -395,6 +450,13 @@ export class HtmlEditorController extends EditorController {
   }
 
   async acceptAiEditPreview(): Promise<AiEditPreviewActionResult> {
+    if (this.readOnly) {
+      return {
+        kind: 'rejected',
+        code: 'source-state-unavailable',
+        message: '当前文档为只读。',
+      };
+    }
     return this.aiBridge.acceptPreview();
   }
 
@@ -415,12 +477,13 @@ export class HtmlEditorController extends EditorController {
   }
 
   async restoreLastSynchronizedSource() {
+    if (this.readOnly) return false;
     const richEditor = this.richEditorEl as
       | RichEditorWithSourceState
       | undefined;
     const sourceState = await richEditor?.getSourceState?.();
     if (
-      !sourceState ||
+      this.readOnly || !sourceState ||
       !(await richEditor?.restoreLastSynchronizedSource?.())
     ) {
       return false;
@@ -437,6 +500,8 @@ export class HtmlEditorController extends EditorController {
 
   resetContent(value: string) {
     this.contentEpoch++;
+    this.snapshotRequest++;
+    this.publishedSnapshot = undefined;
     this.codeRenderVersion++;
     super.dispose();
     this.pendingCodeRevealTarget = {};
@@ -492,8 +557,12 @@ export class HtmlEditorController extends EditorController {
       if (!isCurrent()) return;
       try {
         if (this.editorMode === 'raw') {
-          const rawHtml =
-            (await this.codeEditorEl?.getValue(false)) ?? this.codeEditorHtml;
+          // A formatted display projection is not an edit. Keep the accepted
+          // source when a read-only viewer switches from Raw to Preview.
+          const usesAcceptedSource = this.readOnly && !(await this.codeEditorEl?.isChanged());
+          const rawHtml = usesAcceptedSource
+            ? this.session.getState().documentHtml
+            : (await this.codeEditorEl?.getValue(false)) ?? this.codeEditorHtml;
           if (!isCurrent()) return;
           const result = this.session.commitCodeEditorHtml(rawHtml);
           const sessionState = this.session.getState();
@@ -781,9 +850,11 @@ export class HtmlEditorController extends EditorController {
   }
 
   async applySourceCheckpoint(action: 'undo' | 'redo') {
+    if (this.readOnly) return false;
     if (!(await this.synchronizeCurrentModeForCheckpoint())) {
       return false;
     }
+    if (this.readOnly) return false;
     const detail =
       action === 'undo'
         ? this.session.undoSourceCheckpoint()
@@ -816,7 +887,7 @@ export class HtmlEditorController extends EditorController {
 
   handleSessionHistoryKeyDown(event: KeyboardEvent) {
     if (
-      event.defaultPrevented ||
+      this.readOnly || event.defaultPrevented ||
       event.altKey ||
       (!event.ctrlKey && !event.metaKey)
     ) {
@@ -842,6 +913,9 @@ export class HtmlEditorController extends EditorController {
   }
 
   reportSourceExportError(detail: LunarSourceExportErrorDetail) {
+    // A recovered synchronization must notify consumers even if Undo returns
+    // exactly to the last published HTML, so unsaved/export guards can clear.
+    this.publishedSnapshot = undefined;
     const signature = JSON.stringify(detail);
     this.sourceIssue = detail;
     if (signature === this.sourceExportErrorSignature) {
@@ -860,6 +934,7 @@ export class HtmlEditorController extends EditorController {
     if (detail.status === 'synchronized') {
       this.clearSourceIssue();
     } else {
+      this.publishedSnapshot = undefined;
       const diagnostic = detail.diagnostics[detail.diagnostics.length - 1];
       this.sourceIssue = {
         code: 'source-state-not-synchronized',
@@ -870,6 +945,9 @@ export class HtmlEditorController extends EditorController {
       };
     }
     this.sourceStateChange.emit(detail);
+    if (detail.status === 'synchronized' && this.editorMode !== 'raw' && this.richEditorEl) {
+      void this.publishContentSnapshot();
+    }
   }
 
   handleSourceExportError(detail: LunarSourceExportErrorDetail) {
@@ -877,6 +955,7 @@ export class HtmlEditorController extends EditorController {
   }
 
   async confirmSourceRestore() {
+    if (this.readOnly) return;
     const shouldRestore = window.confirm(
       'Restore the last synchronized HTML? Unsynchronized Rich changes will be discarded.'
     );
@@ -915,7 +994,7 @@ export class HtmlEditorController extends EditorController {
   async formatCodeEditor() {
     const codeEditor = this.codeEditorEl;
     const renderVersion = this.codeRenderVersion;
-    if (!codeEditor || this.codeEditorFormatting) {
+    if (this.readOnly || !codeEditor || this.codeEditorBusy || this.codeEditorFormatting) {
       return;
     }
 
@@ -924,7 +1003,7 @@ export class HtmlEditorController extends EditorController {
       const revealTarget = await codeEditor.getCurrentRevealTarget();
       const currentHtml = await codeEditor.getValue(false);
       const formattedHtml = await formatter.formatXml(currentHtml);
-      if (renderVersion !== this.codeRenderVersion) return;
+      if (this.readOnly || renderVersion !== this.codeRenderVersion) return;
       if (formattedHtml === currentHtml) {
         return;
       }
@@ -949,6 +1028,7 @@ export class HtmlEditorController extends EditorController {
       Pick<
         HtmlEditorController,
         | 'content'
+        | 'readOnly'
         | 'activePageNumber'
         | 'scrollToPageToken'
         | 'richEditorClass'
@@ -960,6 +1040,10 @@ export class HtmlEditorController extends EditorController {
   ) {
     const tasks: Promise<unknown>[] = [];
     const changed = new Set<string>();
+    if (next.readOnly !== undefined && this.readOnly !== next.readOnly) {
+      this.readOnly = next.readOnly;
+      changed.add('readOnly');
+    }
     if (
       Object.prototype.hasOwnProperty.call(next, 'content') &&
       !Object.is(this.content, next.content)

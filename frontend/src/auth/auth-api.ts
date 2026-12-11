@@ -1,6 +1,6 @@
 import { API_BASE_URL } from "@/services/api-config";
 import { authenticatedFetch } from "@/services/authenticated-fetch.mjs";
-import type { AccountCredentials, AuthUser, RegistrationStatus, UserRole } from "./types";
+import type { AccountCredentials, AuthUser, DocumentPermission, RegistrationStatus, UserRole } from "./types";
 
 const root = API_BASE_URL + "/auth";
 
@@ -60,6 +60,12 @@ export const authApi = {
   users: (signal?: AbortSignal) => request<{ items: AuthUser[] }>("/users", { signal }, true),
   createUser: (credentials: AccountCredentials & { role: UserRole }) =>
     request<{ user: AuthUser }>("/users", json(credentials), true),
-  updateUser: (id: string, changes: { active?: boolean; role?: UserRole; displayName?: string }, signal?: AbortSignal) =>
+  updateUser: (id: string, changes: {
+    active?: boolean;
+    role?: UserRole;
+    displayName?: string;
+    documentPermission?: DocumentPermission;
+    newPassword?: string;
+  }, signal?: AbortSignal) =>
     request<{ user: AuthUser }>("/users/" + encodeURIComponent(id), { ...json(changes, "PATCH"), signal }, true),
 };

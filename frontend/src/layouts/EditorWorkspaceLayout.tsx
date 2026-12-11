@@ -21,6 +21,7 @@ type EditorWorkspaceLayoutProps = Readonly<{
   resizerProps: ComponentProps<typeof PanelResizer>;
   validationStyles?: string;
   workspaceHeader: ReactNode;
+  workspaceNotice?: ReactNode;
 }>;
 
 export function EditorWorkspaceLayout({
@@ -34,6 +35,7 @@ export function EditorWorkspaceLayout({
   resizerProps,
   validationStyles,
   workspaceHeader,
+  workspaceNotice,
 }: EditorWorkspaceLayoutProps) {
   return (
     <ConfigProvider theme={workspaceSurfaceTheme}>
@@ -46,6 +48,7 @@ export function EditorWorkspaceLayout({
         </div>
       ) : null}
       {loading ? <PageLoading /> : null}
+      {workspaceNotice}
       <main
         ref={layoutRef}
         className={`document-page__split${

@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLATFORM_PORTS = (8000, 5100, 4322)
+PLATFORM_PORTS = (8000, 8100, 5100)
 
 DEPENDENCY_DIRS = {"node_modules", ".venv"}
 CACHE_DIRS = {
@@ -157,7 +157,9 @@ def _collect(options: argparse.Namespace) -> list[tuple[str, Path]]:
             selected.append(("cache", path))
         for path in _scan_files(CACHE_SUFFIXES, prune=DEPENDENCY_DIRS | CACHE_DIRS):
             selected.append(("cache", path))
-        for path in _scan_dir_names(BUILD_DIRS, prune=DEPENDENCY_DIRS | {"docs", "contracts"}):
+        for path in _scan_dir_names(
+            BUILD_DIRS, prune=DEPENDENCY_DIRS | {"docs", "contracts"}
+        ):
             selected.append(("build", path))
         for path in _scan_files(BUILD_SUFFIXES, prune=DEPENDENCY_DIRS):
             selected.append(("build", path))
@@ -181,10 +183,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Remove local dependencies and caches; dry run unless --apply."
     )
-    parser.add_argument("--apply", action="store_true", help="actually delete the listed paths")
-    parser.add_argument("--deps", action="store_true", help="include node_modules and .venv")
+    parser.add_argument(
+        "--apply", action="store_true", help="actually delete the listed paths"
+    )
+    parser.add_argument(
+        "--deps", action="store_true", help="include node_modules and .venv"
+    )
     parser.add_argument("--caches", action="store_true", help="include tool caches")
-    parser.add_argument("--build", action="store_true", help="include dist/build/coverage")
+    parser.add_argument(
+        "--build", action="store_true", help="include dist/build/coverage"
+    )
     parser.add_argument("--all", action="store_true", help="deps + caches + build")
     parser.add_argument(
         "--global",
@@ -192,43 +200,65 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="prune pnpm store, clean uv cache and remove browser downloads",
     )
-    parser.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
-    parser.add_argument("--force", action="store_true", help="allow dependency cleanup while the platform runs")
+    parser.add_argument(
+        "--yes", action="store_true", help="skip the confirmation prompt"
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="allow dependency cleanup while the platform runs",
+    )
     options = parser.parse_args(argv)
 
-    if not any((options.deps, options.caches, options.build, options.all, options.global_caches)):
+    if not any(
+        (
+            options.deps,
+            options.caches,
+            options.build,
+            options.all,
+            options.global_caches,
+        )
+    ):
         options.caches = True
         options.build = True
 
     candidates = _collect(options)
     targets = _global_candidates() if options.global_caches else []
-    total = sum(_size(path) for _, path in candidates) + sum(_size(path) for path in targets)
+    total = sum(_size(path) for _, path in candidates) + sum(
+        _size(path) for path in targets
+    )
 
     print(f"repository: {ROOT}")
     print(f"mode: {'apply' if options.apply else 'dry run'}")
-    print("")
+    print()
     for group, path in candidates:
         print(f"  [{group:5}] {_human(_size(path)):>10}  {path.relative_to(ROOT)}")
     for path in targets:
         print(f"  [global] {_human(_size(path)):>9}  {path}")
-    print("")
+    print()
     print(f"total: {_human(total)}")
     print("kept:  data/, .git/, outputs/, .env files")
-    print("")
+    print()
 
     if not options.apply:
         print("nothing deleted; pass --apply to remove the listed paths")
         return 0
 
-    if (options.deps or options.all) and (port := _platform_port()) is not None:
-        if not options.force:
-            raise CleanError(
-                f"platform is running on port {port}; stop it first or pass --force"
-            )
+    if (
+        (options.deps or options.all)
+        and (port := _platform_port()) is not None
+        and not options.force
+    ):
+        raise CleanError(
+            f"platform is running on port {port}; stop it first or pass --force"
+        )
 
-    if (options.deps or options.all or options.global_caches) and not options.yes:
-        if not _confirm("delete dependencies/global caches? type 'yes' to continue: "):
-            raise CleanError("aborted; no changes made")
+    if (
+        (options.deps or options.all or options.global_caches)
+        and not options.yes
+        and not _confirm("delete dependencies/global caches? type 'yes' to continue: ")
+    ):
+        raise CleanError("aborted; no changes made")
 
     removed = 0
     for _, path in candidates:
@@ -251,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             except OSError as error:
                 print(f"failed  {path}: {error}", file=sys.stderr)
 
-    print("")
+    print()
     print(f"reclaimed: {_human(removed)}")
     return 0
 

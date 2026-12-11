@@ -14,5 +14,5 @@ class DocumentBlock:
 class DocumentContent:
     id: str
     filename: str
-    revision: int
+    revision: int | str
     blocks: tuple[DocumentBlock, ...]

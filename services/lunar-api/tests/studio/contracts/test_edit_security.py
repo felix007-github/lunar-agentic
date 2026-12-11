@@ -3,10 +3,10 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from lunar_ai.services.studio.gateway.output import parse_output, parse_scope
 
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.schemas.contracts import validate
-from lunar_api.studio.services.gateway.output import parse_output, parse_scope
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.schemas.studio.contracts import validate
 
 CASES = json.loads((Path(__file__).parents[1] / "fixtures/provider-parity.json").read_text("utf-8"))
 

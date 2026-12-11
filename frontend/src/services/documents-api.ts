@@ -5,6 +5,7 @@ export interface ReviewCase {
   review_case_id: string;
   pdf_file_id: string | null;
   html_file_id: string;
+  html_version: string;
   pdf_filename?: string | null;
   html_filename?: string;
   display_name?: string | null;
@@ -17,12 +18,16 @@ export interface ReviewCaseListItem extends ReviewCase {
   html_filename: string;
 }
 
-export const getTaskDetail = (id: string) => {
-  return serve.get<ReviewCaseListItem>(`/review-cases/${id}`);
+export interface ReviewCaseSnapshot extends ReviewCaseListItem {
+  html: string;
+}
+
+export const getTaskDetail = (id: string, signal?: AbortSignal) => {
+  return serve.get<ReviewCaseSnapshot>(`/review-cases/${id}`, { signal });
 };
 
-export const updateReviewCaseHtml = (id: string, html: string) => {
-  return serve.put<ReviewCaseListItem>(`/review-cases/${id}/html`, { html });
+export const updateReviewCaseHtml = (id: string, html: string, expectedVersion: string, leaseId?: string) => {
+  return serve.put<ReviewCaseSnapshot>(`/review-cases/${id}/html`, { html, expected_version: expectedVersion, lease_id: leaseId });
 };
 
 export const getFileDownloadUrl = (fileId: string) => {

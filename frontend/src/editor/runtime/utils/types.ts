@@ -1,4 +1,9 @@
 export type * from '@mache-hangar/lunar-editor-core/utils/types';
+import type { RichEditorNodeClickDetail } from '@mache-hangar/lunar-editor-core/utils/types';
+
+export type RichEditorTarget = RichEditorNodeClickDetail |
+  ((root: HTMLElement) => HTMLElement | undefined);
+
 export interface RevisionChangeJump {
   id: string;
   page_number: number;

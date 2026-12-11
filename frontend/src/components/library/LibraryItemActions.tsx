@@ -17,6 +17,7 @@ export function LibraryItemActions({ item, onDownload, onReview, onRename, onDel
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLSpanElement>(null);
   const menuId = "library-actions-" + item.id;
+  const reviewLabel = item.canEdit ? "编辑文档" : "人工审核";
   const canRename = item.canRename === true;
   const canDeleteReview = item.canDeleteReview === true;
   const items: MenuProps["items"] = [];
@@ -36,9 +37,9 @@ export function LibraryItemActions({ item, onDownload, onReview, onRename, onDel
     expanded={canManage ? open : undefined} onPress={() => setOpen(true)} />;
 
   return <div className="library-record-actions">
-    <Tooltip title="人工审核" trigger={["hover", "focus"]}>
+    <Tooltip title={reviewLabel} trigger={["hover", "focus"]}>
       <span className="library-action-tooltip">
-        <LibraryActionButton label="人工审核" icon={<FileSearchOutlined />} onPress={onReview} />
+        <LibraryActionButton label={reviewLabel} icon={item.canEdit ? <EditOutlined /> : <FileSearchOutlined />} onPress={onReview} />
       </span>
     </Tooltip>
     <LibraryActionButton label="下载" icon={<DownloadOutlined />} onPress={onDownload} />

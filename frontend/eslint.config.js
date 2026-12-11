@@ -6,10 +6,10 @@ import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  // The migrated Search page retains its existing TypeScript/unit/browser baseline.
+  // The migrated Assistant page retains its existing TypeScript/unit/browser baseline.
   globalIgnores([
     'dist',
-    'src/pages/SearchPage.tsx',
+    'src/pages/AssistantPage.tsx',
     'tests/search/**',
     'tests/browser/search/**',
   ]),

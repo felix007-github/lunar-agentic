@@ -3,10 +3,9 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from lunar_api.auth import SESSION_COOKIE
+from lunar_api.api.auth.http import AuthRoute, read_account_body, require_actor
 from lunar_api.common.blocking import run_blocking
-
-from .http import AuthRoute, read_account_body, require_actor
+from lunar_api.services.auth import SESSION_COOKIE
 
 router = APIRouter(route_class=AuthRoute)
 
@@ -40,7 +39,9 @@ async def create_user(request: Request):
 
 @router.patch("/users/{identifier}")
 async def update_user(identifier: str, request: Request):
-    body = await read_account_body(request, optional=("active", "role", "displayName"))
+    body = await read_account_body(
+        request, optional=("active", "role", "displayName", "documentPermission", "newPassword")
+    )
     user = await run_blocking(
         request.app.state.auth.update_user,
         require_actor(request),

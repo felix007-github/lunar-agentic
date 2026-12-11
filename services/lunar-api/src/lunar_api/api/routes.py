@@ -1,9 +1,10 @@
 from fastapi import APIRouter, FastAPI
 
+from lunar_api.api.citations.routes import router as citations_router
+from lunar_api.api.library.routes import router as library_router
+
 from .. import __version__
 from . import documents, search, studio
-from .citations.routes import router as citations_router
-from .library.routes import router as library_router
 
 router = APIRouter(tags=["platform"])
 

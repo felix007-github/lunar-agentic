@@ -2,7 +2,7 @@
 // the production register/login endpoints in lunar-api-fixture.mjs instead.
 export const componentFixtureUser = Object.freeze({
   id: '00000000000000000000000000000001', username: 'componentfixture',
-  displayName: 'Component fixture', role: 'member', active: true,
+  displayName: 'Component fixture', role: 'member', documentPermission: 'edit', active: true,
   createdAt: '2026-12-10T00:00:00Z',
 });
 

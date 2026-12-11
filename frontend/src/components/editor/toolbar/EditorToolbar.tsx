@@ -65,6 +65,7 @@ type EditorToolbarProps = Readonly<{
   codeToolbarRef?: Ref<HTMLDivElement>;
   modeSwitching: boolean;
   modeDisabled: boolean;
+  readOnly?: boolean;
   formatting: LunarSelectionFormattingState;
   history: LunarHistoryState;
   table: TableState;
@@ -79,6 +80,7 @@ export function EditorToolbar({
   codeToolbarRef,
   modeSwitching,
   modeDisabled,
+  readOnly = false,
   formatting,
   history,
   table,
@@ -88,6 +90,7 @@ export function EditorToolbar({
   onModeChange,
 }: EditorToolbarProps) {
   const [modeRequest, setModeRequest] = useState(0);
+  const editingDisabled = modeDisabled || readOnly;
 
   const changeMode = async (mode: HtmlEditorMode) => {
     if (modeDisabled) return;
@@ -119,7 +122,7 @@ export function EditorToolbar({
                 : undefined;
               const formattingDisabled = Boolean(formattingTag) &&
                 !formatting.available;
-              const disabled = modeDisabled || formattingDisabled || (historyAction === "undo"
+              const disabled = editingDisabled || formattingDisabled || (historyAction === "undo"
                 ? !history.canUndo
                 : historyAction === "redo" && !history.canRedo);
               const buttonClassName = [
@@ -159,7 +162,7 @@ export function EditorToolbar({
             })}
           </div>
         ))}
-        <InsertTableButton state={table} disabled={modeDisabled} onCommand={onTableCommand} />
+        <InsertTableButton state={table} disabled={editingDisabled} onCommand={onTableCommand} />
       </div>
       ) : null}
       {editorMode === "raw" ? (

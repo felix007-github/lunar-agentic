@@ -14,8 +14,8 @@
 | 基础内核 | [`lunar-editor-core/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-core/src) | SourceDocument、SourceMap、基础 Schema、事务编译、版本、历史与扩展契约；不依赖 React/Stencil 或 lunar-agent |
 | 通用 React 层 | [`lunar-editor-react/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-react/src) | RichEditor、CodeEditor、hooks，以及按需启用的公式/表格扩展 |
 | 产品装配 | [`frontend/src/editor`](../../frontend/src/editor) | HtmlEditor/LunarEditor 产品组件、controller、修订、引文、PDF 页码、AI 协议和摘要模板 |
-| 对话与检索 | [`services/orchestrator`](../../services/lunar-api/src/lunar_api/studio/README.md) | Python 服务绑定可信目标，编排模型、检索和聊天生命周期；不拥有编辑器源码 |
-| 持久化 | [`services/core-service`](../../services/lunar-api/src/lunar_api/documents/README.md) | 保存案例、文件、最终 HTML 和聊天记录；不保存当前 PM 编辑状态 |
+| 对话与检索 | [`services/orchestrator`](../../services/lunar-api/docs/studio.md) | Python 服务绑定可信目标，编排模型、检索和聊天生命周期；不拥有编辑器源码 |
+| 持久化 | [`services/core-service`](../../services/lunar-api/docs/documents.md) | 保存案例、文件、最终 HTML 和聊天记录；不保存当前 PM 编辑状态 |
 
 App 的产品 `LunarEditor` 通过共享 hooks 挂载自己的 controller，再调用
 `createLunarAgentEditor()`；它不是共享 `RichEditor` 的重命名。
@@ -2602,4 +2602,4 @@ SSE 中间文字和索引进度只用于展示，不驱动编辑。聊天历史�
 编辑后 HTML 由页面另行保存；接受提案不等于已经持久化文件。
 Embedding/Qdrant 缺失会影响检索；普通手动编辑、源码切换和导出不依赖这些服务。
 完整能力与拒绝边界见 [AI 能力清单](../LUNAR_AI_EDITOR_CAPABILITIES.md)，
-服务配置与错误处理见 [Orchestrator README](../../services/lunar-api/src/lunar_api/studio/README.md)。
+服务配置与错误处理见 [Orchestrator README](../../services/lunar-api/docs/studio.md)。

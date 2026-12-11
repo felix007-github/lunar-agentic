@@ -3,10 +3,12 @@ import Loading from "@/components/common/loading";
 import { InboxOutlined, SyncOutlined, UploadOutlined } from "@ant-design/icons";
 import { Alert, ConfigProvider, Form, Modal, Pagination, Select, Table, Upload } from "antd";
 import type { ThemeConfig, UploadFile, UploadProps } from "antd";
-import { WtNotificationService } from "@mache-hangar/components/react";
+import { notify } from "@/utils/notifications";
 import { UiButton } from "@/components/common/UiButton";
 import { LibraryRenameDialog } from "@/components/library/LibraryRenameDialog";
 import { workspaceSurfaceTheme } from "@/assets/styles/workspace-theme";
+import { canEditDocuments } from "@/auth/types";
+import { useAuth } from "@/auth/useAuth";
 import { tableColumns } from "@/components/tables/document-columns";
 import type { DocumentListRow } from "@/types/documents";
 import type { LibraryDocumentType, LibraryDocumentTypeFilter, LibraryIntakeSourceFilter } from "@/types/library";
@@ -32,12 +34,10 @@ const libraryTheme: ThemeConfig = {
   },
 };
 
-function notifySuccess(message: string) {
-  WtNotificationService.open({ type: "success", message, duration: 3000 });
-}
-
 export default function DocumentLibraryPage() {
   const dispatch = useAppDispatch();
+  const { user } = useAuth();
+  const mayEdit = canEditDocuments(user);
   const lifetime = React.useRef<AbortController | null>(null);
   const uploadInFlight = React.useRef(false);
   const [uploadForm] = Form.useForm<{ documentType: LibraryDocumentType }>();
@@ -71,7 +71,7 @@ export default function DocumentLibraryPage() {
       document_type: documentTypeFilter, intake_source: intakeSourceFilter,
     }));
     return () => { request.abort(); };
-  }, [dispatch, page, size, idFilter, titleFilter, uploaderFilter, documentTypeFilter, intakeSourceFilter, refresh]);
+  }, [dispatch, page, size, idFilter, titleFilter, uploaderFilter, documentTypeFilter, intakeSourceFilter, refresh, mayEdit]);
 
   React.useEffect(() => {
     if (!refreshAfterReview) return;
@@ -104,10 +104,10 @@ export default function DocumentLibraryPage() {
           : await libraryApi.delete(record.id, signal);
         if (signal.aborted) return;
         if (!result.success) {
-          WtNotificationService.error(result.message || "删除失败，请重试。");
+          notify.error(result.message || "删除失败，请重试。");
           throw new Error(result.message || "删除失败。");
         }
-        notifySuccess(review ? "审阅案例已删除，资料库文件保留。" : "资料已删除。");
+        notify.success(review ? "审阅案例已删除，资料库文件保留。" : "资料已删除。");
         if (!review && tabledata.length === 1 && page > 1) setPage(page - 1);
         else setRefresh(value => value + 1);
       },
@@ -131,7 +131,7 @@ export default function DocumentLibraryPage() {
     onUploaderFilter: value => { setUploaderFilter(value); setPage(1); },
     onDocumentTypeFilter: value => { setDocumentTypeFilter(value); setPage(1); },
     onIntakeSourceFilter: value => { setIntakeSourceFilter(value); setPage(1); },
-    onDownload: record => { void downloadLibraryItem(record).catch(failure => WtNotificationService.error(failure instanceof Error ? failure.message : "下载失败，请重试。")); },
+    onDownload: record => { void downloadLibraryItem(record).catch(failure => notify.error(failure instanceof Error ? failure.message : "下载失败，请重试。")); },
     onReview: openReview,
     onRename: record => { if (record.canRename === true) setRenameItem(record); },
     onDelete: record => confirmDelete(record),
@@ -149,7 +149,7 @@ export default function DocumentLibraryPage() {
     if (uploadInFlight.current || !controller || controller.signal.aborted) return;
     const signal = sessionRequestSignal(controller.signal);
     const files = uploadFileList.flatMap(file => file.originFileObj ? [file.originFileObj] : []);
-    if (!files.length) { WtNotificationService.warning("请选择 PDF 或 HTML 文件。"); return; }
+    if (!files.length) { notify.warning("请选择 PDF 或 HTML 文件。"); return; }
     let documentType: LibraryDocumentType;
     try { ({ documentType } = await uploadForm.validateFields()); }
     catch { uploadForm.scrollToField("documentType", { focus: true }); return; }
@@ -160,14 +160,14 @@ export default function DocumentLibraryPage() {
       const result = await libraryApi.upload(files, documentType, signal);
       if (signal.aborted) return;
       if (!result.success || !result.data) {
-        WtNotificationService.error(result.message || "上传失败，请重试。");
+        notify.error(result.message || "上传失败，请重试。");
         return;
       }
       const skipped = result.data.skipped ?? [];
       setWarnings(skipped.map(file => file.filename + "：" + file.reason));
-      if (skipped.length) WtNotificationService.warning(skipped[0].filename + "：" + skipped[0].reason);
+      if (skipped.length) notify.warning(skipped[0].filename + "：" + skipped[0].reason);
       if (result.data.items.length) {
-        notifySuccess("已将 " + result.data.items.length + " 份资料加入 Data Bank。");
+        notify.success("已将 " + result.data.items.length + " 份资料加入 Data Bank。");
         setUploadFileList([]);
         uploadForm.resetFields();
         setIsUploadOpen(false);
@@ -181,7 +181,7 @@ export default function DocumentLibraryPage() {
         } else reload();
       }
     } catch (failure) {
-      if (!signal.aborted) WtNotificationService.error(failure instanceof Error ? failure.message : "上传失败，请重试。");
+      if (!signal.aborted) notify.error(failure instanceof Error ? failure.message : "上传失败，请重试。");
     } finally {
       uploadInFlight.current = false;
       if (!signal.aborted) setUploading(false);
@@ -197,16 +197,13 @@ export default function DocumentLibraryPage() {
       const result = await libraryApi.import(signal);
       if (signal.aborted) return;
       if (!result.success || !result.data) {
-        WtNotificationService.error(result.message || "同步失败，请重试。");
+        notify.error(result.message || "同步失败，请重试。");
         return;
       }
-      setWarnings(result.data.warnings ?? []);
-      const skippedSynthetic = result.data.skippedSynthetic ?? 0;
-      notifySuccess("已同步文档 " + result.data.files + " 份、检索资料 " + result.data.references + " 份。"
-        + (skippedSynthetic > 0 ? "已跳过 " + skippedSynthetic + " 条演示资料。" : ""));
+      notify.success(`已同步 ${result.data.files} 份文档。`);
       reload();
     } catch (failure) {
-      if (!signal.aborted) WtNotificationService.error(failure instanceof Error ? failure.message : "同步失败，请重试。");
+      if (!signal.aborted) notify.error(failure instanceof Error ? failure.message : "同步失败，请重试。");
     } finally {
       if (!signal.aborted) setImporting(false);
     }
@@ -226,7 +223,7 @@ export default function DocumentLibraryPage() {
           <div className="table-area">
             {error && <Alert className="library-feedback" type="error" showIcon message={error} />}
             {warnings.length > 0 && <Alert className="library-feedback" type="warning" showIcon closable onClose={() => setWarnings([])}
-              message="部分资料未能同步或上传" description={<ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>} />}
+              message="部分资料未能上传" description={<ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>} />}
             <p className="library-table-hint">左右滑动表格，查看完整资料和操作。</p>
             <Table<DocumentListRow> rowKey="id" columns={columns} dataSource={tabledata}
               loading={{ spinning: loading, indicator: <Loading /> }}
@@ -257,7 +254,7 @@ export default function DocumentLibraryPage() {
         </Dragger></Form>
       </Modal>
       {renameItem && <LibraryRenameDialog key={renameItem.id} item={renameItem} onClose={closeRename} onRenamed={() => {
-        setRenameItem(undefined); setPage(1); reload(); notifySuccess("资料名称已更新。");
+        setRenameItem(undefined); setPage(1); reload(); notify.success("资料名称已更新。");
       }} />}
     </div>
   </ConfigProvider>;

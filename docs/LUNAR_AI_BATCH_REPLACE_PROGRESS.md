@@ -4,7 +4,7 @@
 
 > 2026-10-31：服务实现已迁至 Python Orchestrator，旧 Node 目录已删除。下方
 > `pnpm` 服务测试及旧页面 E2E 是原阶段证据；当前运行和验证入口见
-> [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
+> [Orchestrator README](../services/lunar-api/docs/studio.md)。
 
 2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
 AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node 测试数字保留
@@ -21,7 +21,7 @@ AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node �
 ## Recovery Entry Points
 
 1. 阅读 `docs/LUNAR_AI_BATCH_REPLACE_RFC.md`。
-2. 检查 `services/lunar-api/src/lunar_api/studio/schemas/contracts/model_output.json`、`services/lunar-api/src/lunar_api/studio/services/gateway/prompts.py` 和 `services/lunar-api/src/lunar_api/studio/services/gateway/operations.py`。
+2. 检查 `services/lunar-ai/src/lunar_ai/schemas/studio/contracts/model_output.json`、`services/lunar-ai/src/lunar_ai/services/studio/gateway/prompts.py` 和 `services/lunar-ai/src/lunar_ai/services/studio/gateway/operations.py`。
 3. 前端入口为 `frontend/src/services/ai-editor/transport.ts`。旧 `ai-editor-e2e.mjs` 仍访问已删除页面，需迁移后再作为浏览器验证。
 4. 运行 `git status --short`，保留工作区中不属于 P5 的已有修改。
 5. 完成定向测试后再运行 core、共享 React、App 编辑集成和 Orchestrator 的受影响回归；后端使用 `uv run --locked pytest -q`。

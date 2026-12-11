@@ -28,10 +28,10 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
       active: pathname === "/files-center",
     },
     {
-      to: "/search",
+      to: "/assistant",
       label: "Assistant",
       icon: "tips",
-      active: pathname === "/search",
+      active: pathname === "/assistant",
     },
   ];
 

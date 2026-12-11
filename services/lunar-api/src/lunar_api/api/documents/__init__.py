@@ -2,8 +2,10 @@
 
 from fastapi import FastAPI
 
-from ...documents import __version__
-from . import chat_messages, files, review_cases
+from lunar_api import __version__
+from lunar_api.api.documents import chat as chat_messages
+from lunar_api.api.documents import files
+from lunar_api.api.documents import reviews as review_cases
 
 
 def health() -> dict[str, str]:

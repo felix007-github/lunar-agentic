@@ -1,9 +1,9 @@
 import type { LibraryItem } from "@/types/library";
 
-export const pairedReviewContentType = "application/vnd.lunar.review";
+export const pairedReviewFileType = "application/vnd.lunar.review";
 
 export function hasReviewableHtml(item: LibraryItem): boolean {
-  return item.contentType === pairedReviewContentType || item.contentType.startsWith("text/html");
+  return item.fileType === pairedReviewFileType || item.fileType.startsWith("text/html");
 }
 
 export function getPrivateReviewCaseId(item: LibraryItem): string | undefined {

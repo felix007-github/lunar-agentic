@@ -4,7 +4,7 @@
 
 后端为 Python / FastAPI / uv 的统一 Lunar API，默认端口 8000；文档 Agent 由同一进程内的
 Studio 模块承载，下文沿用 Orchestrator 表示其编排角色。运行配置见
-[Lunar API README](../services/lunar-api/README.md) 与 [Studio 模块说明](../services/lunar-api/src/lunar_api/studio/README.md)。
+[Lunar API README](../services/lunar-api/README.md) 与 [Studio 模块说明](../services/lunar-api/docs/studio.md)。
 
 本文档是 Lunar AI 编辑器“当前能做什么、不能做什么”的唯一总入口。新增、收窄或删除能力时，必须先更新这里；各 RFC、Progress、组件 README 和 Service README 不再分别维护另一份完整能力清单。
 
@@ -144,12 +144,12 @@ source 身份，复用旧节点的移动通过同一结构事务提交。
 |---|---|---|
 | Editor context | 从当前 SourceDocument/SourceMap 构建选区、候选与检索目录 | [`context-builder.ts`](../frontend/src/editor/plugins/ai/context-builder.ts) |
 | App frontend protocol | wire types、JSON Schema 与不可信 proposal validator | [`protocol.ts`](../frontend/src/editor/plugins/ai/protocol.ts)、[`proposal-validator.ts`](../frontend/src/editor/plugins/ai/proposal-validator.ts) |
-| Orchestrator protocol | 公共 JSON Schema 的打包副本与 Python 关系边界 | [`contracts/`](../services/lunar-api/src/lunar_api/studio/schemas/contracts)、[`contracts.py`](../services/lunar-api/src/lunar_api/studio/schemas/contracts.py) |
-| Model semantics | 允许模型表达的固定语义输出与 prompt | [`model_output.json`](../services/lunar-api/src/lunar_api/studio/schemas/contracts/model_output.json)、[`prompts.py`](../services/lunar-api/src/lunar_api/studio/services/gateway/prompts.py)、[`prompts.json`](../services/lunar-api/src/lunar_api/studio/services/gateway/prompts.json) |
-| Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`provider.py`](../services/lunar-api/src/lunar_api/studio/services/gateway/provider.py)、[`operations.py`](../services/lunar-api/src/lunar_api/studio/services/gateway/operations.py) |
+| AI protocol | 公共 JSON Schema 的打包副本与 Python 关系边界 | [`contracts/`](../services/lunar-ai/src/lunar_ai/schemas/studio/contracts)、[`contracts.py`](../services/lunar-ai/src/lunar_ai/schemas/studio/contracts.py) |
+| Model semantics | 允许模型表达的固定语义输出与 prompt | [`model_output.json`](../services/lunar-ai/src/lunar_ai/schemas/studio/contracts/model_output.json)、[`prompts.py`](../services/lunar-ai/src/lunar_ai/services/studio/gateway/prompts.py)、[`prompts.json`](../services/lunar-ai/src/lunar_ai/services/studio/gateway/prompts.json) |
+| Trusted resolution | 将 candidate/selection 绑定为服务端可信 proposal | [`provider.py`](../services/lunar-ai/src/lunar_ai/services/studio/gateway/provider.py)、[`operations.py`](../services/lunar-ai/src/lunar_ai/services/studio/gateway/operations.py) |
 | App orchestration | operation 权限、检索/聊天请求、SSE 过程和二阶段字面定位 | [`transport.ts`](../frontend/src/services/ai-editor/transport.ts)、[`Assistant.tsx`](../frontend/src/components/assistant/Assistant.tsx) |
-| Chat lifecycle | 历史、轮次、结果持久化与 SSE 取消 | [`chat/service.py`](../services/lunar-api/src/lunar_api/studio/services/chat/service.py)、[`chat/workflow.py`](../services/lunar-api/src/lunar_api/studio/services/chat/workflow.py)、[`streams.py`](../services/lunar-api/src/lunar_api/api/studio/streams.py) |
-| Hybrid retrieval | 向量缓存、BM25+、RRF 与版本化发布 | [`retrieval.py`](../services/lunar-api/src/lunar_api/studio/services/retrieval.py)、[`embeddings.py`](../services/lunar-api/src/lunar_api/studio/infrastructure/embeddings.py) |
+| Chat lifecycle | 历史、轮次、结果持久化与 SSE 取消 | [`studio/chat.py`](../services/lunar-api/src/lunar_api/services/studio/chat.py)、[`studio/chat_workflow.py`](../services/lunar-api/src/lunar_api/services/studio/chat_workflow.py)、[`api/studio/streams.py`](../services/lunar-api/src/lunar_api/api/studio/streams.py) |
+| Hybrid retrieval | 向量缓存、BM25+、RRF 与版本化发布 | [`retrieval.py`](../services/lunar-ai/src/lunar_ai/services/studio/retrieval.py)、[`embeddings.py`](../services/lunar-ai/src/lunar_ai/integrations/studio/embeddings.py) |
 | Editor compilation | 最终复验、PM/Source transaction、Preview/Accept/Undo | [`proposal-compiler.ts`](../frontend/src/editor/plugins/ai/proposal-compiler.ts)、[`preview.ts`](../frontend/src/editor/plugins/ai/preview.ts) |
 | Shared inline formatting | AI 与页面顶部工具栏共用安全标签变换；手动命令解析选区、维护激活态并编译为单一历史事件 | [`inline-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/formatting/inline-formatting.ts)、[`selection-formatting.ts`](https://github.com/felix007-github/web-components/blob/main/packages/lunar-editor-core/src/selection/selection-formatting.ts) |
 | Cross-runtime contract | 公共 JSON Schema 唯一维护源、manifest 与前后端共用 request/proposal fixtures | [`contracts/lunar-ai-edit-v1`](../contracts/lunar-ai-edit-v1/README.md) |
@@ -161,7 +161,7 @@ source 身份，复用旧节点的移动通过同一结构事务提交。
 | 本文档 | 当前能力、限制、安全边界、入口和变更清单 | 是 |
 | [编辑器 AI 协议 README](../frontend/src/editor/plugins/ai/README.md) | 前端 wire 结构、validator、compiler 与 preview 实现细节 | 否；能力状态链接本文档 |
 | [跨运行时契约 README](../contracts/lunar-ai-edit-v1/README.md) | manifest、fixtures 与兼容性维护规则 | 否 |
-| [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
+| [Orchestrator README](../services/lunar-api/docs/studio.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
 | `docs/LUNAR_AI_*_RFC.md` | 某一能力切片的设计决策和非目标 | 否；属于设计记录 |
 | `docs/LUNAR_AI_*_PROGRESS.md` | 某一阶段的任务、历史测试证据和当时风险 | 否；属于进度快照 |
 
@@ -172,7 +172,7 @@ RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖�
 每次新增或改变 AI 编辑能力，必须在同一变更中完成：
 
 1. 更新本文档中的用户能力、operation、selection 权限和不支持边界。
-2. 更新 `contracts/lunar-ai-edit-v1/contract.json`、`schemas/` 与共享 fixtures，并运行 `uv run --locked --directory services/lunar-api python scripts/sync_public_contracts.py` 同步 Python 发布副本；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
+2. 更新 `contracts/lunar-ai-edit-v1/contract.json`、`schemas/` 与共享 fixtures，并从仓库根目录运行 `uv run --locked scripts/sync_public_contracts.py` 同步 Python 发布副本；若只新增内部模型语义，也要明确说明为何不新增 wire operation。
 3. 同步前端 TypeScript protocol/JSON Schema/validator 与 Orchestrator JSON Schema、Python 关系校验。
 4. 同步模型 output schema、prompt、可信 provider resolution 和前端 `allowedOperations`。
 5. 补齐 Editor compiler/preview/Undo、Service provider/protocol、App transport 的测试。

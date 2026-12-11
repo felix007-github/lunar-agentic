@@ -15,6 +15,7 @@ export const htmlEvents = [
   'selectionMenuAction',
   'editorNodeClick',
   'sourceStateChange',
+  'contentSnapshotChange',
   'sourceExportError',
   'sourceCheckpointChange',
   'aiEditPreviewChange',
@@ -29,6 +30,7 @@ export type HtmlEditorApi = Pick<
   | 'undo'
   | 'redo'
   | 'getHtml'
+  | 'getHtmlSnapshot'
   | 'getRemainingChangeCount'
   | 'focusFirstRemainingChange'
   | 'revealTarget'
@@ -67,6 +69,7 @@ export type HtmlEditorProps = Partial<
   Handlers<HtmlEditorController, (typeof htmlEvents)[number]> & {
     className?: string;
     content: string;
+    readOnly?: boolean;
     codeToolbarContainer?: HTMLElement | null;
   };
 export const lunarEvents = [

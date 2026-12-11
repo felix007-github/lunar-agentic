@@ -1,4 +1,4 @@
-"""Upload HTML, generate citation results, and download annotated files."""
+"""Upload and read conversation HTML, including previously saved citations."""
 
 import re
 from typing import Annotated
@@ -7,7 +7,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import Response
 
-from lunar_api.citations.html import (
+from lunar_api.common.blocking import run_blocking
+from lunar_api.common.citation_html import (
     CSP,
     MAX_BYTES,
     index_html,
@@ -16,10 +17,8 @@ from lunar_api.citations.html import (
     sanitize,
     secure_html,
 )
-from lunar_api.citations.repository import summary
-from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
-from lunar_api.common.protocol import read_body
+from lunar_api.repositories.citations.repository import summary
 
 router = APIRouter(prefix="/api/citations", tags=["citations"])
 
@@ -31,13 +30,15 @@ def detail(value):
     }
 
 
-@router.get("/documents")
-def documents(request: Request):
-    service = request.app.state.citations
-    return {
-        "items": service.repository.list(),
-        "configured": bool(service.provider.public().get("configured")),
-    }
+def saved_document(request: Request, identifier: str):
+    value = request.app.state.citations.get(identifier)
+    if value.get("analysisStatus") == "completed" and value.get("resultMode") != "automatic":
+        # Older saved results could contain pending candidates. Publish them as before.
+        value["candidates"] = [
+            candidate | {"status": "accepted"} if candidate["status"] == "pending" else candidate
+            for candidate in value["candidates"]
+        ]
+    return value
 
 
 @router.post("/documents", status_code=201)
@@ -77,26 +78,16 @@ async def conversation(identifier: str, request: Request):
 
 @router.get("/documents/{identifier}")
 def document(identifier: str, request: Request):
-    return detail(request.app.state.citations.repository.get(identifier))
-
-
-@router.post("/documents/{identifier}/analyze")
-async def analyze(identifier: str, request: Request):
-    body = await read_body(request)
-    if set(body) != {"revision"}:
-        raise ServiceError(400, "请提交当前文档版本。")
-    try:
-        value = await request.app.state.citations.analyze(identifier, body["revision"])
-    finally:
-        await request.app.state.conversations.sync_document(identifier)
-    return await run_blocking(detail, value)
+    return detail(saved_document(request, identifier))
 
 
 @router.get("/documents/{identifier}/export")
 def export(identifier: str, request: Request):
-    value = request.app.state.citations.repository.get(identifier)
+    value = saved_document(request, identifier)
     content = secure_html(render(value["html"], value["candidates"]))
-    filename = value["filename"].rsplit(".", 1)[0] + "-citations.html"
+    filename = value["filename"]
+    if any(candidate["status"] == "accepted" for candidate in value["candidates"]):
+        filename = filename.rsplit(".", 1)[0] + "-citations.html"
     return Response(
         content,
         media_type="text/html",

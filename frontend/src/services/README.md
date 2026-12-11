@@ -1,6 +1,6 @@
 # 前端服务访问与请求编排
 
-`services/` 集中公开 API 地址、HTTP/SSE 传输和请求编排。React 页面与组件通过这些边界访问统一 Lunar API；浏览器不直接连接模型 Gateway 或 MCP Tools。
+`services/` 集中公开 API 地址、HTTP/SSE 传输和请求编排。React 页面与组件通过这些边界访问统一 Lunar API；浏览器不直接连接 AI 服务或模型 Gateway。
 
 | 入口 | 职责 |
 | --- | --- |
@@ -10,12 +10,12 @@
 | `library-api.ts` | Data Bank 共享列表、上传、导入、改名、删除及下载 |
 | `documents-api.ts` | 私有审阅案例详情、HTML 保存和文件下载地址 |
 | `chat-history-api.ts` | 文档聊天历史访问 |
-| `operations-api.ts` | 搜索的请求与错误处理 |
-| `search-api.ts`、`search-stream.mjs` | 搜索请求与流事件 |
-| `citations-api.ts` | 通过 `/api/citations` 上传 HTML、显式识别引用、读取自动标注结果与导出 |
+| `operations-api.ts` | Assistant 的请求与错误处理 |
+| `search-api.ts`、`search-stream.mjs` | Assistant 会话、资料问答请求与流事件 |
+| `citations-api.ts` | 通过 `/api/citations` 上传和预览会话 HTML 附件，兼容已有文件链接和导出 |
 | `ai-editor/` | 编辑请求、检索、响应校验、上下文与分块摘要请求编排 |
 
-默认 API 基址为 `/api`：文件与案例使用原路径，文档 AI 使用 `/api/ai-editor`，搜索使用 `/api/legal`。开发代理与端口配置见[前端开发](../../../docs/development/frontend.md)。
+默认 API 基址为 `/api`。文档 AI 使用 `/api/ai-editor`，Assistant 会话和问答使用 `/api/legal`。开发代理与端口配置见[前端开发](../../../docs/development/frontend.md)。
 
 账号接口由 [`auth/auth-api.ts`](../auth/auth-api.ts) 封装，登录生命周期由 [`AuthProvider`](../auth/README.md) 管理。业务 Fetch 请求携带 Cookie、禁用响应缓存并合并调用方与会话级 AbortSignal；共享 Axios 使用 `withCredentials` 和同一个会话版本。身份变化会取消旧请求，迟到的成功响应不能进入当前会话；旧版本的 Axios 401 也不能使新账号退出。当前会话的业务 401 通知登录边界，403 则作为权限错误处理，不自动退出。
 
@@ -25,4 +25,4 @@
 
 AI 请求编排通过类型化编辑器接口获取上下文和展示提案，接受操作仍由编辑器完成版本、目标与权限校验后执行。服务层不绕过这些校验，也不把模型输出直接作为可执行编辑操作。
 
-目录边界见 [src](../README.md)。业务背景见 [Studio 集成](../../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [法律搜索和附件问答](../../../services/lunar-api/src/lunar_api/search/README.md)，后端配置和数据位置见 [Lunar API](../../../services/lunar-api/README.md)。
+目录边界见 [src](../README.md)。业务背景见 [Studio 集成](../../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [Assistant 资料检索与问答](../../../services/lunar-api/docs/search.md)，后端配置和数据位置见 [Lunar API](../../../services/lunar-api/README.md)。

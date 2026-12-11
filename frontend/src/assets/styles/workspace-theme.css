@@ -1,5 +1,5 @@
 /* Shared WT tokens; each workspace keeps its own layout and button heights. */
-.search-page,
+.assistant-page,
 .files-center-container,
 .library-upload-modal,
 .document-page {
@@ -32,7 +32,7 @@
 /* Share the glass material without sharing header layout or stacking. */
 .workspace-header,
 .app-sidebar,
-.search-page > .sidebar,
+.assistant-page > .sidebar,
 .document-page__editor > .document-editor-toolbar {
   background: #faf9f5;
 }
@@ -40,7 +40,7 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .workspace-header,
   .app-sidebar,
-  .search-page > .sidebar,
+  .assistant-page > .sidebar,
   .document-page__editor > .document-editor-toolbar {
     background: var(--workspace-glass-background, rgb(255 255 255 / 8%));
     -webkit-backdrop-filter: blur(10px);

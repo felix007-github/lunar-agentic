@@ -2,16 +2,14 @@ from contextlib import closing
 import asyncio
 import threading
 import time
-import unittest
+import json
 from uuid import uuid4
 
 from tests.database import Repository
-from tests.search import test_agent as fixtures
+from tests.search.fixtures import AssistantChatTestCase
 
 
-class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = fixtures.BusinessTests.asyncSetUp
-    asyncTearDown = fixtures.BusinessTests.asyncTearDown
+class ConversationManagementTests(AssistantChatTestCase):
 
     async def create(self):
         return (await self.client.post('/api/legal/conversations', json={})).json()['id']
@@ -62,10 +60,9 @@ class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([chat['id'] for chat in Repository(self.repository.path).conversations()], [other])
         self.assertEqual((await self.client.get('/api/legal/conversations/' + cid)).status_code, 404)
         self.assertEqual((await self.client.get('/api/legal/chat/requests/' + rid)).status_code, 404)
-        self.assertEqual((await self.client.get('/api/legal/searches/' + rid)).status_code, 404)
         with closing(self.repository.connect()) as db:
-            for table in ('chat_turns', 'chat_runs'):
-                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table} WHERE conversation_id=?', (cid,)).fetchone()[0], 0)
+            self.assertIsNone(db.execute("SELECT id FROM chat_turns WHERE conversation_id=?", (cid,)).fetchone())
+            self.assertIsNone(db.execute("SELECT id FROM executions WHERE id=?", (rid,)).fetchone())
         self.assertEqual(len(self.provider.calls), calls)
 
     async def test_unfinished_reply_cannot_be_deleted_but_failed_reply_can(self):
@@ -189,7 +186,7 @@ class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repository.execution(rid)['kind'], 'reply')
         self.assertFalse(self.app.state.search.locks.locked(cid))
 
-    async def test_parallel_searches_keep_their_conversation_scope_separate(self):
+    async def test_parallel_replies_keep_their_conversation_context_separate(self):
         first, second = await self.create(), await self.create()
         two_started, release = asyncio.Event(), asyncio.Event()
         original, started = self.provider.complete, 0
@@ -212,47 +209,12 @@ class ConversationManagementTests(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             responses = await asyncio.wait_for(asyncio.gather(*pending), 20)
-        for response, cid, jurisdiction in zip(responses, (first, second), ('纽约州', '加州')):
+        for response, cid, location in zip(responses, (first, second), ('纽约州', '加州'), strict=True):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['conversation']['id'], cid)
-            self.assertEqual(response.json()['result']['task']['jurisdiction'], jurisdiction)
+            question = response.json()["conversation"]["messages"][0]["content"]
+            self.assertIn(location, question)
+            model_input = json.loads(response.json()["result"]["trace"][0]["input"]["messages"][-1]["content"])
+            self.assertEqual(model_input["message"], question)
+            self.assertEqual(model_input["history"], [])
             self.assertEqual(len(self.repository.conversation(cid)['messages']), 2)
-
-    async def test_cancelling_resume_during_claim_restores_interrupted_state(self):
-        from unittest.mock import patch
-        from tests.search import test_run_storage as storage
-        from lunar_api.search.services.agent import SearchAgent
-        from lunar_api.search.services.chat import ChatAgent
-
-        cid, rid, snapshot = storage.RunStorageTests.prepare(self)
-        self.repository.interrupt_run(rid, '暂停的执行')
-        claimed, release = threading.Event(), threading.Event()
-        original = self.repository.claim_run
-
-        def paused(*args):
-            result = original(*args)
-            claimed.set()
-            assert release.wait(3)
-            return result
-
-        self.repository.claim_run = paused
-        worker = ChatAgent(SearchAgent(), self.repository, self.provider, lambda: snapshot['model'],
-                           snapshot['suiteVersion'], snapshot['runtimeVersion'])
-
-        async def resumable(_identifier):
-            return {'resumable': True}
-
-        worker.recovery.status = resumable
-        with patch('lunar_api.search.services.chat.GRAPH_VERSION', snapshot['graphVersion']):
-            pending = asyncio.create_task(worker.resume(rid))
-            try:
-                self.assertTrue(await asyncio.to_thread(claimed.wait, 3))
-                pending.cancel()
-                await asyncio.sleep(0)
-            finally:
-                release.set()
-                with self.assertRaises(asyncio.CancelledError):
-                    await pending
-        self.assertEqual(self.repository.run(rid)['status'], 'interrupted')
-        self.assertEqual(self.repository.conversation(cid)['messages'][-1]['status'], 'interrupted')
-        self.assertEqual(self.provider.calls, [])

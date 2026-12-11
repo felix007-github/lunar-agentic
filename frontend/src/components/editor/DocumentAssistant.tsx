@@ -3,7 +3,6 @@ import {
   type AssistantProps,
   type AssistantTool,
 } from "@/components/assistant";
-import { reviewCaseChatHistory } from "@/services/chat-history-api";
 import type { HtmlEditorElement } from "@/components/editor/HtmlEditor";
 import { RobotOutlined, UploadOutlined } from "@ant-design/icons";
 import { useMemo, useRef, type RefObject } from "react";
@@ -16,6 +15,7 @@ type DocumentAssistantProps = Readonly<{
   documentId: string;
   editorMode: AssistantProps["editorMode"];
   editorRef: RefObject<HtmlEditorElement | null>;
+  historyStore?: AssistantProps["historyStore"];
   onAccepted: NonNullable<AssistantProps["onAccepted"]>;
   onDismissSelectionContext: () => void;
   onPreviewChange: AssistantProps["onPreviewChange"];
@@ -32,6 +32,7 @@ export function DocumentAssistant({
   documentId,
   editorMode,
   editorRef,
+  historyStore,
   onAccepted,
   onDismissSelectionContext,
   onPreviewChange,
@@ -89,7 +90,7 @@ export function DocumentAssistant({
         }
         className="document-assistant"
         documentId={documentId}
-        historyStore={reviewCaseChatHistory}
+        historyStore={historyStore}
         editorMode={editorMode}
         editorRef={editorRef}
         preview={preview}

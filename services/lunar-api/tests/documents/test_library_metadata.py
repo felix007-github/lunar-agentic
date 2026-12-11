@@ -33,10 +33,8 @@ def files(store):
 
 
 def save(store, name, content, provenance=None, *, retain=True):
-    content_type = "application/pdf" if name.endswith(".pdf") else "text/html"
-    return store.save_file(name, content_type, content, retain=retain, library_metadata=provenance)[
-        0
-    ]
+    file_type = "application/pdf" if name.endswith(".pdf") else "text/html"
+    return store.save_file(name, file_type, content, retain=retain, library_metadata=provenance)[0]
 
 
 def test_duplicate_file_upload_preserves_the_first_pin_metadata_and_added_time(tmp_path):
@@ -109,15 +107,19 @@ def test_saved_html_inherits_its_case_metadata_instead_of_the_shared_files_metad
     pdf = save(store, "source.pdf", PDF, FIRST)
     original = save(store, "source.html", HTML, FIRST)
     case = store.create_review_case(pdf["id"], original["id"], library_metadata=SECOND)
-    edited = store.update_review_case_html(case["id"], "<p>Derived for Bob's case</p>")
+    edited = store.update_review_case_html(
+        case["id"],
+        "<p>Derived for Bob's case</p>",
+        expected_version=store.get_review_case(case["id"])["html_version"],
+    )
     assert edited["html_file_id"] != original["id"]
     assert metadata(edited) == SECOND
     rows = files(store)
     assert metadata(rows[edited["html_file_id"]]) == SECOND
-    assert metadata(rows[original["id"]]) == FIRST
+    assert original["id"] not in rows
     assert metadata(rows[pdf["id"]]) == FIRST
     assert rows[edited["html_file_id"]]["retained"] is True
-    assert store.file_path(original["id"]).read_bytes() == HTML
+    assert not (store.files_dir / original["id"]).exists()
 
 
 def test_edit_to_an_existing_html_hash_keeps_both_file_and_case_provenance(tmp_path):
@@ -126,11 +128,15 @@ def test_edit_to_an_existing_html_hash_keeps_both_file_and_case_provenance(tmp_p
     pdf = save(store, "source.pdf", PDF, SECOND)
     initial = save(store, "source.html", b"<p>Before editing</p>", SECOND)
     case = store.create_review_case(pdf["id"], initial["id"], library_metadata=SECOND)
-    updated = store.update_review_case_html(case["id"], HTML.decode())
+    updated = store.update_review_case_html(
+        case["id"],
+        HTML.decode(),
+        expected_version=store.get_review_case(case["id"])["html_version"],
+    )
     assert updated["html_file_id"] == existing["id"]
     assert metadata(updated) == SECOND
     assert metadata(files(store)[existing["id"]]) == FIRST
-    assert metadata(files(store)[initial["id"]]) == SECOND
+    assert initial["id"] not in files(store)
     store.delete_review_case(case["id"], retain_files=True)
     assert metadata(files(store)[existing["id"]]) == FIRST
     assert store.file_path(existing["id"]).read_bytes() == HTML
@@ -186,7 +192,11 @@ def test_sync_marks_only_review_groups_whose_files_first_entered_together(tmp_pa
     assert store.get_review_case(synced_case["id"])["intake_source"] == "existing_sync"
     assert store.get_review_case(legacy_case["id"])["intake_source"] is None
     assert store.get_review_case(mixed_case["id"])["intake_source"] is None
-    updated = store.update_review_case_html(synced_case["id"], "<p>Synced version edited</p>")
+    updated = store.update_review_case_html(
+        synced_case["id"],
+        "<p>Synced version edited</p>",
+        expected_version=store.get_review_case(synced_case["id"])["html_version"],
+    )
     assert files(store)[updated["html_file_id"]]["intake_source"] == "existing_sync"
     assert files(store)[legacy_pdf["id"]]["intake_source"] is None
 

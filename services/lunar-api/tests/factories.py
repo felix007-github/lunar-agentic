@@ -15,7 +15,7 @@ def create_app(settings: Settings, *, overrides: dict | None = None) -> FastAPI:
 
 
 def documents_app(data_dir, *, database=None):
-    from lunar_api.documents.app import create_app as factory
+    from tests.applications.documents import create_app as factory
 
     database = database or database_for(data_dir)
     database.bind_file_root(data_dir)
@@ -23,7 +23,7 @@ def documents_app(data_dir, *, database=None):
 
 
 def studio_app(settings, *args, database=None, **kwargs):
-    from lunar_api.studio.app import create_app as factory
+    from tests.applications.studio import create_app as factory
 
     settings = isolate_settings_directory(settings)
     return factory(settings, *args, database=database or database_for(settings.data_dir), **kwargs)

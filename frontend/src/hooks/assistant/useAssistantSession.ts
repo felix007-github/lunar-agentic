@@ -242,7 +242,8 @@ export function useAssistantSession({
         const bindRun = (runId: string) => {
           const turn = activeTurnRef.current;
           if (turn?.id !== turnId) return;
-          if (turn.runId && turn.runId !== runId) {
+          // Standalone model requests each have a run ID. Persisted turns share one.
+          if (historyStore && turn.runId && turn.runId !== runId) {
             controller.abort();
             throw new Error("执行记录与当前对话轮次不一致，未应用修改。");
           }

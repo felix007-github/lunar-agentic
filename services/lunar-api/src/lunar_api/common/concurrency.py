@@ -57,7 +57,21 @@ class LimitedProvider:
         self.provider, self.capacity = provider, capacity
 
     def __getattr__(self, name):
-        return getattr(self.provider, name)
+        value = getattr(self.provider, name)
+        if name == "bind_ai":
+
+            async def bind(*args, **kwargs):
+                return LimitedProvider(await value(*args, **kwargs), self.capacity)
+
+            return bind
+        if name == "capability":
+
+            async def limited(*args, **kwargs):
+                async with self.capacity:
+                    return await value(*args, **kwargs)
+
+            return limited
+        return value
 
     async def complete(self, messages):
         async with self.capacity:

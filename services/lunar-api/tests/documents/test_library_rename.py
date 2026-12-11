@@ -15,10 +15,8 @@ SECOND = {"uploader_id": "b" * 32, "uploader_name": "Bob", "document_type": "rep
 
 
 def save(store, name, content, *, retain=True, provenance=FIRST):
-    content_type = "application/pdf" if name.endswith(".pdf") else "text/html"
-    return store.save_file(name, content_type, content, retain=retain, library_metadata=provenance)[
-        0
-    ]
+    file_type = "application/pdf" if name.endswith(".pdf") else "text/html"
+    return store.save_file(name, file_type, content, retain=retain, library_metadata=provenance)[0]
 
 
 def files(store):
@@ -34,7 +32,11 @@ def pin(store, identifier):
 
 
 def without_name(row):
-    return {key: value for key, value in row.items() if key != "display_name"}
+    return {
+        key: value
+        for key, value in row.items()
+        if key not in {"display_name", "last_modified_at", "last_modified_by"}
+    }
 
 
 def test_standalone_rename_persists_without_changing_provenance_bytes_or_timestamps(tmp_path):
@@ -44,14 +46,14 @@ def test_standalone_rename_persists_without_changing_provenance_bytes_or_timesta
     store.rename_library_file(original["id"], "法规摘要.html")
     assert pin(store, original["id"])["display_name"] == "法规摘要.html"
     assert without_name(pin(store, original["id"])) == without_name(before_pin)
-    assert store.get_file(original["id"]) == before_file
+    assert without_name(store.get_file(original["id"])) == without_name(before_file)
     assert store.file_path(original["id"]).read_bytes() == HTML
     duplicate = save(store, "another-name.html", HTML, provenance=SECOND)
     assert duplicate["id"] == original["id"]
     reopened = Store(tmp_path, database=store.database)
     assert files(reopened)[original["id"]]["display_name"] == "法规摘要.html"
     assert without_name(pin(reopened, original["id"])) == without_name(before_pin)
-    assert reopened.get_file(original["id"]) == before_file
+    assert without_name(reopened.get_file(original["id"])) == without_name(before_file)
 
 
 def test_renaming_an_unpinned_standalone_retains_it_without_claiming_its_upload_metadata(tmp_path):
@@ -156,16 +158,20 @@ def test_saved_html_and_review_deletion_do_not_copy_the_group_name_to_files(tmp_
     store.rename_library_file(original["id"], "独立底稿.html")
     case = store.create_review_case(pdf["id"], original["id"], library_metadata=FIRST)
     store.rename_review_case(case["id"], "组名只属于案例")
-    updated = store.update_review_case_html(case["id"], "<p>A new saved version</p>")
+    updated = store.update_review_case_html(
+        case["id"],
+        "<p>A new saved version</p>",
+        expected_version=store.get_review_case(case["id"])["html_version"],
+    )
     assert updated["display_name"] == "组名只属于案例"
     assert updated["html_file_id"] != original["id"]
-    assert files(store)[original["id"]]["display_name"] == "独立底稿.html"
+    assert original["id"] not in files(store)
     assert files(store)[updated["html_file_id"]]["display_name"] is None
     store.delete_review_case(case["id"], retain_files=True)
     rows = files(store)
     assert rows[pdf["id"]]["display_name"] is None
     assert rows[updated["html_file_id"]]["display_name"] is None
-    assert rows[original["id"]]["display_name"] == "独立底稿.html"
+    assert original["id"] not in rows
     assert all(row["review_case_id"] is None for row in rows.values())
     assert all({key: row[key] for key in FIRST} == FIRST for row in rows.values())
 
@@ -189,7 +195,11 @@ def test_edit_to_a_previously_named_html_keeps_its_name_and_the_groups_independe
     initial = save(store, "source.html", b"<p>Before replacement</p>", provenance=SECOND)
     case = store.create_review_case(pdf["id"], initial["id"], library_metadata=SECOND)
     store.rename_review_case(case["id"], "另一份独立资料")
-    updated = store.update_review_case_html(case["id"], HTML.decode())
+    updated = store.update_review_case_html(
+        case["id"],
+        HTML.decode(),
+        expected_version=store.get_review_case(case["id"])["html_version"],
+    )
     assert updated["html_file_id"] == existing["id"]
     assert updated["display_name"] == "另一份独立资料"
     assert files(store)[existing["id"]]["display_name"] == "已命名的底稿.html"

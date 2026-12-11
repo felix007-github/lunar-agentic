@@ -2,7 +2,7 @@
 
 from fastapi import FastAPI
 
-from .routes import router
+from lunar_api.api.search.routes import router
 
 
 def register_routes(app: FastAPI) -> None:

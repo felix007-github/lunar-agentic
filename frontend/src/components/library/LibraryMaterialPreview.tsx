@@ -1,12 +1,13 @@
 import { Empty } from "antd";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { CitationPreview } from "@/components/citations/CitationPreview";
 import { UiButton } from "@/components/common/UiButton";
-import { WtNotificationService } from "@mache-hangar/components/react";
+import { notify } from "@/utils/notifications";
 import { AssistantPanel } from "@/components/assistant";
 import { EditorHeader } from "@/components/editor/EditorHeader";
 import { EditorWorkspaceLayout } from "@/layouts/EditorWorkspaceLayout";
 import { useAssistantPanelResize } from "@/hooks/editor/useAssistantPanelResize";
+import type { ContractCitation } from "@/models/contract-citation";
 import { hasReviewableHtml } from "@/models/library-review";
 import { downloadLibraryItem, libraryApi } from "@/services/library-api";
 import type { LibraryItemContent } from "@/types/library";
@@ -18,12 +19,26 @@ const noop = () => undefined;
 export function LibraryMaterialPreview({
   detail: { item, content },
   onClose,
-}: Readonly<{ detail: LibraryItemContent; onClose: () => void }>) {
+  editPresence,
+  contractCitation,
+}: Readonly<{
+  detail: LibraryItemContent;
+  onClose: () => void;
+  editPresence?: ReactNode;
+  contractCitation?: ContractCitation;
+}>) {
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const { isResizing, layoutStyle, resizerProps } = useAssistantPanelResize({ layoutRef, editorColumnRef });
-  const isPdf = item.contentType === "application/pdf";
-  const pdf = isPdf ? item : item.files?.find(file => file.contentType === "application/pdf");
+  const isPdf = item.fileType === "application/pdf";
+  const hasHtml = hasReviewableHtml(item);
+  const sharedPermissionMessage = item.intakeSource === "manual_upload"
+    ? "这份文档由其他用户上传，您暂无修改权限。"
+    : "这份文档来自其他用户的工作区，您暂无修改权限。";
+  const assistantMessage = hasHtml && !item.canEdit
+    ? item.canOpenPrivateWorkspace ? "您的账号暂无文档修改权限。" : sharedPermissionMessage
+    : "当前资料为只读原文，暂不支持 AI 编辑。";
+  const pdf = isPdf ? item : item.files?.find(file => file.fileType === "application/pdf");
   const title = item.title || item.filename || "人工审核";
   const source = item.sources?.find(entry => entry.sourceId === item.sourceId) ?? item.sources?.[0];
 
@@ -37,18 +52,19 @@ export function LibraryMaterialPreview({
     isAssistantResizing={isResizing}
     resizerProps={resizerProps}
     workspaceHeader={<EditorHeader title={title} canSave={false} saving={false}
+      editPresence={editPresence}
       pdfUrl={pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined}
       onClose={onClose} onSave={noop}
       actions={<UiButton plain onPress={() => {
-          void downloadLibraryItem(item).catch(failure => WtNotificationService.error(failure instanceof Error ? failure.message : "下载失败，请重试。"));
+          void downloadLibraryItem(item).catch(failure => notify.error(failure instanceof Error ? failure.message : "下载失败，请重试。"));
         }}>下载资料</UiButton>} />}
     assistant={<AssistantPanel ariaLabel="AI document assistant" className="document-assistant"
-      chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前资料为只读原文，暂不支持 AI 编辑。" />} />}
+      chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={assistantMessage} />} />}
     editor={<section ref={editorColumnRef} className="document-page__editor library-material-review" aria-label="资料原文（只读）">
       <div className="library-material-review__content">
         {isPdf ? null
           : !content?.trim() ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该资料暂无正文" />
-          : hasReviewableHtml(item) ? <CitationPreview html={content} onSelect={noop} />
+          : hasHtml ? <CitationPreview html={content} onSelect={noop} contractCitation={contractCitation} />
           : <pre className="library-material-review__text">{content}</pre>}
         {source && <section className="library-material-review__source" aria-label="资料来源">
           <h2>来源信息</h2>

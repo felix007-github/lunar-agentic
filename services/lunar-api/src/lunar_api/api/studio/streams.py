@@ -4,8 +4,8 @@ from collections.abc import Awaitable, Callable
 import anyio
 from fastapi.responses import StreamingResponse
 
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.core.text import json_text
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.common.studio.text import json_text
 
 
 def event_frame(event, payload):

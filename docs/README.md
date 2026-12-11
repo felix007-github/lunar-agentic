@@ -8,16 +8,16 @@
 | --- | --- |
 | 仓库、安装、应用入口 | [根 README](../README.md) |
 | 模块化业务后端与外部能力边界 | [架构说明](ARCHITECTURE.md) |
-| 两个后端服务、一个共享库及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
+| 业务与 AI 两个后端服务及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
 | 唯一业务 API、配置与数据位置 | [Lunar API](../services/lunar-api/README.md) |
 | 统一资料库、来源、入库保留与导入规则 | [Data Bank](DATA_BANK.md) |
-| 注册、登录、权限复验与用户数据隔离 | [Auth](../services/lunar-api/src/lunar_api/auth/README.md) |
-| 文件、案例与聊天存储 | [documents](../services/lunar-api/src/lunar_api/documents/README.md) |
-| 文档模型、提案、人工处理与检索 | [studio](../services/lunar-api/src/lunar_api/studio/README.md) |
-| 搜索 Agent、MCP 与 checkpoint | [search](../services/lunar-api/src/lunar_api/search/README.md) |
-| HTML 自动引用标注、预览与导出 | [citations](../services/lunar-api/src/lunar_api/citations/README.md) |
-| 独立 MCP 服务及发行验收 | [Tools](../services/tools/README.md) |
-| 进程内模型 HTTP/SSE 库 | [Lunar Gateway](../services/lunar-gateway/README.md) |
+| 资料库统一索引、混合检索与问答评测 | [Data Bank RAG](DATA_BANK_RAG.md) |
+| 注册、登录、权限复验与用户数据隔离 | [Auth](../services/lunar-api/docs/auth.md) |
+| 文件、案例与聊天存储 | [documents](../services/lunar-api/docs/documents.md) |
+| 文档模型、提案、人工处理与检索 | [studio](../services/lunar-api/docs/studio.md) |
+| Assistant 资料检索、原文追问与会话记录 | [Assistant](../services/lunar-api/docs/search.md) |
+| HTML 附件上传、预览、下载与问答 | [Assistant 附件](../services/lunar-api/docs/citations.md) |
+| AI 推理与检索服务 | [Lunar AI](../services/lunar-ai/README.md) |
 | 统一前端命令与检查 | [前端开发](development/frontend.md) |
 
 ## 产品与契约
@@ -28,7 +28,7 @@
 | 前端登录守卫、账号同步与旧请求隔离 | [前端会话](../frontend/src/auth/README.md) |
 | Source、事务、历史与导出 | [编辑器数据流](lunar-studio/EDITOR_DATA_FLOW.md) |
 | AI 助手上下文和提案 | [集成说明](lunar-studio/ASSISTANT_INTEGRATION.md)、[Assistant](../frontend/src/components/assistant/README.md) |
-| Assistant 页面 | [统一前端](../frontend/README.md)、[法律搜索与附件问答](../services/lunar-api/src/lunar_api/search/README.md) |
+| Assistant 页面 | [统一前端](../frontend/README.md)、[资料检索与附件问答](../services/lunar-api/docs/search.md) |
 | 公共编辑协议 | [Lunar AI Edit v1](../contracts/lunar-ai-edit-v1/README.md) |
 | 跨应用执行记录 | [Agent Run v1](../contracts/agent-run-v1/README.md) |
 | AI 能力与大文档性能 | [能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md)、[性能与回归](LUNAR_SOURCE_PERFORMANCE.md) |

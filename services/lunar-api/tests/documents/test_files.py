@@ -29,7 +29,7 @@ def test_upload_pdf_and_html(client: TestClient) -> None:
     body = resp.json()
     assert len(body["files"]) == 2
     assert body["skipped"] == []
-    kinds = {f["content_type"] for f in body["files"]}
+    kinds = {f["file_type"] for f in body["files"]}
     assert kinds == {"application/pdf", "text/html"}
     assert all(len(f["file_id"]) == 64 for f in body["files"])  # sha256 hex
 

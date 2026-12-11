@@ -23,57 +23,63 @@ repos:
   hooks:
   - id: lunar-api-ruff
     name: lunar api - ruff check
-    entry: uv run --directory services/lunar-api ruff check .
+    entry: uv run --directory services/lunar-api ruff check . ../../scripts/document_cleanup.py
     language: system
-    files: ^services/lunar-api/.*\.py$
+    files: ^(?:services/lunar-api/.*\.py|scripts/document_cleanup\.py)$
     pass_filenames: false
   - id: lunar-api-format
     name: lunar api - format
-    entry: uv run --directory services/lunar-api ruff format --check .
+    entry: uv run --directory services/lunar-api ruff format --check . ../../scripts/document_cleanup.py
     language: system
-    files: ^services/lunar-api/.*\.py$
+    files: ^(?:services/lunar-api/.*\.py|scripts/document_cleanup\.py)$
     pass_filenames: false
   - id: lunar-api-tests
     name: lunar api - all module and PostgreSQL tests
     entry: uv run --locked python scripts/postgres.py test
     language: system
-    files: ^(?:services/(?:lunar-api|lunar-gateway|tools)/.*(?:\.py|pyproject\.toml|uv\.lock)|scripts/postgres\.py)$
+    files: ^(?:services/(?:lunar-api|lunar-ai)/.*(?:\.py|\.json|pyproject\.toml|uv\.lock)|contracts/(?:lunar-ai-edit-v1|agent-run-v1)/.*\.json|scripts/(?:postgres|document_cleanup|sync_public_contracts)\.py)$
     pass_filenames: false
   - id: frontend-app-eslint
     name: frontend app · eslint
     entry: node scripts/pre-commit-eslint.mjs
     language: system
     files: ^frontend/.*\.[cm]?[jt]sx?$
-    exclude: ^frontend/(?:src/pages/SearchPage\.tsx$|tests/search/)
+    exclude: ^frontend/(?:src/pages/AssistantPage\.tsx$|tests/search/)
   - id: frontend-app-typecheck
     name: frontend app · typecheck
     entry: pnpm --dir frontend typecheck
     language: system
     files: ^frontend/.*\.[cm]?[jt]sx?$
     pass_filenames: false
-  - id: model-gateway-ruff
-    name: model gateway · ruff check
-    entry: uv run --directory services/lunar-gateway ruff check .
+  - id: lunar-ai-ruff
+    name: lunar ai · ruff check
+    entry: uv run --directory services/lunar-ai ruff check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py
     language: system
-    files: ^services/lunar-gateway/.*\.py$
+    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag)\.py)$
     pass_filenames: false
-  - id: model-gateway-ruff-format
-    name: model gateway · ruff format
-    entry: uv run --directory services/lunar-gateway ruff format --check .
+  - id: lunar-ai-format
+    name: lunar ai · format
+    entry: uv run --directory services/lunar-ai ruff format --check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py
     language: system
-    files: ^services/lunar-gateway/.*\.py$
+    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag)\.py)$
     pass_filenames: false
-  - id: model-gateway-tests
-    name: model gateway · tests
-    entry: uv run --directory services/lunar-gateway pytest -q
+  - id: lunar-ai-tests
+    name: lunar ai · tests
+    entry: uv run --directory services/lunar-ai pytest -q
     language: system
-    files: ^services/lunar-gateway/
+    files: ^(?:services/lunar-ai/|scripts/sync_public_contracts\.py$)
     pass_filenames: false
   - id: platform-launcher-tests
     name: platform launcher · tests
     entry: uv run --locked python -m unittest discover -s scripts/tests -q
     language: system
-    files: ^scripts/(?:(?:dev|postgres)\.py|tests/)
+    files: ^scripts/(?:(?:dev|postgres|sync_public_contracts|evaluate_rag)\.py|tests/)
+    pass_filenames: false
+  - id: data-bank-rag-evaluation
+    name: data bank - offline retrieval evaluation
+    entry: uv run --locked scripts/evaluate_rag.py
+    language: system
+    files: ^(?:services/lunar-ai/.*\.(?:py|json)$|scripts/evaluate_rag\.py$|evals/data-bank/)
     pass_filenames: false
   - id: dex-api-tests
     name: dex api · tests
@@ -86,12 +92,6 @@ repos:
     entry: pnpm --dir experiments/dex/web typecheck
     language: system
     files: ^experiments/dex/web/.*\.[cm]?[jt]sx?$
-    pass_filenames: false
-  - id: tools-service-tests
-    name: tools service · tests
-    entry: uv run --directory services/tools python -m unittest discover -s tests -q
-    language: system
-    files: ^services/tools/.*\.py$
     pass_filenames: false
   - id: frontend-unit-tests
     name: frontend · unit tests

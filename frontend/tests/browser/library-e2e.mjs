@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { mockedEditLease } from './fixtures/edit-lease.fixture.mjs';
 
 // All accounts, material and writes in this test exist only in this fixture.
 const fixturePath = fileURLToPath(import.meta.url);
@@ -13,20 +14,25 @@ const startingSourceDigest = sourceDigest();
 const directory = fileURLToPath(new URL('../../.cache/data-bank-e2e/' + randomUUID() + '/', import.meta.url));
 mkdirSync(directory, { recursive: true });
 const createdAt = '2026-12-10T00:00:00Z';
+const lastModifiedAt = '2026-12-10T07:41:26Z';
+const htmlVersions = new Map();
+const versionFor = id => htmlVersions.get(id) ?? '0'.repeat(32);
+const advanceVersion = id => { const next = randomUUID().replaceAll('-', ''); htmlVersions.set(id, next); return next; };
 const actorName = 'Library fixture with a deliberately long display name';
 const originalActorId = '0123456789abcdef0123456789abcdef';
 const memberActorId = 'fedcba9876543210fedcba9876543210';
 const adminActorId = '123456789abcdef0123456789abcdef0';
 let actorId = originalActorId;
 let actorRole = 'member';
+let actorPermission = 'edit';
 const currentActorName = () => actorId === originalActorId ? actorName : actorId === memberActorId ? 'Shared library member' : 'Shared library administrator';
 const publicId = (localId, ownerId = originalActorId) =>
   createHash('sha256').update(`${ownerId}:${localId}`).digest('hex').slice(0, 12);
-const material = (localId, source, filename, contentType, extra = {}) => {
+const material = (localId, source, filename, fileType, extra = {}) => {
   const ownerId = extra.ownerId ?? originalActorId;
-  const paired = contentType === 'application/vnd.lunar.review';
+  const paired = fileType === 'application/vnd.lunar.review';
   return {
-    id: publicId(localId, ownerId), ownerId, source, sourceId: localId.split(':')[1], title: filename, filename, contentType,
+    id: publicId(localId, ownerId), ownerId, source, sourceId: localId.split(':')[1], title: filename, filename, fileType,
     size: 128, createdAt, updatedAt: createdAt, uploaderName: '原始文档', documentType: null,
     canRename: true, canDelete: true, canDeleteReview: paired, canEdit: paired, canOpenPrivateWorkspace: paired, ...extra,
   };
@@ -36,29 +42,33 @@ const forActor = (item, { includeReviewCase = false } = {}) => {
   const owner = ownerId === actorId;
   const manages = owner || actorRole === 'admin';
   const isReview = Boolean(reviewCaseId);
-  const editableHtml = item.contentType === 'text/html' || item.contentType === 'application/vnd.lunar.review';
-  return { ...data, ...(source === 'reference' && { sourceId }), ...(includeReviewCase && owner && isReview && { reviewCaseId }),
-    ...(files && { files: files.map(({ id, filename, contentType, size }) => ({ id, filename, contentType, size })) }),
+  const editableHtml = item.fileType === 'text/html' || item.fileType === 'application/vnd.lunar.review';
+  const canEdit = editableHtml && (actorRole === 'admin' || actorPermission === 'edit');
+  return { ...data, ...(isReview && { htmlVersion: versionFor(reviewCaseId) }), ...(source === 'reference' && { sourceId }), ...(includeReviewCase && owner && isReview && { reviewCaseId }),
+    ...(files && { files: files.map(({ id, filename, fileType, size }) => ({ id, filename, fileType, size })) }),
     canRename: manages && item.canRename !== false, canDelete: manages && item.canDelete,
     canDeleteReview: manages && isReview && item.canDeleteReview !== false,
-    canEdit: manages && editableHtml, canOpenPrivateWorkspace: owner && editableHtml,
-    requiresReview: manages && editableHtml && !isReview };
+    canEdit, canOpenPrivateWorkspace: owner && editableHtml,
+    requiresReview: canEdit && !isReview };
 };
+const workspaceAction = item => forActor(item).canEdit ? '编辑文档' : '人工审核';
 const pdf = material('file:' + 'e'.repeat(64), 'file', 'standalone.pdf', 'application/pdf');
-const html = material('file:fixture-html', 'file', 'standalone.html', 'text/html', { intakeSource: null });
+const html = material('file:fixture-html', 'file', 'standalone.html', 'text/html', {
+  intakeSource: null, lastModifiedAt, lastModifiedBy: 'editor-maya',
+});
 const reviewPair = (caseId, stem, pdfHash, htmlHash, intakeSource, ownerId = originalActorId) => {
   const pdf = material('file:' + pdfHash, 'file', stem + '.pdf', 'application/pdf', { intakeSource, ownerId });
   const html = material('file:' + htmlHash, 'file', stem + '.html', 'text/html', { intakeSource, ownerId });
   const review = material('review:' + caseId, 'file', html.filename, 'application/vnd.lunar.review', {
     ownerId, sourceId: caseId, title: stem, reviewCaseId: caseId, size: pdf.size + html.size, canDelete: false, intakeSource,
-    files: [pdf, html].map(({ id, sourceId, filename, contentType, size }) => ({ id, sourceId, filename, contentType, size })),
+    files: [pdf, html].map(({ id, sourceId, filename, fileType, size }) => ({ id, sourceId, filename, fileType, size })),
   });
   return { pdf, html, review };
 };
 const paired = reviewPair('1'.repeat(32), 'paired', 'a'.repeat(64), 'b'.repeat(64), 'existing_sync');
 const uploadedPair = reviewPair('2'.repeat(32), 'uploaded-pair', 'c'.repeat(64), 'd'.repeat(64), 'manual_upload');
 const memberPair = reviewPair('3'.repeat(32), 'member-pair', '7'.repeat(64), '8'.repeat(64), 'manual_upload', memberActorId);
-const memberDuplicatePdf = material('file:' + pdf.sourceId, 'file', pdf.filename, pdf.contentType, {
+const memberDuplicatePdf = material('file:' + pdf.sourceId, 'file', pdf.filename, pdf.fileType, {
   ownerId: memberActorId, title: 'Member duplicate PDF', uploaderName: 'Shared library member', documentType: 'law',
 });
 const memberUploadHash = '6'.repeat(64);
@@ -154,12 +164,19 @@ try {
   await page.setRequestInterception(true);
   page.on('request', request => { void (async () => {
     const url = new URL(request.url());
+    const lease = url.origin === origin && mockedEditLease(request);
+    if (lease) {
+      const reviewId = lease.resource === 'review-cases'
+        ? lease.id
+        : materials.find(item => item.id === lease.id)?.reviewCaseId;
+      return lease.respond(versionFor(reviewId), currentActorName());
+    }
     if (url.pathname.startsWith('/api/')) {
       const path = decodeURIComponent(url.pathname), method = request.method();
       requests.push(method + ' ' + path + url.search);
       if (method !== 'GET') writes.push(method + ' ' + path);
       const json = (value, status = 200) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(value) });
-      if (path === '/api/auth/me') return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, active: true, createdAt } });
+      if (path === '/api/auth/me') return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, documentPermission: actorPermission, active: true, createdAt } });
       if (path === '/api/auth/status') return json({ setupRequired: false, registrationEnabled: true });
       const draft = standaloneReviews.find(review => [
         '/api/review-cases/' + review.id,
@@ -173,9 +190,15 @@ try {
         const isReviewHistory = path === '/api/ai-editor/documents/' + draft.id + '/messages';
         if (isReviewFile) return request.respond({ status: 200, contentType: 'text/html', body: draft.content });
         if (isReviewHistory) return json({ items: [], has_more: false });
-        if (method === 'PUT') draft.content = JSON.parse(request.postData()).html;
+        if (method === 'PUT') {
+          const payload = JSON.parse(request.postData());
+          assert.equal(payload.expected_version, versionFor(draft.id));
+          draft.content = payload.html;
+          advanceVersion(draft.id);
+        }
         return json({ review_case_id: draft.id, pdf_file_id: null, pdf_filename: null,
           html_file_id: draft.fileId, html_filename: draft.source.filename, display_name: draft.source.title,
+          html: draft.content, html_version: versionFor(draft.id),
           created_at: createdAt, update_at: createdAt });
       }
       if (method === 'GET' && [uploadedPairCasePath, uploadedPairHtmlPath, uploadedPairHistoryPath].includes(path)) {
@@ -185,6 +208,7 @@ try {
         return json({ review_case_id: uploadedPair.review.reviewCaseId,
           pdf_file_id: uploadedPair.pdf.sourceId, pdf_filename: uploadedPair.pdf.filename,
           html_file_id: uploadedPair.html.sourceId, html_filename: uploadedPair.html.filename,
+          html: uploadedPairHtml, html_version: versionFor(uploadedPair.review.reviewCaseId),
           display_name: uploadedPair.review.title, created_at: createdAt, update_at: createdAt });
       }
       if (path === '/api/library' && method === 'GET') {
@@ -209,8 +233,7 @@ try {
           ...(!id && { uploaderNames: [...new Set(materials.map(displayUploader))].sort() }),
           counts: Object.fromEntries(['file', 'reference'].map(kind => [kind, materials.filter(item => item.source === kind).length])) });
       }
-      if (path === '/api/library/import' && method === 'POST') return json({ files: 4, references: 1, skippedSynthetic: 2,
-        warnings: ['Controlled fixture: source catalogue is offline; saved materials remain available.'] });
+      if (path === '/api/library/import' && method === 'POST') return json({ files: 4 });
       if (path === '/api/library/files' && method === 'POST') {
         const attempt = writes.filter(value => value === 'POST /api/library/files').length;
         if (attempt === 1) { await uploadFailure; return json({ message: 'Controlled upload failure; please retry.' }, 503); }
@@ -253,18 +276,20 @@ try {
             draft.source = item;
             materials = materials.map(value => value.id === id ? {
               ...item, id: draft.itemId, reviewCaseId: draft.id, canDelete: false, canDeleteReview: true,
-              files: [{ id: item.id, filename: item.filename, contentType: item.contentType, size: item.size }],
+              files: [{ id: item.id, filename: item.filename, fileType: item.fileType, size: item.size }],
             } : value);
           }
           return json({ itemId: draft.itemId });
         }
         if (savingHtml) {
           if (!item.reviewCaseId || !forActor(item).canEdit) return json({ message: 'Fixture edit denied' }, 403);
-          const { html } = JSON.parse(request.postData());
+          const { html, expected_version } = JSON.parse(request.postData());
+          assert.equal(expected_version, versionFor(item.reviewCaseId));
           if (id === draft?.itemId) draft.content = html;
           else if (id === uploadedPair.review.id) uploadedPairHtml = html;
           else return json({ message: 'Unknown case' }, 404);
-          return json({ item: forActor(item) });
+          advanceVersion(item.reviewCaseId);
+          return json({ item: forActor(item), content: html });
         }
         if (method === 'PATCH') {
           if (!forActor(item).canRename) return json({ message: 'Fixture rename denied' }, 403);
@@ -287,11 +312,11 @@ try {
         const htmlContent = draft?.source ? draft.content
           : [uploadedPair.review.id, uploadedPair.html.id].includes(id) ? uploadedPairHtml
           : draft?.sourceId === memberUploadId ? draft.content : sourceHtml;
-        if (download) return request.respond({ status: 200, contentType: item.files ? 'text/html' : item.contentType,
-          headers: { 'Content-Disposition': (url.searchParams.get('inline') === 'true' && item.contentType === 'application/pdf'
+        if (download) return request.respond({ status: 200, contentType: item.files ? 'text/html' : item.fileType,
+          headers: { 'Content-Disposition': (url.searchParams.get('inline') === 'true' && item.fileType === 'application/pdf'
             ? "inline; filename*=UTF-8''" : "attachment; filename*=UTF-8''") + encodeURIComponent(downloadName) },
-          body: item.contentType === 'application/pdf' ? '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF' : item.source === 'reference' ? text : htmlContent });
-        const content = item.contentType === 'text/html' ? htmlContent : item.source === 'reference' ? text : null;
+          body: item.fileType === 'application/pdf' ? '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF' : item.source === 'reference' ? text : htmlContent });
+        const content = item.fileType === 'text/html' || item.reviewCaseId ? htmlContent : item.source === 'reference' ? text : null;
         return json({ item: forActor(item, { includeReviewCase: true }), content });
       }
       unexpected.push(method + ' ' + path);
@@ -382,7 +407,7 @@ try {
   }
   async function openLibraryReview(item) {
     const expectedPath = '/human-loop/' + encodeURIComponent(item.id);
-    await mousePress(row(item.id) + ' wt-button', '人工审核');
+    await mousePress(row(item.id) + ' wt-button', workspaceAction(item));
     const opened = await page.evaluate(() => window.__libraryOpened.at(-1));
     assert.deepEqual(opened, [expectedPath, '_blank', 'noopener,noreferrer']);
     assert.equal(new URL(page.url()).pathname, '/files-center', 'Opening a review must leave the Data Bank tab in place');
@@ -407,6 +432,8 @@ try {
       && decodeURIComponent(new URL(response.url()).pathname) === endpoint);
     await press('.document-page__content-title', 'Save');
     assert.equal((await saveResponse).status(), 200);
+    await page.waitForFunction(() => document.querySelector('[aria-label="文档保存状态"]')?.textContent.trim() === '已保存'
+      && document.querySelector('.document-page__content-title wt-button[title="Save HTML"]')?.getAttribute('aria-busy') === 'false');
   }
   async function openPdfFromHeader(pdfId, beforeRequests) {
     const header = '.document-page__content-title';
@@ -435,8 +462,6 @@ try {
   async function closeMaterialReview() {
     await page.evaluate(() => { window.close = () => { window.__libraryCloseRequested = true; }; });
     await page.click('button[aria-label="Close document"]');
-    await page.waitForSelector('.document-close-modal', { visible: true });
-    await press('.document-close-modal .ant-modal-footer', 'Close', 'button');
     await page.waitForFunction(() => location.pathname === '/files-center' && window.__libraryCloseRequested);
   }
   const cdp = await page.createCDPSession();
@@ -483,7 +508,42 @@ try {
   await page.setViewport({ width: 1560, height: 1000 });
   await expectNoVerticalOverflow();
   const headers = await page.$$eval('.ant-table-thead th', cells => cells.map(cell => cell.textContent.trim()));
-  assert.deepEqual(headers.slice(0, 2), ['ID', '资料名称']);
+  assert.deepEqual(headers.slice(0, 2), ['ID', 'Title']);
+  assert.ok(headers.includes('Last Modified'));
+  assert.ok(!headers.includes('更新时间'));
+  function modifiedCell(id) {
+    return page.$eval(row(id) + ' .library-record-modification', cell => ({
+      timestamp: cell.querySelector('time')?.dateTime,
+      timeLines: [...cell.querySelectorAll('time > span')].map(line => line.textContent),
+      modifierLabel: cell.querySelector('.library-record-modifier')?.getAttribute('aria-label'),
+      initials: cell.querySelector('.library-modifier-avatar')?.textContent,
+      userIcon: Boolean(cell.querySelector('.library-modifier-avatar svg[data-icon="user"]')),
+    }));
+  }
+  const modified = await modifiedCell(html.id);
+  assert.equal(modified.timestamp, lastModifiedAt);
+  assert.equal(modified.modifierLabel, '最后修改者 @editor-maya');
+  assert.equal(modified.initials, 'EM');
+  assert.equal(modified.userIcon, false);
+  assert.equal(modified.timeLines.length, 2);
+  assert.match(modified.timeLines[0], /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(modified.timeLines[1], /^\d{2}:\d{2}:\d{2}$/);
+  const legacyModified = await modifiedCell(pdf.id);
+  assert.equal(legacyModified.timestamp, createdAt);
+  assert.equal(legacyModified.modifierLabel, '已有记录暂无修改者');
+  assert.equal(legacyModified.initials, '');
+  assert.equal(legacyModified.userIcon, true);
+  const modifier = row(html.id) + ' .library-record-modifier';
+  await page.hover(modifier);
+  await waitForTooltip('@editor-maya');
+  await page.mouse.move(0, 0);
+  await page.waitForSelector(visibleTooltip, { hidden: true });
+  await page.focus(modifier);
+  await waitForTooltip('@editor-maya');
+  await page.$eval(modifier, element => element.blur());
+  await page.waitForSelector(visibleTooltip, { hidden: true });
+  await page.$eval(tableBody, body => { body.scrollLeft = 0; });
+  await page.screenshot({ path: directory + 'data-bank-last-modified.png', fullPage: true, waitForFonts: false });
   const idColumnWidth = await page.$eval('.ant-table-thead th:first-child', cell => cell.getBoundingClientRect().width);
   const idCellWidth = await page.$eval('.ant-table-row td:first-child', cell => cell.getBoundingClientRect().width);
   assert.ok(Math.abs(idColumnWidth - idCellWidth) < 1, 'The ID header must align with its data cells');
@@ -509,7 +569,7 @@ try {
   await waitForTooltip(paired.review.id);
   await page.$eval(reviewIdCell, element => element.blur());
   await page.waitForSelector(visibleTooltip, { hidden: true });
-  assert.ok(['文件格式', '文档类型', '上传者', '入库来源'].every(label => headers.includes(label)));
+  assert.ok(['File Type', 'Type', 'Uploader', 'Source'].every(label => headers.includes(label)));
   assert.equal(headers.includes('来源'), false);
   const intakeSourceLabel = id => page.$eval(row(id) + ' .ant-tag', tag => tag.textContent.trim());
   assert.equal(await intakeSourceLabel(paired.review.id), '已有文档同步');
@@ -527,8 +587,8 @@ try {
     const headers = [...document.querySelectorAll('.ant-table-thead th')];
     const headerWidth = label => headers.find(cell => cell.textContent.trim() === label)?.getBoundingClientRect().width;
     return {
-      width: headerWidth('操作'),
-      nameWidth: headerWidth('资料名称'),
+      width: headerWidth('Action'),
+      nameWidth: headerWidth('Title'),
       rows: [...document.querySelectorAll('.ant-table-row')].map(row => row.lastElementChild.getBoundingClientRect().width),
     };
   });
@@ -541,14 +601,23 @@ try {
   })));
   assert.ok(actionButtons.length > 0);
   for (const button of actionButtons) {
-    assert.ok(['人工审核', '下载', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
+    assert.ok(['编辑文档', '人工审核', '下载', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
     assert.equal(button.text, '', 'Row actions must display icons without persistent labels');
     assert.equal(button.role, 'button');
     assert.equal(button.icon, true, 'An icon action must render its icon');
     assert.equal(button.styled, true);
   }
-  const rowReviewCounts = await page.$$eval('.ant-table-row', rows => rows.map(row => row.querySelectorAll('wt-button[aria-label="人工审核"]').length));
-  assert.ok(rowReviewCounts.length > 0 && rowReviewCounts.every(count => count === 1), 'Each material must expose one review action');
+  const rowWorkspaceActions = await page.$$eval('.ant-table-row', rows => rows.map(row => ({
+    id: row.dataset.rowKey,
+    actions: [...row.querySelectorAll('wt-button[aria-label="编辑文档"], wt-button[aria-label="人工审核"]')]
+      .map(button => button.getAttribute('aria-label')),
+  })));
+  assert.ok(rowWorkspaceActions.length > 0);
+  for (const { id, actions } of rowWorkspaceActions) {
+    const item = materials.find(item => item.id === id);
+    assert.ok(item, 'Each rendered row must map to a fixture material');
+    assert.deepEqual(actions, [workspaceAction(item)], 'Each material must expose one action matching its edit permission');
+  }
   assert.equal(await page.$eval('.header-title', element => element.textContent), 'Data Bank');
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', element => element.getAttribute('aria-label')), 'Data Bank');
   assert.deepEqual(writes, [], 'Reading Data Bank must never import or write automatically');
@@ -556,16 +625,16 @@ try {
   assert.equal(await page.$$eval('.library-record-actions wt-button', buttons => buttons.some(button => button.getAttribute('aria-label') === '来源会话')), false);
   assert.equal(await page.$('.library-filters'), null, 'Filters must not use a separate row above the table');
   const idFilter = '.ant-table-thead button[aria-label="按ID筛选"]';
-  const nameFilter = '.ant-table-thead button[aria-label="按资料名称筛选"]';
-  const uploaderFilter = '.ant-table-thead button[aria-label="按上传者筛选"]';
-  const typeFilter = '.ant-table-thead button[aria-label="按文档类型筛选"]';
-  const sourceFilter = '.ant-table-thead button[aria-label="按入库来源筛选"]';
-  const typeDialog = '[role="dialog"][aria-label="筛选文档类型"]';
-  const sourceDialog = '[role="dialog"][aria-label="筛选入库来源"]';
+  const nameFilter = '.ant-table-thead button[aria-label="按Title筛选"]';
+  const uploaderFilter = '.ant-table-thead button[aria-label="按Uploader筛选"]';
+  const typeFilter = '.ant-table-thead button[aria-label="按Type筛选"]';
+  const sourceFilter = '.ant-table-thead button[aria-label="按Source筛选"]';
+  const typeDialog = '[role="dialog"][aria-label="筛选Type"]';
+  const sourceDialog = '[role="dialog"][aria-label="筛选Source"]';
   const idDialog = '[role="dialog"][aria-label="筛选ID"]';
   const idInput = idDialog + ' input[aria-label="完整ID"]';
-  const uploaderDialog = '[role="dialog"][aria-label="筛选上传者"]';
-  const uploaderInput = uploaderDialog + ' input[aria-label="搜索上传者"]';
+  const uploaderDialog = '[role="dialog"][aria-label="筛选Uploader"]';
+  const uploaderInput = uploaderDialog + ' input[aria-label="Search uploader"]';
   await page.waitForSelector(idFilter);
   await page.waitForSelector(nameFilter);
   await page.waitForSelector(typeFilter);
@@ -609,6 +678,13 @@ try {
     await page.waitForSelector(dialog, { hidden: true });
   }
   async function openIdFilter() {
+    // The preceding ID tooltip can still intercept clicks during its exit animation.
+    await page.waitForFunction(selector => {
+      const trigger = document.querySelector(selector);
+      if (!trigger) return false;
+      const { x, y, width, height } = trigger.getBoundingClientRect();
+      return width > 0 && height > 0 && trigger.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }, {}, idFilter);
     await page.click(idFilter);
     await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, idInput);
   }
@@ -693,7 +769,7 @@ try {
   await Promise.all([waitForListing({ pageNumber: '2', intakeSources }), page.click('.ant-pagination-item-2')]);
   await waitForVisibleRows(contractMatch.id);
 
-  const titleInput = 'input[aria-label="资料名称关键词"]';
+  const titleInput = 'input[aria-label="Title Keywords"]';
   async function openNameFilter() {
     await page.click(nameFilter);
     await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, titleInput);
@@ -834,8 +910,8 @@ try {
   assert.equal(await page.$(row(paired.html.id)), null, 'A review pair must not repeat its HTML as another entry');
   assert.match(await page.$eval(row(paired.review.id), element => element.textContent), /PDF \/ HTML/);
   const reviewActions = await page.$$eval(row(paired.review.id) + ' wt-button', buttons => buttons.map(button => button.getAttribute('aria-label')));
-  assert.deepEqual(reviewActions, ['人工审核', '下载', '更多操作']);
-  await press(row(paired.review.id), '人工审核');
+  assert.deepEqual(reviewActions, ['编辑文档', '下载', '更多操作']);
+  await press(row(paired.review.id), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened[0]), ['/human-loop/' + paired.review.id, '_blank', 'noopener,noreferrer']);
   await mousePress(row(paired.review.id) + ' wt-button', '下载');
   for (let attempt = 0; attempt < 100 && !existsSync(directory + 'Renamed paired group.html'); attempt++) await delay(100);
@@ -850,19 +926,21 @@ try {
   await waitRow(paired.pdf.id);
   await waitRow(paired.html.id);
   assert.equal(await page.$('.library-record-actions wt-button[aria-label="删除审阅案例"]'), null);
-  assert.ok(await page.$(row(paired.html.id) + ' wt-button[aria-label="人工审核"]'), 'Unpaired files must retain their review entry');
+  assert.ok(await page.$(row(paired.html.id) + ' wt-button[aria-label="编辑文档"]'), 'Unpaired HTML files must retain their edit entry');
   await waitRow(pdf.id);
 
   const beforeStandaloneReviews = writes.length;
-  const reviewButton = row(html.id) + ' wt-button[aria-label="人工审核"]';
-  await page.hover(reviewButton);
-  await waitForTooltip('人工审核');
-  await page.mouse.move(0, 0);
-  await page.waitForSelector(visibleTooltip, { hidden: true });
-  await page.focus(reviewButton);
-  await waitForTooltip('人工审核');
-  await page.$eval(reviewButton, button => button.blur());
-  await page.waitForSelector(visibleTooltip, { hidden: true });
+  for (const [item, label] of [[html, '编辑文档'], [pdf, '人工审核']]) {
+    const button = row(item.id) + ` wt-button[aria-label="${label}"]`;
+    await page.hover(button);
+    await waitForTooltip(label);
+    await page.mouse.move(0, 0);
+    await page.waitForSelector(visibleTooltip, { hidden: true });
+    await page.focus(button);
+    await waitForTooltip(label);
+    await page.$eval(button, element => element.blur());
+    await page.waitForSelector(visibleTooltip, { hidden: true });
+  }
   const beforePdf = requests.length;
   await openReadOnlyReview(pdf);
   await openPdfFromHeader(pdf.id, beforePdf);
@@ -902,11 +980,10 @@ try {
   assert.equal(writes.some(value => value === 'DELETE /api/library/items/' + reference.id), false, 'Deleting a reference must preserve another reference with the same body');
 
   const [syncNotification] = await Promise.all([
-    waitForSuccessNotification('已同步文档 4 份、检索资料 1 份。已跳过 2 条演示资料。'),
+    waitForSuccessNotification('已同步 4 份文档。'),
     press('.library-header-actions', '同步已有资料'),
   ]);
-  await page.waitForFunction(() => document.querySelector('.library-feedback')?.textContent.includes('source catalogue is offline'));
-  assert.equal(await page.$eval('.library-feedback', feedback => feedback.textContent.includes('演示资料')), false, 'Skipping demonstrations is a normal sync result, not a failure warning');
+  assert.equal(await page.$('.library-feedback'), null);
   assert.equal(writes.filter(value => value === 'POST /api/library/import').length, 1);
   const syncNotificationDismissed = await page.waitForFunction(notice => !notice.isConnected, { timeout: 8000 }, syncNotification);
   await syncNotificationDismissed.dispose();
@@ -953,7 +1030,7 @@ try {
   await page.mouse.move(0, 0);
   await page.waitForSelector('.ant-tooltip:not(.ant-tooltip-hidden)', { hidden: true });
   assert.equal(writes.some(value => value.startsWith('POST /api/review-cases')), false, 'A lone HTML material must not require or fabricate a PDF pair');
-  await press(row(standaloneUploadId), '人工审核');
+  await press(row(standaloneUploadId), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [
     '/human-loop/' + encodeURIComponent(standaloneUploadId), '_blank', 'noopener,noreferrer',
   ], 'A newly uploaded standalone HTML must open the owner’s editor');
@@ -1002,7 +1079,7 @@ try {
   await page.waitForFunction((actionWidth, nameWidth) => {
     const headers = [...document.querySelectorAll('.ant-table-thead th')];
     const headerWidth = label => headers.find(cell => cell.textContent.trim() === label)?.getBoundingClientRect().width;
-    return Math.abs(headerWidth('操作') - actionWidth) < 2 && headerWidth('资料名称') > nameWidth + 200;
+    return Math.abs(headerWidth('Action') - actionWidth) < 2 && headerWidth('Title') > nameWidth + 200;
   }, { timeout: 5000 }, actionColumn.width, actionColumn.nameWidth);
   const wideColumns = await measureColumns();
   assert.ok(Math.abs(wideColumns.width - actionColumn.width) < 2, 'The action column must not stretch at 1900px');
@@ -1030,7 +1107,7 @@ try {
   await page.$eval(tableBody, table => { table.scrollLeft = 0; });
 
   const uploadedPairWorkspace = '/human-loop/' + uploadedPair.review.id;
-  await press(row(uploadedPair.review.id), '人工审核');
+  await press(row(uploadedPair.review.id), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [
     uploadedPairWorkspace, '_blank', 'noopener,noreferrer',
   ], 'A newly uploaded pair must open the owner’s editor');
@@ -1053,15 +1130,17 @@ try {
   assert.notEqual(memberDuplicatePdf.id, pdf.id, 'The same content hash under two owners must produce two opaque row IDs');
   assert.ok(await page.$(row(pdf.id)));
   assert.equal(await moreActionDisabled(memberPair.review.id), 'true', 'An ordinary member must see a disabled action for another owner’s group');
+  await page.waitForSelector(row(memberPair.review.id) + ' wt-button[aria-label="编辑文档"]');
   assert.equal(await moreActionDisabled(memberDuplicatePdf.id), 'true');
   assert.equal(await page.$eval(moreAction(memberPair.review.id), button => button.tabIndex), -1);
   await page.click(moreAction(memberPair.review.id));
   assert.equal(await page.$('.library-row-dropdown [role="menu"]'), null, 'Clicking the disabled action must not open a menu');
 
-  async function changeIdentity(nextActorId, role = 'member') {
+  async function changeIdentity(nextActorId, role = 'member', documentPermission = 'edit') {
     await waitRow(reference.id);
     actorId = nextActorId;
     actorRole = role;
+    actorPermission = documentPermission;
     const listing = page.waitForResponse(response => response.request().method() === 'GET'
       && new URL(response.url()).pathname === '/api/library');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -1073,7 +1152,7 @@ try {
   await enterRenameTitle('Identity change waiting');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.library-rename-modal wt-button[aria-busy="true"]'));
-  await changeIdentity(memberActorId);
+  await changeIdentity(memberActorId, 'member', 'read');
   await page.waitForSelector('.library-rename-modal', { hidden: true });
   releaseLateRename();
   assert.equal(materials.find(item => item.id === reference.id).title, reference.title, 'Changing identity must cancel the pending rename');
@@ -1098,15 +1177,16 @@ try {
     assert.equal(await page.$('[contenteditable="true"]'), null);
     assert.equal(await page.$('.library-material-review__content script, .library-material-review__content img[src^="https:"]'), null);
     assert.equal(await page.evaluate(() => Boolean(window.__libraryInjected)), false);
-    assert.match(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), /当前资料为只读原文，暂不支持 AI 编辑/);
+    assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档由其他用户上传，您暂无修改权限。');
     assert.equal(await page.$('.document-assistant textarea, .document-assistant input, .document-assistant form'), null, 'The assistant must remain an inert read-only notice');
     assert.equal(await page.$$eval('button, wt-button', buttons => buttons.some(button => /^(Save|保存|保存文档|接受修改)$/.test(button.textContent.trim()))), false);
-    const htmlVariant = group.files.find(file => file.contentType === 'text/html');
-    const pdfVariant = group.files.find(file => file.contentType === 'application/pdf');
+    const htmlVariant = group.files.find(file => file.fileType === 'text/html');
+    const pdfVariant = group.files.find(file => file.fileType === 'application/pdf');
     assert.match(htmlVariant.id, /^[0-9a-f]{12}$/);
     assert.match(pdfVariant.id, /^[0-9a-f]{12}$/);
     assert.notEqual(htmlVariant.id, pdfVariant.id, 'File variants must have distinct public IDs');
-    assert.ok(requests.slice(beforeRequests).includes('GET /api/library/items/' + htmlVariant.id), 'A shared pair must read the scoped HTML through Library');
+    assert.ok(requests.slice(beforeRequests).includes('GET /api/library/items/' + group.id), 'A shared pair must read its HTML and version from one Library snapshot');
+    assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + htmlVariant.id), 'Reading a paired snapshot must not race a separate HTML variant request');
     assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + pdfVariant.id), 'The shared review must not query PDF detail');
     assert.equal(requests.slice(beforeRequests).some(value => /\/api\/(files|review-cases|ai-editor|legal|citations)(?:\/|\?|$)/.test(value)), false, 'Shared reviews must not read private case, chat or AI endpoints');
     assert.equal(writes.length, beforeWrites, 'Shared review must be read-only');
@@ -1130,6 +1210,7 @@ try {
   await openReadOnlyReview(html);
   assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), 'Renamed standalone');
   await page.waitForFunction(() => document.querySelector('.library-material-review__content .ProseMirror')?.textContent.includes('Read-only library content'));
+  assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档来自其他用户的工作区，您暂无修改权限。');
   assert.equal(await page.$('.library-material-review__content script, .library-material-review__content img[src^="https:"]'), null);
   assert.equal(await page.evaluate(() => Boolean(window.__libraryInjected)), false);
   assert.equal(await page.$eval('.library-material-review__content .ProseMirror', editor => editor.isContentEditable), false);
@@ -1161,7 +1242,7 @@ try {
   await saveHtmlFromEditor(' edited and saved', '/api/review-cases/' + htmlReviewId + '/html');
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
   await waitRow(htmlReviewItemId);
-  await press(row(htmlReviewItemId), '人工审核');
+  await press(row(htmlReviewItemId), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [reopenedPath, '_blank', 'noopener,noreferrer']);
   await page.goto(origin + reopenedPath, { waitUntil: 'domcontentloaded' });
   await waitForEditableHtml(reopenedPath, 'edited and saved');
@@ -1213,7 +1294,7 @@ try {
   assert.equal(materials.find(item => item.id === pdf.id).ownerId, originalActorId);
   await changeIdentity(memberActorId);
   await waitRow(memberReviewItemId);
-  await press(row(memberReviewItemId), '人工审核');
+  await press(row(memberReviewItemId), '编辑文档');
   const memberWorkspace = '/human-loop/' + memberReviewItemId;
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [memberWorkspace, '_blank', 'noopener,noreferrer']);
   await page.goto(origin + memberWorkspace, { waitUntil: 'domcontentloaded' });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -100,13 +100,20 @@ try {
   };
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 60000 });
   const page = await browser.newPage();
+  const modelRequests = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && (path === "/api/legal/chat" || path.endsWith("/analyze"))) {
+      modelRequests.push(path);
+    }
+  });
   page.setDefaultTimeout(30000);
   await page.setViewport({ width: 1600, height: 1050 });
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(ui + "/search", { waitUntil: "domcontentloaded" });
+  await page.goto(ui + "/assistant", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#auth-username");
   assert.match(page.url(), /\/login\?/);
-  assert.equal(new URL(page.url()).searchParams.get("next"), "/search");
+  assert.equal(new URL(page.url()).searchParams.get("next"), "/assistant");
   assert.equal(await page.$("#message"), null, "Private chat must not mount before login");
   assert.equal((await fetch(`http://127.0.0.1:${apiPort}/api/legal/state`)).status, 401);
   await page.click("#auth-switch-mode");
@@ -118,7 +125,7 @@ try {
   await page.click("#auth-submit");
   const addAttachment = 'button[aria-label="添加附件"]';
   await page.waitForSelector(`${addAttachment}:enabled`);
-  assert.equal(new URL(page.url()).pathname, "/search");
+  assert.equal(new URL(page.url()).pathname, "/assistant");
   sessionCookie = (await page.cookies()).filter(cookie => cookie.name === "lunar_session")
     .map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   assert.ok(sessionCookie, "Registration must create a server-side session cookie");
@@ -152,8 +159,9 @@ try {
   await page.waitForSelector("#upload-html", { hidden: true });
   assert.ok(await page.$eval(addAttachment, (button) => button === document.activeElement));
   assert.equal(await page.$('.app-navigation a[href="/citations"]'), null);
-  await page.type("#message", "请识别这份材料中的判例与法条引用。");
-  const source = `<!doctype html><html><head><title>仅用于浏览器页签的标题</title><style>@import url('${trapUrl}/style');p{line-height:1.9}h1{color:#243d66}</style></head><body><h1>示例引用审核材料</h1><p style="background-image:url('${trapUrl}/background')">以下均为虚构的格式演示引用。</p><p>See <em>Example v. Sample</em>, 123 Test 456 (2026).</p><p>另参见《示例法》第十二条。</p><p>Article 14 of the Sample Act sets out a fictional rule.</p><p><del>原文删除线</del> <a href="${trapUrl}/link">外部链接示例</a></p><img src="${trapUrl}/leak" onerror="top.__citationInjected=true"><script>top.__citationInjected=true</script></body></html>`;
+  const question = "这份 HTML 提到什么时候付尾款？";
+  await page.type("#message", question);
+  const source = `<!doctype html><html><head><title>仅用于浏览器页签的标题</title><style>@import url('${trapUrl}/style');p{line-height:1.9}h1{color:#243d66}</style></head><body><h1>项目阶段说明</h1><p style="background-image:url('${trapUrl}/background')">项目分两个阶段交付，第二阶段验收后支付尾款。</p><p>See <em>Example v. Sample</em>, 123 Test 456 (2026).</p><p>另参见《示例法》第十二条。</p><p>Article 14 of the Sample Act sets out a fictional rule.</p><p><del>原文删除线</del> <a href="${trapUrl}/link">外部链接示例</a></p><img src="${trapUrl}/leak" onerror="top.__citationInjected=true"><script>top.__citationInjected=true</script></body></html>`;
   const upload = directory + "sample.html";
   writeFileSync(upload, source);
   const chooser = page.waitForFileChooser();
@@ -165,26 +173,23 @@ try {
   await page.waitForSelector("#upload-html", { hidden: true });
   await page.waitForSelector("[data-citation-document]");
   assert.equal(await page.$eval("[data-citation-document]", (element) => element.getAttribute("aria-label")), "助手回复");
-  assert.match(await page.$eval("[data-citation-document] .message-meta", (element) => element.textContent), /HTML 引用标注/);
+  const viewAttachment = '.citation-chat-actions [aria-expanded="false"][aria-disabled="false"]';
+  await page.waitForSelector(viewAttachment);
   const id = await page.$eval(
     "[data-citation-document]",
     (element) => element.dataset.citationDocument
   );
   const chatId = new URL(page.url()).searchParams.get("conversation");
-  assert.equal(new URL(page.url()).pathname, "/search");
+  assert.equal(new URL(page.url()).pathname, "/assistant");
   assert.ok(chatId);
   const endpoint = "/api/citations/documents/" + id;
   const chat = await get("/api/legal/conversations/" + chatId);
   assert.equal(chat.messages[0].kind, "citation_upload");
-  assert.equal(chat.messages[0].content, "请识别这份材料中的判例与法条引用。");
+  assert.match(chat.messages[0].content, /上传/);
   assert.equal(chat.messages[1].citationDocumentId, id);
-  await page.waitForSelector(
-    '.citation-chat-actions [data-download-citations][aria-disabled="false"]'
-  );
-  assert.equal(
-    await page.$("[data-confirm-citations], .citation-review"),
-    null
-  );
+  assert.equal(await page.$eval("#message", input => input.value), question, "Upload preserves an unsent question");
+  assert.equal(await page.$("[data-analyze-citations], [data-download-citations]"), null);
+  assert.deepEqual(modelRequests, [], "Uploading a document never starts model work");
   assert.equal(await page.$("input[type=search], input[type=checkbox]"), null);
   assert.ok(
     await page.$eval(
@@ -197,7 +202,7 @@ try {
       ".citation-chat-actions wt-button",
       (elements) => elements.length
     ),
-    2
+    1
   );
   assert.equal(
     await page.$eval(
@@ -208,30 +213,14 @@ try {
     "WT plain buttons retain the library style"
   );
   const value = await get(endpoint);
-  assert.deepEqual(value.counts, { pending: 0, accepted: 3, rejected: 0 });
+  assert.deepEqual(value.counts, { pending: 0, accepted: 0, rejected: 0 });
   const exported = await (
     await fetch(`http://127.0.0.1:${apiPort}${endpoint}/export`, { headers: { Cookie: sessionCookie } })
   ).text();
-  for (const candidate of value.candidates)
-    assert.ok(exported.includes(`data-citation-id="${candidate.id}"`));
   assert.ok(
     exported.includes("<em>") && exported.includes("《示例法》第十二条")
   );
   writeFileSync(directory + "exported.html", exported);
-  const protocol = await page.createCDPSession();
-  await protocol.send("Page.setDownloadBehavior", {
-    behavior: "allow",
-    downloadPath: directory,
-  });
-  await page.click(".citation-chat-actions [data-download-citations]");
-  const downloadPath = directory + "sample-citations.html";
-  for (let attempt = 0; attempt < 200 && !existsSync(downloadPath); attempt++)
-    await delay(100);
-  assert.equal(
-    readFileSync(downloadPath, "utf8"),
-    exported,
-    "The WT download button downloads the generated result"
-  );
   await page.screenshot({
     path: directory + "citations-desktop.png",
     fullPage: true,
@@ -242,7 +231,7 @@ try {
   const previewClose = previewPanel + ' [aria-label="关闭文件预览"]';
   async function watchPreviewMotion() {
     await page.evaluate(() => {
-      const workspace = document.querySelector(".search-page");
+      const workspace = document.querySelector(".assistant-page");
       const chat = workspace.querySelector("main");
       const stacked = matchMedia("(max-width: 1100px)").matches;
       const track = stacked ? "grid-template-rows" : "grid-template-columns";
@@ -271,7 +260,7 @@ try {
     assert.ok(sizes.some(size => size > min + 2 && size < max - 2), "The chat passes through intermediate sizes");
   }
   async function openPreview() {
-    const before = await page.$eval(".search-page > main", chat => {
+    const before = await page.$eval(".assistant-page > main", chat => {
       const { width, height } = chat.getBoundingClientRect();
       return { width, height };
     });
@@ -280,8 +269,8 @@ try {
     await page.keyboard.press("Space");
     await page.waitForSelector(previewEditor);
     await page.waitForFunction((original) => {
-      const chat = document.querySelector(".search-page > main").getBoundingClientRect();
-      const panel = document.querySelector(".search-page > #citation-file-panel").getBoundingClientRect();
+      const chat = document.querySelector(".assistant-page > main").getBoundingClientRect();
+      const panel = document.querySelector(".assistant-page > #citation-file-panel").getBoundingClientRect();
       if (innerWidth <= 1100) return panel.top >= chat.bottom - 1 && chat.height < original.height;
       return panel.left >= chat.right - 1 && chat.width < original.width;
     }, {}, before);
@@ -301,7 +290,7 @@ try {
   }
   await openPreview();
   await page.waitForSelector(previewClose + " wt-icon-clear svg", { visible: true });
-  assert.equal(await page.$(".search-page .chat-header, .search-page #refresh, .search-page .sidebar .brand"), null);
+  assert.equal(await page.$(".assistant-page .chat-header, .assistant-page #refresh, .assistant-page .sidebar .brand"), null);
   assert.equal(await page.$(previewPanel + " [data-download-citations]"), null);
   assert.doesNotMatch(
     await page.$eval(previewEditor, element => element.textContent),
@@ -317,24 +306,8 @@ try {
     await page.$(previewEditor + " a[href], " + previewEditor + " img[src^='http']"),
     null,
   );
-  const citationMark = `${previewEditor} [data-citation-id="${value.candidates[0].id}"]`;
-  const originalHighlight = await page.$eval(citationMark, mark => getComputedStyle(mark).backgroundColor);
-  await page.click(citationMark);
-  await page.waitForFunction(
-    (selector, id) => {
-      const marks = [...document.querySelectorAll(selector + " [data-citation-id]")]
-        .filter(mark => mark.getAttribute("data-citation-id") === id);
-      return marks.length > 0 && marks.every(mark => mark.hasAttribute("data-citation-focus"));
-    },
-    {},
-    previewEditor,
-    value.candidates[0].id
-  );
-  assert.notEqual(
-    await page.$eval(citationMark, mark => getComputedStyle(mark).backgroundColor),
-    originalHighlight,
-    "Focused references have a visible highlight",
-  );
+  assert.match(await page.$eval(previewEditor, element => element.innerText), /第二阶段验收后支付尾款/);
+  assert.equal(await page.$(`${previewEditor} [data-citation-id]`), null);
   await page.screenshot({
     path: directory + "citations-desktop-preview.png",
     fullPage: true,
@@ -349,17 +322,18 @@ try {
     await page.evaluate(() => Boolean(window.__citationInjected)),
     false
   );
-  assert.equal((await get("/_test/citation-model")).calls, 1);
+  assert.deepEqual(modelRequests, []);
   await stopFixtureProcess(backend);
   backend = await startBackend();
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() =>
-    document
-      .querySelector(".citation-chat-summary")
-      ?.textContent.includes("已生成 3")
-  );
+  await page.waitForSelector(viewAttachment);
   assert.deepEqual((await get(endpoint)).counts, value.counts);
-  assert.equal((await get("/_test/citation-model")).calls, 0);
+  assert.deepEqual(modelRequests, []);
+  await page.type("#message", question);
+  await page.click("#send");
+  await page.waitForFunction(() => document.querySelector(".assistant.complete .message-content")?.textContent
+    .includes("第二阶段验收后支付尾款"));
+  assert.deepEqual(modelRequests, ["/api/legal/chat"]);
   await page.click("#new-chat");
   await page.waitForSelector(".welcome");
   assert.equal(await page.$("[data-citation-document]"), null);
@@ -368,18 +342,14 @@ try {
   assert.equal(await page.$eval(historyLink, element => getComputedStyle(element).boxShadow), 'none');
   await page.focus(historyLink);
   await page.keyboard.press('Enter');
-  await page.waitForSelector(
-    '[data-download-citations][aria-disabled="false"]'
-  );
+  await page.waitForSelector(viewAttachment);
   assert.equal(await page.$eval(historyLink, element => element.getAttribute('aria-current')), 'page');
-  await page.goto(ui + "/search?citation=" + encodeURIComponent(id), { waitUntil: "domcontentloaded" });
-  await page.waitForSelector(
-    '[data-download-citations][aria-disabled="false"]'
-  );
+  await page.goto(ui + "/assistant?citation=" + encodeURIComponent(id), { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(viewAttachment);
   assert.equal(new URL(page.url()).searchParams.get("conversation"), chatId);
   assert.equal(
     (await get("/api/legal/conversations/" + chatId)).messages.length,
-    2
+    4
   );
   await page.setViewport({ width: 390, height: 844 });
   assert.equal(
@@ -402,9 +372,9 @@ try {
   await watchPreviewMotion();
   await page.click(previewClose);
   await waitForPreviewClosed();
-  assert.equal((await get("/_test/citation-model")).calls, 0);
+  assert.deepEqual(modelRequests, ["/api/legal/chat"], "Opening saved history performs no model requests");
   await page.setViewport({ width: 1600, height: 1050 });
-  await page.goto(ui + "/search?conversation=" + chatId, { waitUntil: "domcontentloaded" });
+  await page.goto(ui + "/assistant?conversation=" + chatId, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#account-menu-button");
 
   async function signOut() {
@@ -454,12 +424,12 @@ try {
   }
   await signOut();
   await signIn("citation-admin");
-  assert.equal((await get("/api/legal/conversations/" + chatId)).messages.length, 2);
+  assert.equal((await get("/api/legal/conversations/" + chatId)).messages.length, 4);
   await page.screenshot({ path: directory + "authenticated-workspace.png", fullPage: true });
   assert.equal(trapRequests, 0);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: registration/login/logout, cross-user isolation, in-chat citations, downloads, persisted restart and mobile layout. No real model calls."
+    "PASS: registration/login/logout, cross-user isolation, HTML upload, preview, secure export, attachment follow-up after API restart and mobile layout."
   );
   console.log("Artifacts: " + directory);
 } catch (error) {

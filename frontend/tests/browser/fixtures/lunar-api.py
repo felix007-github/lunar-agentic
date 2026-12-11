@@ -19,9 +19,9 @@ from lunar_api.app import create_app
 from lunar_api.common.errors import ServiceError as SearchError
 from lunar_api.config import Settings
 from lunar_api.storage.database import PostgresDatabase
-from lunar_api.studio.core.errors import ServiceError as StudioError
-from lunar_api.studio.schemas.contracts import validate
-from lunar_api.studio.services.chat.service import ChatService
+from lunar_api.common.studio.errors import ServiceError as StudioError
+from lunar_api.schemas.studio.contracts import validate
+from lunar_api.services.studio.chat import ChatService
 from psycopg import sql
 
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -131,8 +131,8 @@ def local_url(value):
 class SearchModel:
     endpoint = "http://controlled-search-model"
 
-    def __init__(self, mode, directory):
-        self.mode, self.directory = mode, directory
+    def __init__(self, mode):
+        self.mode = mode
 
     def public(self):
         return {
@@ -144,84 +144,38 @@ class SearchModel:
 
     async def complete(self, messages):
         data = json.loads(messages[-1]["content"])
-        routing = messages[0]["content"].startswith(
-            "你是法律资料搜索 Agent 的意图路由器"
-        )
-        if self.mode == "recovery":
-            with (self.directory / "calls.jsonl").open("a", encoding="utf-8") as stream:
-                stream.write(
-                    json.dumps({"kind": "understand" if routing else "summary"}) + "\n"
-                )
-            if not routing and not (self.directory / "allow-summary").exists():
-                (self.directory / "summary-ready").write_text(
-                    "waiting", encoding="utf-8"
-                )
-                await asyncio.Event().wait()
-        if routing:
+        if "message" in data:
             message = data["message"]
-            context = (
-                "\n".join(
-                    item["content"]
-                    for item in data["history"]
-                    if item["role"] == "user"
-                )
-                + "\n"
-                + message
-            )
-            if message.strip() in ("你好", "您好"):
-                return json.dumps(
-                    {
-                        "mode": "reply",
-                        "content": "你好，可以直接告诉我需要检索什么资料。",
-                    },
-                    ensure_ascii=False,
-                )
-            matches = re.findall("纽约州|新泽西州|加州|马萨诸塞州", context)
-            if not matches:
-                return json.dumps(
-                    {"mode": "reply", "content": "你希望检索哪个地区的资料？"},
-                    ensure_ascii=False,
-                )
-            years = re.findall(r"20\d{2}", context)
-            return json.dumps(
-                {
-                    "mode": "search",
-                    "jurisdiction": matches[-1],
-                    "yearFrom": int(years[-1]) if years else 0,
-                    "topic": "合同 付款" if "付款" in context else "合同 交付",
-                },
-                ensure_ascii=False,
-            )
-        return json.dumps(
-            {
-                "conclusion": "根据实际取回的合成资料整理如下。",
-                "points": [
-                    {"text": item["text"], "citationIds": [item["id"]]}
-                    for item in data["documents"]
-                ],
-                "limitations": "仅合成资料，未连接真实法律数据库。",
-            },
-            ensure_ascii=False,
-        )
+            if "栖原软件工作室" in message:
+                result = {"mode": "library_lookup", "term": "栖原软件工作室"}
+            elif message == "具体是啥纠纷啊" and data.get("materials"):
+                result = {"mode": "document"}
+            else:
+                result = {
+                    "mode": "reply",
+                    "content": "你好，可以直接告诉我需要检索什么资料，也可以上传 HTML 原文继续追问。",
+                }
+        elif block := re.search(r"^\[(b\d+)\] .*验收.*$", data.get("document", ""), re.M):
+            result = {"content": "双方对软件交付是否达到验收标准有分歧。", "blockIds": [block[1]]}
+        else:
+            raise AssertionError("Expected an Assistant route or the matching Data Bank document")
+        return json.dumps(result, ensure_ascii=False)
 
     async def stream(self, messages):
-        routing = messages[0]["content"].startswith(
-            "你是法律资料搜索 Agent 的意图路由器"
-        )
-        if (
-            self.mode == "stream"
-            and json.loads(messages[-1]["content"]).get("message") == "流式错误"
-        ):
+        question = json.loads(messages[-1]["content"]).get("message")
+        if self.mode == "stream" and question == "流式错误":
             yield '{"mode":"reply","content":"这段尚未校验'
             await asyncio.sleep(0.2)
             raise SearchError(502, "测试连接中断")
-        if (
-            self.mode == "recovery"
-            and not routing
-            and not (self.directory / "allow-summary").exists()
-        ):
-            yield '{"conclusion":"重启前的临时预览'
         raw = await self.complete(messages)
+        if self.mode == "stream" and question == "你好":
+            first = raw.index("你好") + len("你好")
+            yield raw[:first]
+            await asyncio.sleep(0.7)
+            yield raw[first:-2]
+            await asyncio.sleep(0.7)
+            yield raw[-2:]
+            return
         for index in range(0, len(raw), 3):
             yield raw[index : index + 3]
             await asyncio.sleep(0.015 if self.mode == "stream" else 0.01)
@@ -298,13 +252,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("studio", "search", "stream", "recovery"),
+        choices=("studio", "stream"),
     )
     parser.add_argument("--origin", type=local_url)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--cleanup", action="store_true")
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--tools-url", type=local_url, default="http://127.0.0.1:1/mcp")
     parser.add_argument("--provider-url", type=local_url)
     parser.add_argument("--legacy-chat", action="store_true")
     args = parser.parse_args()
@@ -319,9 +272,7 @@ def main():
     state = fixture_state(directory, create=True)
     ensure_browser_database_url()
     database = PostgresDatabase(os.environ["TEST_DATABASE_URL"], state["schemaPrefix"])
-    overrides = {
-        "search_provider": SearchModel(args.mode, directory),
-    }
+    overrides = {"search_provider": SearchModel(args.mode)}
     studio = {"AI_PROVIDER": "none", "RETRIEVAL_PROVIDER": "none"}
     if args.provider_url:
         overrides["studio_provider"] = ControlledStudioModel(args.provider_url)
@@ -333,7 +284,6 @@ def main():
             data_dir=directory,
             port=port,
             frontend_port=urlsplit(args.origin).port,
-            tools_mcp_url=args.tools_url,
             studio_config=studio,
             search_config={},
             env_file=None,

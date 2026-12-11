@@ -1,0 +1,555 @@
+"""Data Bank uses source-owned content and durable, user-scoped catalog snapshots."""
+
+from contextlib import closing
+
+import pytest
+
+from lunar_api.config import Settings
+from tests.database import TestClient
+from tests.factories import create_app
+from tests.library.reference_fixtures import reference, reference_id, seed_snapshots
+
+ORIGIN = "http://127.0.0.1:5100"
+QUOTE = "Example v. Demo, 123 Test 456 (2026)"
+HISTORICAL_ROWS = [reference("HISTORICAL-A", "Old A"), reference("HISTORICAL-B", "Old B")]
+
+
+@pytest.fixture
+def environment(tmp_path):
+    app = create_app(
+        Settings(data_dir=tmp_path, environ={}, env_file=None),
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8000", headers={"Origin": ORIGIN}) as client:
+        yield client, app
+
+
+def upload(client, entries, document_type="report"):
+    result = client.post(
+        "/api/library/files",
+        files=[("files", row) for row in entries],
+        data={"document_type": document_type},
+    )
+    assert result.status_code == 201, result.text
+    return result.json()
+
+
+def test_header_filters_combine_before_pagination(environment):
+    client, app = environment
+    files = [
+        ("Alpha statutes.html", "law"),
+        ("New Alpha laws.html", "law"),
+        ("Alpha report.html", "report"),
+        ("Unrelated statutes.html", "law"),
+        ("Alpha contract.html", "contract"),
+    ]
+    uploaded = {
+        filename: upload(
+            client, [(filename, f"<p>{filename}</p>".encode(), "text/html")], document_type
+        )["items"][0]
+        for filename, document_type in files
+    }
+    legacy, _ = app.state.documents.store.save_file(
+        "Alpha legacy.html", "text/html", b"<p>Unclassified source</p>"
+    )
+    params = {"title": "  aLpHa  ", "document_type": ["law", "report", "uncategorized"], "size": 2}
+    pages = [
+        client.get("/api/library", params=params | {"page": page}).json() for page in (1, 2, 3)
+    ]
+    assert [page["total"] for page in pages] == [4, 4, 4]
+    assert [len(page["items"]) for page in pages] == [2, 2, 0]
+    assert {item["title"] for page in pages for item in page["items"]} == {
+        "Alpha statutes.html",
+        "New Alpha laws.html",
+        "Alpha report.html",
+        "Alpha legacy.html",
+    }
+    assert pages[0]["counts"] == {"file": 6, "reference": 0}
+    assert client.get("/api/library", params={"title": "alpha"}).json()["total"] == 5
+    unclassified = client.get(
+        "/api/library",
+        params={"title": "alpha", "document_type": "uncategorized", "uploader": " 原始 "},
+    ).json()
+    assert [item["sourceId"] for item in unclassified["items"]] == [legacy["id"]]
+    assert unclassified["uploaderNames"] == ["原始文档"]
+    exact = client.get("/api/library", params={"uploader_name": " 原始文档 ", "size": 1}).json()
+    assert exact["total"] == 6 and exact["uploaderNames"] == ["原始文档"]
+    multiple = client.get(
+        "/api/library", params={"uploader_name": ["原始文档", "Unmatched"], "size": 1}
+    )
+    assert multiple.status_code == 200 and multiple.json() == exact
+    oversized = client.get("/api/library", params={"uploader_name": ["原始文档", "x" * 201]})
+    assert oversized.status_code == 422
+    assert client.get("/api/library", params={"uploader_name": "原始"}).json()["total"] == 0
+    assert client.get("/api/library", params={"uploader": "Unmatched"}).json()["total"] == 0
+    source_id = uploaded["Alpha statutes.html"]["sourceId"]
+    assert client.get("/api/library", params={"title": source_id}).json()["total"] == 0
+    assert client.get("/api/library", params={"q": source_id}).json()["total"] == 1
+    assert client.get("/api/library", params={"document_type": ["law", "html"]}).status_code == 422
+
+
+def test_intake_source_filters_combine_before_pagination(environment):
+    client, app = environment
+    manual_files = {
+        name: upload(client, [(name, f"<p>{name}</p>".encode(), "text/html")], document_type)[
+            "items"
+        ][0]["sourceId"]
+        for name, document_type in (
+            ("Alpha selected.html", "law"),
+            ("Alpha selected report.html", "report"),
+            ("Outside selected.html", "law"),
+            ("Alpha draft.html", "law"),
+        )
+    }
+    legacy, _ = app.state.documents.store.save_file(
+        "Alpha selected legacy.html", "text/html", b"<p>Already retained</p>", retain=True
+    )
+    synced, _ = app.state.documents.store.save_file(
+        "Alpha selected sync.html", "text/html", b"<p>Newly retained</p>"
+    )
+    rows = [reference("HISTORICAL-A", "Old source"), reference("HISTORICAL-B", "Other source")]
+    for row in rows:
+        row["title"] = "Alpha selected reference " + row["id"]
+    seed_snapshots(app.state.library, rows, intake_source="search_import")
+    assert client.post("/api/library/import").status_code == 200
+
+    expected_sources = {
+        "manual_upload": set(manual_files.values()),
+        "existing_sync": {synced["id"]},
+        "search_import": {row["id"] for row in rows},
+        "unrecorded": {legacy["id"]},
+    }
+    for channel, expected_ids in expected_sources.items():
+        response = client.get("/api/library", params={"intake_source": channel})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["total"] == len(expected_ids)
+        assert {item["sourceId"] for item in result["items"]} == expected_ids
+    assert client.get("/api/library").json()["total"] == 8
+
+    params = {"intake_source": ["manual_upload", "unrecorded", "manual_upload"], "size": 2}
+    pages = [
+        client.get("/api/library", params=params | {"page": page}).json() for page in (1, 2, 3)
+    ]
+    assert [page["total"] for page in pages] == [5, 5, 5]
+    assert [len(page["items"]) for page in pages] == [2, 2, 1]
+    assert {item["sourceId"] for page in pages for item in page["items"]} == (
+        expected_sources["manual_upload"] | expected_sources["unrecorded"]
+    )
+    assert all(page["counts"] == {"file": 6, "reference": 2} for page in pages)
+
+    combination = client.get(
+        "/api/library",
+        params={
+            "source": "file",
+            "q": "selected",
+            "title": "alpha",
+            "document_type": ["law", "uncategorized"],
+            "intake_source": ["manual_upload", "search_import", "unrecorded"],
+        },
+    ).json()
+    assert combination["total"] == 2
+    assert {item["sourceId"] for item in combination["items"]} == {
+        manual_files["Alpha selected.html"],
+        legacy["id"],
+    }
+    invalid = client.get("/api/library", params={"intake_source": ["manual_upload", "file"]})
+    assert invalid.status_code == 422
+
+
+def test_id_filter_matches_only_complete_visible_ids_before_pagination(environment):
+    client, app = environment
+    plain = upload(client, [("Archive.html", b"<p>Standalone archive</p>", "text/html")], "law")[
+        "items"
+    ][0]
+    pair = upload(
+        client,
+        [
+            ("Case.pdf", b"%PDF-1.4 exact filter", "application/pdf"),
+            ("Case.html", b"<p>Paired archive</p>", "text/html"),
+        ],
+    )["items"][0]
+    seed_snapshots(app.state.library, HISTORICAL_ROWS, intake_source="search_import")
+    listing = client.get("/api/library").json()
+    assert listing["total"] == 4
+    reference_item = next(item for item in listing["items"] if item["source"] == "reference")
+    for item in (plain, pair, reference_item):
+        identifier = item["id"]
+        filtered = client.get("/api/library", params={"id": f"  {identifier}  "}).json()
+        assert filtered["total"] == 1 and filtered["items"] == [item]
+        assert "uploaderNames" not in filtered
+        for partial in (identifier.split(":", 1)[1], identifier[:-1]):
+            unmatched = client.get("/api/library", params={"id": partial}).json()
+            assert unmatched["total"] == 0 and unmatched["items"] == []
+
+    last = listing["items"][-1]
+    page_one = client.get("/api/library", params={"id": last["id"], "size": 1}).json()
+    page_two = client.get("/api/library", params={"id": last["id"], "size": 1, "page": 2}).json()
+    assert page_one["total"] == page_two["total"] == 1
+    assert page_one["items"] == [last] and page_two["items"] == []
+    assert listing["counts"] == {"file": 2, "reference": 2}
+    expected_counts = {kind: int(last["source"] == kind) for kind in ("file", "reference")}
+    assert page_one["counts"] == page_two["counts"] == expected_counts
+    assert client.get("/api/library", params={"id": "  "}).json() == listing
+    assert client.get("/api/library", params={"id": "x" * 201}).status_code == 422
+
+    compatible = {
+        "id": plain["id"],
+        "q": "archive",
+        "source": "file",
+        "title": "archive",
+        "document_type": ["law", "report"],
+        "intake_source": ["manual_upload", "unrecorded"],
+    }
+    assert client.get("/api/library", params=compatible).json()["items"] == [plain]
+    for other_filter in (
+        {"q": "some other value"},
+        {"source": "reference"},
+        {"title": "Case"},
+        {"document_type": "report"},
+        {"intake_source": "search_import"},
+    ):
+        assert client.get("/api/library", params=compatible | other_filter).json()["total"] == 0
+
+
+def test_id_filter_reads_only_visible_metadata_without_enumerating_documents(
+    environment, monkeypatch
+):
+    client, app = environment
+    plain = upload(client, [("Standalone.pdf", b"%PDF-1.4 standalone", "application/pdf")])[
+        "items"
+    ][0]
+    pair = upload(
+        client,
+        [
+            ("Pair.pdf", b"%PDF-1.4 paired", "application/pdf"),
+            ("Pair.html", b"<p>Paired workbook</p>", "text/html"),
+        ],
+    )["items"][0]
+    original_html = upload(client, [("Memo.html", b"<p>Editable memo</p>", "text/html")])["items"][
+        0
+    ]
+    opened = client.post(f"/api/library/items/{original_html['id']}/review")
+    assert opened.status_code == 200, opened.text
+    case_id = opened.json()["reviewCaseId"]
+    saved = client.put(
+        f"/api/review-cases/{case_id}/html",
+        json={
+            "html": "<p>Edited memo</p>",
+            "expected_version": client.get(f"/api/review-cases/{case_id}").json()["html_version"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    seed_snapshots(app.state.library, [reference("REAL", "保留参考来源")])
+    seed_snapshots(app.state.library, [reference("HIDDEN", "demo") | {"synthetic": True}])
+    listed = {item["id"]: item for item in client.get("/api/library").json()["items"]}
+    expected_ids = {plain["id"], pair["id"], f"review:{case_id}", reference_id("REAL")}
+    assert listed.keys() == expected_ids
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Exact ID lookup must not enumerate resources or read document files")
+
+    library = app.state.library
+    for name in ("_file_items", "_reference_items", "resolve"):
+        monkeypatch.setattr(library, name, forbidden)
+    for name in ("list_files", "list_review_cases", "file_path"):
+        monkeypatch.setattr(app.state.documents.store, name, forbidden)
+
+    for identifier, expected in listed.items():
+        response = client.get("/api/library", params={"id": identifier})
+        assert response.status_code == 200, response.text
+        assert response.json()["items"] == [expected]
+
+    for hidden_id in (
+        original_html["id"],
+        "file:" + saved.json()["html_file_id"],
+        *(variant["id"] for variant in pair["files"]),
+        reference_id("HIDDEN"),
+        "file:" + "f" * 64,
+        "review:" + "f" * 32,
+        "reference:" + "f" * 64,
+    ):
+        response = client.get("/api/library", params={"id": hidden_id})
+        assert response.status_code == 200, response.text
+        assert response.json()["items"] == []
+        assert response.json()["counts"] == {"file": 0, "reference": 0}
+
+
+def test_standalone_uploads_are_listed_downloadable_and_retained(environment):
+    client, app = environment
+    result = upload(client, [("only.html", b"<p>Standalone HTML</p>", "text/html")])
+    assert "reviewCaseId" not in result
+    item = result["items"][0]
+    assert item["source"] == "file" and item["canDelete"] is True
+    assert item["intakeSource"] == "manual_upload"
+    assert "reviewCaseId" not in item
+    assert item["size"] == len(b"<p>Standalone HTML</p>")
+    assert client.get("/api/library").json()["items"] == [item]
+    detail = client.get("/api/library/items/" + item["id"]).json()
+    assert detail["content"] == "<p>Standalone HTML</p>"
+    assert detail["item"]["intakeSource"] == "manual_upload"
+    download = client.get("/api/library/items/" + item["id"] + "/download")
+    assert download.content == b"<p>Standalone HTML</p>"
+    assert download.headers["content-disposition"].startswith("attachment;")
+    assert "script-src 'none'" in download.headers["content-security-policy"]
+    assert app.state.documents.store.list_files()[0]["retained"] is True
+
+
+def test_standalone_html_opens_and_saves_through_the_review_case_api(environment):
+    client, _app = environment
+    original = upload(client, [("only.html", b"<p>Original HTML</p>", "text/html")])["items"][0]
+    original_path = "/api/library/items/" + original["id"]
+    assert client.patch(original_path, json={"title": "Renamed HTML"}).status_code == 200
+    response = client.post(original_path + "/review")
+    assert response.status_code == 200, response.text
+    case_id = response.json()["reviewCaseId"]
+    case_path = "/api/review-cases/" + case_id
+    case = client.get(case_path).json()
+    assert case["pdf_file_id"] is None
+    assert case["pdf_filename"] is None
+    assert case["display_name"] == "Renamed HTML"
+    assert client.get(case_path + "/chat-messages").json()["items"] == []
+
+    edited = "<p>Saved from Human Loop</p>"
+    saved = client.put(
+        case_path + "/html", json={"html": edited, "expected_version": case["html_version"]}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["html_file_id"] != case["html_file_id"]
+    assert client.post(original_path + "/review").json()["reviewCaseId"] == case_id
+    (row,) = client.get("/api/library").json()["items"]
+    assert row["reviewCaseId"] == case_id
+    assert row["title"] == "Renamed HTML"
+    assert row["fileType"] == "text/html"
+    assert row["documentType"] == "report"
+    assert row["intakeSource"] == "manual_upload"
+    review_path = "/api/library/items/" + row["id"]
+    assert client.get(review_path).json()["content"] == edited
+    assert client.get(review_path + "/download").content == edited.encode()
+
+
+def test_a_pdf_html_pair_preserves_editor_entry_and_blocks_unsafe_deletion(environment):
+    client, app = environment
+    pdf_content, html_content = b"%PDF-1.4 local", b"<p>Local document</p>"
+    result = upload(
+        client,
+        [
+            ("source.pdf", pdf_content, "application/pdf"),
+            ("source.html", html_content, "text/html"),
+        ],
+    )
+    assert len(result["items"]) == 1
+    case_id = result["reviewCaseId"]
+    item = result["items"][0]
+    assert item["id"] == "review:" + case_id
+    assert item["source"] == "file" and item["sourceId"] == case_id
+    assert item["intakeSource"] == "manual_upload"
+    assert item["reviewCaseId"] == case_id and item["canDelete"] is False
+    assert item["fileType"] == "application/vnd.lunar.review"
+    assert item["filename"] == "source.html" and item["title"] == "source"
+    assert item["size"] == len(pdf_content) + len(html_content)
+    assert client.get("/api/library").json()["items"] == [item]
+    assert client.get("/api/library/items/" + item["id"]).json()["content"] == html_content.decode()
+    assert client.get("/api/library/items/" + item["id"] + "/download").content == html_content
+    assert client.delete("/api/library/items/" + item["id"]).status_code == 409
+    variants = {variant["fileType"]: variant for variant in item["files"]}
+    assert set(variants) == {"application/pdf", "text/html"}
+    for file_type, content in (("application/pdf", pdf_content), ("text/html", html_content)):
+        variant = variants[file_type]
+        assert variant["id"] == "file:" + variant["sourceId"]
+        assert variant["size"] == len(content)
+        assert client.delete("/api/library/items/" + variant["id"]).status_code == 409
+        detail = client.get("/api/library/items/" + variant["id"])
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["item"]["intakeSource"] == "manual_upload"
+        assert detail.json()["content"] == (
+            None if file_type == "application/pdf" else content.decode()
+        )
+        assert client.get("/api/library/items/" + variant["id"] + "/download").content == content
+    assert client.get("/api/review-cases/" + case_id).status_code == 200
+    pdf = variants["application/pdf"]
+    assert app.state.documents.store.get_review_case(case_id)["pdf_file_id"] == pdf["sourceId"]
+
+
+def test_reuploading_a_pair_reuses_its_case_without_reading_pdf_bytes_for_detail(
+    environment, monkeypatch
+):
+    client, app = environment
+    entries = [
+        ("source.pdf", b"%PDF-1.4 reusable", "application/pdf"),
+        ("source.html", b"<p>Reusable document</p>", "text/html"),
+    ]
+    first = upload(client, entries)
+    second = upload(client, entries)
+    assert first["reviewCaseId"] == second["reviewCaseId"]
+    assert client.get("/api/review-cases").json()["total"] == 1
+    assert client.get("/api/library").json()["total"] == 1
+    assert first["items"] == second["items"]
+    item = first["items"][0]
+    pdf = next(variant for variant in item["files"] if variant["fileType"] == "application/pdf")
+
+    def forbidden(_identifier):
+        raise AssertionError("Metadata details must not load the entire PDF")
+
+    monkeypatch.setattr(app.state.documents.store, "file_path", forbidden)
+    assert client.get("/api/library/items/" + pdf["id"]).json()["content"] is None
+    assert (
+        client.get("/api/library/items/" + item["id"]).json()["content"]
+        == "<p>Reusable document</p>"
+    )
+
+
+def test_review_group_queries_match_its_title_and_both_variants_once(environment):
+    client, _app = environment
+    result = upload(
+        client,
+        [
+            ("Original Case.pdf", b"%PDF-1.4 searchable source", "application/pdf"),
+            ("Rendered Document.html", b"<p>Searchable rendered document</p>", "text/html"),
+        ],
+    )
+    group = result["items"][0]
+    for query in (
+        "Original Case",
+        "Rendered Document.html",
+        *(variant["sourceId"] for variant in group["files"]),
+    ):
+        response = client.get("/api/library", params={"source": "file", "q": query})
+        assert response.status_code == 200, response.text
+        assert response.json()["total"] == 1, query
+        assert response.json()["items"] == [group]
+        assert response.json()["counts"] == {"file": 1, "reference": 0}
+
+
+def test_multiple_files_and_invalid_files_do_not_silently_pair_or_discard_valid_materials(
+    environment,
+):
+    client, _app = environment
+    result = upload(
+        client,
+        [
+            ("one.pdf", b"%PDF-1.4 first", "application/pdf"),
+            ("two.pdf", b"%PDF-1.4 second", "application/pdf"),
+            ("one.html", b"<p>Good</p>", "text/html"),
+            ("broken.html", b"<script>unclosed", "text/html"),
+            ("unsupported.exe", b"not accepted", "application/octet-stream"),
+        ],
+    )
+    assert len(result["items"]) == 3 and len(result["skipped"]) == 2
+    assert "reviewCaseId" not in result
+    assert client.get("/api/review-cases").json()["total"] == 0
+
+
+def test_sync_is_idempotent_and_historical_references_stay_available(environment):
+    client, app = environment
+    old, _ = app.state.documents.store.save_file("old.html", "text/html", b"<p>Existing upload</p>")
+    seed_snapshots(app.state.library, HISTORICAL_ROWS, intake_source="search_import")
+    first = client.post("/api/library/import")
+    assert first.status_code == 200, first.text
+    assert first.json() == {"files": 1, "references": 0, "skippedSynthetic": 0, "warnings": []}
+    items = client.get("/api/library", params={"source": "reference"}).json()["items"]
+    assert len(items) == 2 and not any(item["synthetic"] for item in items)
+    assert {item["intakeSource"] for item in items} == {"search_import"}
+    file_route = "/api/library/items/file:" + old["id"]
+    assert client.get(file_route).json()["item"]["intakeSource"] == "existing_sync"
+    assert client.post("/api/library/import").json()["references"] == 0
+    assert client.post("/api/library/import").json()["files"] == 0
+    for item in items:
+        detail = client.get("/api/library/items/" + item["id"])
+        assert detail.status_code == 200 and detail.json()["content"]
+        assert detail.json()["item"]["intakeSource"] == "search_import"
+        assert client.get("/api/library/items/" + item["id"] + "/download").status_code == 200
+    again = client.post("/api/library/import").json()
+    assert again["warnings"] == [] and again["references"] == 0
+    assert again["skippedSynthetic"] == 0
+    assert client.get("/api/library").json()["counts"] == {"file": 1, "reference": 2}
+
+
+def test_existing_library_records_keep_unknown_intake_when_reused(environment):
+    client, app = environment
+    store = app.state.documents.store
+    library = app.state.library
+    filename, content = "legacy.html", b"<p>Already retained</p>"
+    old, _ = store.save_file(filename, "text/html", content, retain=True)
+    file_route = "/api/library/items/file:" + old["id"]
+    seed_snapshots(library, HISTORICAL_ROWS, intake_source="search_import")
+    with closing(library._connect()) as db, db:
+        db.executescript(
+            "ALTER TABLE library_files DROP COLUMN intake_source;"
+            "ALTER TABLE review_cases DROP COLUMN intake_source;"
+            "ALTER TABLE library_references DROP COLUMN intake_source;"
+        )
+    for _ in range(2):
+        type(store)(store.data_dir, database=store.database)
+        type(library)(store)
+
+    assert client.get(file_route).json()["item"]["intakeSource"] is None
+    assert client.post("/api/library/import").json()["files"] == 0
+    repeated_upload = upload(client, [(filename, content, "text/html")])
+    assert repeated_upload["items"][0]["intakeSource"] is None
+
+    items = client.get("/api/library", params={"source": "reference"}).json()["items"]
+    assert {item["sourceId"]: item["intakeSource"] for item in items} == {
+        "HISTORICAL-A": None,
+        "HISTORICAL-B": None,
+    }
+    historic_reference = next(item for item in items if item["sourceId"] == "HISTORICAL-A")
+    detail = client.get("/api/library/items/" + historic_reference["id"]).json()
+    assert detail["content"] == "Old A"
+    assert detail["item"]["intakeSource"] is None
+
+
+def test_chat_citations_are_excluded_from_data_bank_and_retain_original_links(environment):
+    client, app = environment
+    chat = client.post("/api/legal/conversations", json={}).json()
+    uploaded = client.post(
+        "/api/citations/documents",
+        files={"file": ("chat.html", f"<p>See {QUOTE}.</p>".encode(), "text/html")},
+        data={"conversationId": chat["id"]},
+    ).json()
+    identifier = "citation:" + uploaded["id"]
+    listing = client.get("/api/library").json()
+    assert listing["total"] == 0 and listing["counts"] == {"file": 0, "reference": 0}
+    assert client.get("/api/library", params={"source": "citation"}).status_code == 422
+    for suffix in ("", "/download"):
+        assert client.get("/api/library/items/" + identifier + suffix).status_code == 404
+    assert client.delete("/api/library/items/" + identifier).status_code == 404
+    exported = client.get(f"/api/citations/documents/{uploaded['id']}/export")
+    assert exported.status_code == 200 and QUOTE in exported.text
+    original = client.get(f"/api/citations/documents/{uploaded['id']}")
+    assert original.status_code == 200
+    assert original.json()["conversationId"] == chat["id"]
+    assert client.get("/api/legal/conversations/" + chat["id"]).status_code == 200
+    assert app.state.documents.store.list_files() == []
+    imported = client.post("/api/library/import")
+    assert imported.status_code == 200
+    assert imported.json() == {"files": 0, "references": 0, "skippedSynthetic": 0, "warnings": []}
+    assert client.get("/api/library").json()["counts"] == {"file": 0, "reference": 0}
+    assert client.get("/api/library", params={"q": "chat.html"}).json()["total"] == 0
+    assert client.get("/api/library/items/" + identifier).status_code == 404
+    assert client.get(f"/api/citations/documents/{uploaded['id']}/export").text == exported.text
+
+
+def test_query_filters_pagination_and_malformed_ids_are_bounded(environment):
+    client, app = environment
+    upload(client, [("中文资料.html", b"<p>Library</p>", "text/html")])
+    seed_snapshots(app.state.library, HISTORICAL_ROWS)
+    result = client.get("/api/library", params={"q": "中文", "source": "file", "size": 1}).json()
+    assert result["total"] == 1 and len(result["items"]) == 1
+    assert result["counts"] == {"file": 1, "reference": 2}
+    assert client.get("/api/library", params={"page": 2, "size": 2}).json()["total"] == 3
+    for params in (
+        {"page": 0},
+        {"size": 101},
+        {"q": "x" * 201},
+        {"source": "unknown"},
+        {"source": "citation"},
+    ):
+        assert client.get("/api/library", params=params).status_code == 422
+    for identifier in (
+        "file:not-a-hash",
+        "reference:" + "f" * 64,
+        "citation:" + "f" * 32,
+        "review:not-a-hash",
+        "review:" + "f" * 32,
+    ):
+        assert client.get("/api/library/items/" + identifier).status_code == 404

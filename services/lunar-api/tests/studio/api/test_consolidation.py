@@ -3,10 +3,10 @@ import json
 from copy import deepcopy
 
 import pytest
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.runtime.studio.config import Settings
 from tests.database import TestClient
 from tests.factories import studio_app as create_app
 from tests.studio.fakes import StreamingModel

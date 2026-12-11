@@ -9,10 +9,10 @@
 ```powershell
 pnpm --dir frontend dev
 uv run --directory services/lunar-api lunar-api
-uv run --directory services/tools tools
+uv run --directory services/lunar-ai lunar-ai
 ```
 
-平台前端默认 `http://127.0.0.1:5100`，统一 API 为 8000，Tools 为 4322。文档编辑可以省略 Tools；法律搜索需要它提供 MCP 能力。启动组合、私有数据根和自定义端口见[服务开发](services.md)。从仓库根目录运行 `pnpm --dir experiments/dex/web dev` 可独立启动 DEX 前端，默认地址为 `127.0.0.1:5173`。
+平台前端默认 `http://127.0.0.1:5100`，业务 API 为 8000，AI 服务为 8100。文档编辑与 Assistant 问答由 API 调用 AI。启动组合、私有数据根和自定义端口见[服务开发](services.md)。从仓库根目录运行 `pnpm --dir experiments/dex/web dev` 可独立启动 DEX 前端，默认地址为 `127.0.0.1:5173`。
 
 前端以 `VITE_API_URL` 指定公开 API 基址，默认 `/api`。Vite 将 `/api` 原样代理到 Lunar API；生产部署同样需要 API 代理和 SPA 路由回退。`VITE_CORE_API_URL` 和各 AI／搜索 endpoint 可用于显式嵌入覆盖，但不代表需要恢复旧的多个业务后端进程。模型凭证只放服务端，不能写入 `VITE_`。
 
@@ -20,7 +20,7 @@ uv run --directory services/tools tools
 
 ## 登录与请求边界
 
-`/login` 提供登录和自行注册，业务路由统一经过 `RequireAuth`。本地启动器的默认管理员凭据及开关见 [Auth 本地初始化](../../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。未启用时，空库首个注册账号成为管理员并接收原工作区；后续账号私有数据独立，但登录后可浏览和下载共享 Data Bank。资料所有者或当前管理员可管理条目，并在统一的 Human Loop 编辑 HTML。原案例聊天由所属账号访问。前端按后端能力字段显示操作，API、下载和共享链接仍逐请求校验身份；账号切换仍取消旧请求、清空状态。
+`/login` 提供登录和自行注册，业务路由统一经过 `RequireAuth`。本地启动器的默认管理员凭据及开关见 [Auth 本地初始化](../../services/lunar-api/docs/auth.md#本地默认管理员)。未启用时，空库首个注册账号成为管理员并接收原工作区；后续账号私有数据独立，但登录后可浏览和下载共享 Data Bank。资料所有者或当前管理员可管理条目。有文档编辑权限的用户可在 Human Loop 修改 HTML，普通用户默认只读。原案例聊天由所属账号访问。前端按后端能力字段显示操作，API、下载和共享链接仍逐请求校验身份；账号切换仍取消旧请求、清空状态。
 
 `main.tsx` 在应用 Provider 内接入 `AuthProvider`，先核对 `/api/auth/me` 再挂载业务页面。身份变化会清空 Redux、关闭旧提示、取消旧 HTTP/SSE 请求；页面从 bfcache 恢复和收到账号广播时先隐藏旧业务内容，再核对 Cookie。标签页聚焦、重新可见和可见页面的定时校验只采纳最新结果，同标签页的登录、注册和退出 Cookie 写入按顺序执行。完整流程和临时网络错误的处理见[前端用户模块](../../frontend/src/auth/README.md)。
 
@@ -67,7 +67,7 @@ src/
 | 平台导航 | `pnpm --dir frontend test:browser app-navigation` |
 | Data Bank 资料库 | `pnpm --dir frontend test:browser data-bank` |
 | 文档浏览器回归 | `pnpm --dir frontend test:browser studio` |
-| 搜索与恢复浏览器回归 | `pnpm --dir frontend test:browser search` |
+| Assistant 对话与资料问答回归 | `pnpm --dir frontend test:browser search` |
 | 真实 Cookie 与跨用户文件隔离浏览器回归 | `pnpm --dir frontend test:browser citations` |
 | 列出浏览器测试命令 | `pnpm --dir frontend test:browser --list` |
 | DEX 类型检查 | `pnpm --dir experiments/dex/web typecheck` |
@@ -78,4 +78,4 @@ Search 页面由类型检查、单测与浏览器验证覆盖。ESLint 的检查
 
 登录 Provider、请求版本、会话缓存和 Redux 文件列表归属回归位于 `frontend/tests/auth-*.test.mjs`，由 `pnpm --dir frontend test:unit studio` 自动收集。`citations` 浏览器用例在隔离 API 中实际注册、登录和退出账号，检查 Cookie 撤销、私有下载、跨用户资源拒绝和 API 重启后的会话恢复。
 
-浏览器测试使用本机受控服务或 API 替身和隔离数据，不访问用户业务数据或真实模型。真实 API 夹具需要项目 PostgreSQL 的独立测试库，按用例使用随机 schema 和独立文件目录；数据库准备见[后端验证](services.md#验证)。完整组说明见[统一前端](../../frontend/README.md)，业务背景见 [Studio 集成](../lunar-studio/ASSISTANT_INTEGRATION.md)与 [法律搜索和附件问答](../../services/lunar-api/src/lunar_api/search/README.md)。
+浏览器测试使用本机受控服务或 API 替身和隔离数据，不访问用户业务数据或真实模型。真实 API 夹具需要项目 PostgreSQL 的独立测试库，按用例使用随机 schema 和独立文件目录。数据库准备见[后端验证](services.md#验证)。完整组说明见[统一前端](../../frontend/README.md)，业务背景见 [Studio 集成](../lunar-studio/ASSISTANT_INTEGRATION.md)与 [Assistant 资料和附件问答](../../services/lunar-api/docs/search.md)。

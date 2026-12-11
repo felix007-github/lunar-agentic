@@ -3,11 +3,13 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { createServer } from "vite";
+import { mockedEditLease } from "./fixtures/edit-lease.fixture.mjs";
 import { freeFixturePort, startLunarApiFixture } from "./fixtures/lunar-api-fixture.mjs";
 import { startCoreFixture } from "./fixtures/orchestrator-fixture.mjs";
 
 const documentId = "ai-e2e-document";
 const htmlFileId = "ai-e2e-html";
+let htmlVersion = "0".repeat(32);
 const sourceHtml = [
   "<!doctype html>",
   "<html>",
@@ -499,6 +501,8 @@ try {
   page.on("request", (request) => {
     const url = new URL(request.url());
     const documentOrigin = new URL(pageUrl).origin;
+    const lease = url.origin === documentOrigin && mockedEditLease(request);
+    if (lease?.id === documentId) return void lease.respond(htmlVersion, ai.user.displayName);
     if (
       request.method() === "OPTIONS" &&
       url.origin === documentOrigin
@@ -515,6 +519,8 @@ try {
           review_case_id: documentId,
           pdf_file_id: "ai-e2e-pdf",
           html_file_id: htmlFileId,
+          html_version: htmlVersion,
+          html: sourceHtml,
           pdf_filename: "ai-e2e.pdf",
           html_filename: "ai-e2e.html",
           created_at: "2026-08-17T00:00:00Z",
@@ -540,8 +546,11 @@ try {
       url.pathname === `/api/review-cases/${documentId}/html` &&
       request.method() === "PUT"
     ) {
-      savedDocuments.push(JSON.parse(request.postData()).html);
-      void request.respond(jsonResponse({ review_case_id: documentId }));
+      const payload = JSON.parse(request.postData());
+      assert.equal(payload.expected_version, htmlVersion);
+      savedDocuments.push(payload.html);
+      htmlVersion = String(savedDocuments.length).padStart(32, "0");
+      void request.respond(jsonResponse({ review_case_id: documentId, html_version: htmlVersion, html: payload.html }));
       return;
     }
     if (url.origin === documentOrigin && /^\/api\/(?:files|review-cases)(?:\/|$)/.test(url.pathname)) {
@@ -560,6 +569,7 @@ try {
     // projected ProseMirror content appears below.
     waitUntil: "domcontentloaded",
   });
+  await page.waitForSelector('.ProseMirror[contenteditable="true"]');
   await waitForEditorText(page, "Alpha Beta Omega");
 
   await selectEditorText(page, "Beta");
@@ -581,9 +591,8 @@ try {
   );
   assert.equal(savedDocuments.length, 1);
   assert.match(savedDocuments[0], /Alpha Gamma Omega/);
-  // On a short viewport the success toast overlaps the history toolbar below the app navigation.
-  await page.click('wt-notification .close-btn');
-  await page.waitForFunction(() => ![...document.querySelectorAll('wt-notification')].some(element => element.textContent.includes('HTML saved.')));
+  await page.waitForFunction(() => ![...document.querySelectorAll('wt-notification')].some(element =>
+    element.textContent.includes('HTML saved.')), { timeout: 8000 });
 
   await page.click(".ProseMirror");
   await clickHistory(page, "Undo");

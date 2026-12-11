@@ -1,1 +1,1 @@
-"""Data Bank HTTP routes."""
+"""HTTP endpoints for Data Bank."""

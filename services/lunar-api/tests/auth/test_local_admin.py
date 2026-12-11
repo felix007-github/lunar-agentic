@@ -7,9 +7,9 @@ from threading import Barrier
 import pytest
 from tests.database import database_for
 
-from lunar_api.auth import AuthService
-from lunar_api.auth.passwords import verify_password
+from lunar_api.common.auth.passwords import verify_password
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.auth.service import AuthService
 
 PASSWORD = "Updated local password 123!"
 
@@ -23,6 +23,7 @@ def test_empty_local_bootstrap_claims_original_workspace_without_logging_in(serv
     created = service.ensure_local_admin()
     assert created["username"] == "admin"
     assert created["role"] == "admin"
+    assert created["documentPermission"] == "edit"
     assert created["active"] is True
     assert "storagePrefix" not in created
     assert "password_hash" not in created
@@ -129,14 +130,12 @@ def test_existing_other_account_prevents_local_admin_creation(service):
     assert service.authenticate(original.token) == original.user
 
 
-def test_normal_registration_and_password_change_still_reject_six_characters(service):
-    with pytest.raises(ServiceError) as registration:
-        service.register("reader", "Abc123")
-    assert registration.value.status == 400
-    assert service.repository.count() == 0
+def test_local_admin_password_change_follows_the_standard_length_rule(service):
     service.ensure_local_admin()
     session = service.login("admin", "Abc123")
     with pytest.raises(ServiceError) as password:
-        service.change_password(session.user, "Abc123", "Abc123", current_token=session.token)
+        service.change_password(session.user, "Abc123", "Def45", current_token=session.token)
     assert password.value.status == 400
+    service.change_password(session.user, "Abc123", "Def456", current_token=session.token)
     assert service.authenticate(session.token) == session.user
+    assert service.login("admin", "Def456").user["id"] == session.user["id"]

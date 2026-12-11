@@ -1,5 +1,5 @@
 import type { HtmlEditorElement } from "@/components/editor/HtmlEditor";
-import { WtNotificationService } from "@mache-hangar/components/react";
+import { notify } from "@/utils/notifications";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { extractTargetAmendments } from "../../models/editor/amendments";
 import {
@@ -115,7 +115,7 @@ export function useAmendmentValidation({
 
         if (!aiRules.length || !aiConfigured) {
           if (aiRules.length && !aiConfigured) {
-            WtNotificationService.warning(
+            notify.warning(
               "Local rules completed. Configure VITE_AI_VALIDATION_ENDPOINT (or VITE_AI_EDITOR_ENDPOINT) to run semantic checks.",
             );
           }
@@ -203,7 +203,7 @@ export function useAmendmentValidation({
         if (!controller.signal.aborted) {
           const message =
             error instanceof Error ? error.message : "Validation failed.";
-          WtNotificationService.error(message);
+          notify.error(message);
         }
       } finally {
         if (validationAbortRef.current === controller) {
@@ -228,7 +228,7 @@ export function useAmendmentValidation({
       setValidationSkill(nextSkill);
       setValidationResults(new Map());
       setValidatingIds(new Set());
-      WtNotificationService.success(
+      notify.success(
         `${nextSkill.name} ${nextSkill.version} loaded (${nextSkill.rules.length} rules).`,
       );
     } catch (error) {
@@ -236,7 +236,7 @@ export function useAmendmentValidation({
         error instanceof Error
           ? error.message
           : "Validation Skill upload failed.";
-      WtNotificationService.error(message);
+      notify.error(message);
     }
   }, []);
 

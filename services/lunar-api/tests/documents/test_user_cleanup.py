@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from lunar_api.documents import cleanup_files
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 
 IDENTIFIER = "1234567890abcdef1234567890abcdef"
 PREFIX = "user_" + "a" * 24
@@ -176,11 +176,11 @@ def test_real_user_cleanup_keeps_original_workspace_files(tmp_path, monkeypatch,
     import psycopg
     from psycopg import sql
 
-    from lunar_api.auth import AuthService
     from lunar_api.config import Settings
-    from lunar_api.documents.storage import Store
+    from lunar_api.repositories.documents.store import Store
+    from lunar_api.runtime.tenancy import user_settings
+    from lunar_api.services.auth.service import AuthService
     from lunar_api.storage.database import PostgresDatabase
-    from lunar_api.tenancy import user_settings
     from tests.database import database_for
 
     database = database_for(tmp_path / "account-database")

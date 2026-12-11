@@ -64,7 +64,7 @@ atexit.register(close_databases)
 
 
 def Store(data_dir, *, database=None):
-    from lunar_api.documents.storage import Store as DocumentStore
+    from lunar_api.repositories.documents.store import Store as DocumentStore
 
     database = database or database_for(data_dir)
     database.bind_file_root(data_dir)
@@ -72,7 +72,7 @@ def Store(data_dir, *, database=None):
 
 
 def Repository(path, *, database=None):
-    from lunar_api.search.storage.repository import Repository as SearchRepository
+    from lunar_api.repositories.search.repository import Repository as SearchRepository
 
     if isinstance(path, PostgresDatabase):
         return SearchRepository(path)
@@ -82,7 +82,7 @@ def Repository(path, *, database=None):
 
 
 def CitationRepository(path, *, database=None):
-    from lunar_api.citations.repository import CitationRepository as CitationStore
+    from lunar_api.repositories.citations.repository import CitationRepository as CitationStore
 
     return CitationStore(
         path if isinstance(path, PostgresDatabase) else database or database_for(Path(path).parent)
@@ -90,7 +90,7 @@ def CitationRepository(path, *, database=None):
 
 
 def RunStore(path, *, database=None):
-    from lunar_api.studio.infrastructure.runs import RunStore as Runs
+    from lunar_api.repositories.studio.runs import RunStore as Runs
 
     if isinstance(path, PostgresDatabase):
         return Runs(path)
@@ -100,16 +100,9 @@ def RunStore(path, *, database=None):
 
 
 def RetrievalStorage(path, *, database=None):
-    from lunar_api.studio.infrastructure.storage import RetrievalStorage as Retrieval
+    from lunar_api.repositories.studio.retrieval import RetrievalStorage as Retrieval
 
     return Retrieval(path if isinstance(path, PostgresDatabase) else database or database_for(path))
-
-
-def checkpoint_target(key):
-    from lunar_api.search.storage.checkpoints import PostgresCheckpointTarget
-
-    database = database_for(key)
-    return PostgresCheckpointTarget(database.dsn, database.schema_name("checkpoints"))
 
 
 class TestClient(FastAPITestClient):

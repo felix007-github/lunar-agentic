@@ -9,12 +9,13 @@ import pytest
 from argon2 import Type, extract_parameters
 from tests.database import database_for
 
-from lunar_api.auth import AuthService, public_user
-from lunar_api.auth import service as service_module
-from lunar_api.auth import users as users_module
-from lunar_api.auth.limits import AttemptLimits
-from lunar_api.auth.passwords import verify_password
+from lunar_api.common.auth.passwords import verify_password
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.auth import service as service_module
+from lunar_api.services.auth import users as users_module
+from lunar_api.services.auth.limits import AttemptLimits
+from lunar_api.services.auth.service import AuthService, public_user
+from lunar_api.storage.database import PostgresDatabase
 
 PASSWORD = "Correct horse 123!"
 SECOND_PASSWORD = "Another secure phrase 456!"
@@ -37,10 +38,12 @@ def test_registration_claims_existing_prefix_once_and_keeps_storage_identity_pri
     first = service.register(" Admin ", PASSWORD, " 首位管理员 ")
     second = service.register("reader", PASSWORD)
     assert first.user["role"] == "admin"
+    assert first.user["documentPermission"] == "edit"
     assert first.user["username"] == "admin"
     assert first.user["displayName"] == "首位管理员"
     assert first.user["storagePrefix"] == service.repository.database.schema_prefix
     assert second.user["role"] == "member"
+    assert second.user["documentPermission"] == "read"
     assert second.user["storagePrefix"].startswith("user_")
     assert second.user["storagePrefix"] != first.user["storagePrefix"]
     assert service.authenticate(first.token) == first.user
@@ -51,10 +54,25 @@ def test_registration_claims_existing_prefix_once_and_keeps_storage_identity_pri
         "username",
         "displayName",
         "role",
+        "documentPermission",
         "active",
         "createdAt",
     }
     assert service.status()["setupRequired"] is False
+
+
+def test_document_permission_migration_applies_to_existing_accounts_with_sessions(service):
+    admin = service.register("admin", PASSWORD)
+    member = service.register("member", PASSWORD)
+    with service.repository.transaction() as connection:
+        connection.execute("ALTER TABLE users DROP COLUMN document_permission")
+        connection.execute("DELETE FROM schema_migrations WHERE version=3")
+
+    previous = service.repository.database
+    with closing(PostgresDatabase(previous.dsn, previous.schema_prefix)) as database:
+        upgraded = AuthService(database)
+        assert upgraded.authenticate(admin.token)["documentPermission"] == "edit"
+        assert upgraded.authenticate(member.token)["documentPermission"] == "read"
 
 
 def test_simultaneous_first_registrations_create_exactly_one_original_workspace_owner(service):
@@ -126,7 +144,7 @@ def test_invalid_usernames_create_no_account(service, username):
 def test_invalid_passwords_create_no_account_without_echoing_input(service, password):
     message = raises_status(400, service.register, "admin", password)
     assert service.repository.count() == 0
-    assert message in ("密码需为 10—128 个字符。", "密码包含不支持的字符。")
+    assert message in ("密码需为 6—128 个字符。", "密码包含不支持的字符。")
 
 
 @pytest.mark.parametrize("display_name", ["", "x" * 81, "bad\nname", "\ud800", 123])
@@ -312,6 +330,42 @@ def test_create_user_rechecks_the_admin_session_after_password_work(service, mon
             401, service.create_user, admin.user, "third", PASSWORD, current_token=admin.token
         )
     assert service.repository.count() == 1
+
+
+def test_admin_password_reset_rechecks_the_session_after_password_work(service, monkeypatch):
+    admin = service.register("admin", PASSWORD)
+    member = service.register("member", PASSWORD)
+    original = users_module.hash_password
+
+    def hash_and_logout(password):
+        encoded = original(password)
+        service.logout(admin.token)
+        return encoded
+
+    monkeypatch.setattr(users_module, "hash_password", hash_and_logout)
+    raises_status(
+        401,
+        service.update_user,
+        admin.user,
+        member.user["id"],
+        {"displayName": "Renamed", "newPassword": SECOND_PASSWORD},
+        current_token=admin.token,
+    )
+    assert service.authenticate(member.token) == member.user
+    assert service.login("member", PASSWORD).user == member.user
+
+
+def test_admin_self_reset_keeps_current_session_while_role_is_unchanged(service):
+    first = service.register("admin", PASSWORD)
+    second = service.login("admin", PASSWORD)
+    updated = service.update_user(
+        first.user, first.user["id"], {"newPassword": "Reset1"}, current_token=first.token
+    )
+    assert updated == public_user(first.user)
+    assert service.authenticate(first.token) == first.user
+    assert service.authenticate(second.token) is None
+    raises_status(401, service.login, "admin", PASSWORD)
+    assert service.login("admin", "Reset1").user == first.user
 
 
 def test_password_change_keeps_current_session_and_revokes_every_other_session(service):

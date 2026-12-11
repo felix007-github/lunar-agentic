@@ -3,8 +3,8 @@ import time
 
 import pytest
 
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.services.uploads import UploadManager
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.services.studio.uploads import UploadManager
 from tests.studio.unit.test_retrieval import service
 
 

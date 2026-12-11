@@ -1,11 +1,11 @@
 from copy import deepcopy
 
 import pytest
+from lunar_ai.runtime.studio.config import Settings
+from lunar_ai.services.studio.retrieval import index_id
 from pydantic import ValidationError
 
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.schemas.retrieval import IndexRequest, SearchRequest
-from lunar_api.studio.services.retrieval import index_id
+from lunar_api.schemas.studio.retrieval import IndexRequest, SearchRequest
 
 
 def test_node_wire_fixture_and_index_identity(contract, index_request):
@@ -55,7 +55,7 @@ def test_search_defaults_and_limits(contract):
 
 def test_configuration_isolated_defaults_and_secrets():
     settings = Settings(_env_file=None, retrieval_provider="none")
-    assert settings.port == 8001
+    assert settings.ai_provider == "none"
     assert settings.qdrant_collection == "lunar_orchestrator_chunks"
     with pytest.raises(ValidationError, match="ENDPOINT"):
         Settings(_env_file=None, retrieval_provider="qdrant")

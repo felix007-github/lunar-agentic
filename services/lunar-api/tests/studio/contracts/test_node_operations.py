@@ -1,20 +1,17 @@
 import asyncio
 import json
-import runpy
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
+from lunar_ai.services.studio.gateway.prompts import model_messages, scope_messages
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.schemas.contracts import transport_response, validate
-from lunar_api.studio.services.gateway.prompts import model_messages, scope_messages
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.schemas.studio.contracts import transport_response, validate
+from tests.contract_resources import contract_directory
 from tests.studio.fakes import StreamingModel
 
-SERVICE_ROOT = Path(__file__).resolve().parents[3]
-SYNC = runpy.run_path(str(SERVICE_ROOT / "scripts/sync_public_contracts.py"))
-ROOT = SYNC["contract_root"](SERVICE_ROOT) / "fixtures"
+ROOT = contract_directory("lunar-ai-edit-v1") / "fixtures"
 BODY = json.loads((ROOT / "edit-node-request.json").read_text("utf-8"))
 
 
@@ -116,7 +113,7 @@ def test_old_clients_do_not_receive_new_operations():
 
 
 def test_embedded_wire_operations_match_the_canonical_definition():
-    from lunar_api.studio.schemas.contracts import schema
+    from lunar_api.schemas.studio.contracts import schema
 
     def collect(value):
         if isinstance(value, list):

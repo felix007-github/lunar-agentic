@@ -2,10 +2,11 @@ import asyncio
 import json
 from pathlib import Path
 
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.services.chat.history import conversation_from_history
-from lunar_api.studio.services.chat.service import ChatService
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
+
+from lunar_api.runtime.studio.config import Settings
+from lunar_api.services.studio.chat import ChatService
+from lunar_api.services.studio.chat_history import conversation_from_history
 from tests.database import TestClient
 from tests.factories import studio_app as create_app
 from tests.studio.fakes import MemoryChatStore, StreamingModel

@@ -7,7 +7,6 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { startTools } from '../fixtures/tools.fixture.mjs';
 import { viteFixtureArgs } from '../fixtures/vite.fixture.mjs';
 
 const app = fileURLToPath(new URL('../../../', import.meta.url));
@@ -19,7 +18,7 @@ async function port() {
   await new Promise(resolve => server.close(resolve));
   return value;
 }
-const [apiPort, uiPort, toolsPort] = await Promise.all([port(), port(), port()]);
+const [apiPort, uiPort] = await Promise.all([port(), port()]);
 const api = `http://127.0.0.1:${apiPort}`, ui = `http://127.0.0.1:${uiPort}`;
 const env = { ...process.env, LUNAR_API_PORT: String(apiPort), LUNAR_FRONTEND_PORT: String(uiPort) };
 const children = [];
@@ -44,9 +43,8 @@ async function ready(url, child) {
   throw Error(child.logs());
 }
 try {
-  await startTools(launch, toolsPort);
   backend = await startLunarApiFixture({ mode: 'stream', origin: ui, port: apiPort,
-    dataDir: service + '.cache/browser/' + randomUUID(), toolsUrl: `http://127.0.0.1:${toolsPort}/mcp` });
+    dataDir: service + '.cache/browser/' + randomUUID() });
   const frontend = launch(process.execPath, viteFixtureArgs('conversation-actions'), app);
   await ready(ui, frontend);
   async function create() {
@@ -94,7 +92,7 @@ try {
   const initialStorage = await page.evaluateOnNewDocument((id, prefix) => {
     localStorage.setItem(prefix + 'loop-legal-conversation', id);
   }, first, preferencePrefix);
-  await page.goto(ui + '/search', { waitUntil: 'domcontentloaded' });
+  await page.goto(ui + '/assistant', { waitUntil: 'domcontentloaded' });
   await loaded();
   await page.removeScriptToEvaluateOnNewDocument(initialStorage.identifier);
   assert.equal(new URL(page.url()).searchParams.get('conversation'), first);

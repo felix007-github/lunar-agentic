@@ -8,18 +8,11 @@ from tests.database import TestClient
 
 from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.config import Settings
-from lunar_api.search.infrastructure.tools_client import ToolsUnavailable
+
 from tests.factories import create_app
 
 ORIGIN = {"Origin": "http://127.0.0.1:5100"}
 REQUIREMENT = "后续文档回答第一行都写 ARCHIVE-731，然后用英文回答。"
-
-
-class OfflineTools:
-    url = "http://127.0.0.1:1/mcp"
-
-    async def manifest(self):
-        raise ToolsUnavailable()
 
 
 class DocumentModel:
@@ -71,7 +64,7 @@ def test_document_and_memory_survive_restart(tmp_path, caplog):
 
     def client():
         app = create_app(
-            settings, overrides={"search_provider": model, "tools_client": OfflineTools()}
+            settings, overrides={"search_provider": model}
         )
         return TestClient(app, base_url="http://127.0.0.1:8000", headers=ORIGIN)
 

@@ -56,7 +56,7 @@ class PlanTests(unittest.TestCase):
         default = plan()
         self.assertEqual(default["api"].env["AUTH_LOCAL_ADMIN"], "true")
         self.assertNotIn("AUTH_LOCAL_ADMIN", default["web"].env)
-        self.assertNotIn("AUTH_LOCAL_ADMIN", default["tools"].env)
+        self.assertNotIn("AUTH_LOCAL_ADMIN", default["ai"].env)
         inherited = {"AUTH_LOCAL_ADMIN": "false"}
         self.assertEqual(
             plan(inherited=inherited)["api"].env["AUTH_LOCAL_ADMIN"], "false"
@@ -69,11 +69,11 @@ class PlanTests(unittest.TestCase):
             plan(["--local-admin"], inherited)["api"].env["AUTH_LOCAL_ADMIN"], "true"
         )
 
-    def test_profiles_use_one_api_venv_and_preserve_tools_boundary(self):
+    def test_profiles_start_ai_before_api_and_only_include_platform_services(self):
         with tempfile.TemporaryDirectory(prefix="platform plan ") as directory:
             root = Path(directory)
             services = dev.build_services(dev.arguments([]), root, {})
-            self.assertEqual([item.name for item in services], ["tools", "api", "web"])
+            self.assertEqual([item.name for item in services], ["ai", "api", "web"])
             api = next(item for item in services if item.name == "api")
             self.assertEqual(api.cwd, root / "services/lunar-api")
             self.assertEqual(api.argv[1:], ("-B", "-m", "lunar_api", "--no-reload"))
@@ -93,7 +93,9 @@ class PlanTests(unittest.TestCase):
                 self.assertNotIn("web", [item.name for item in plan])
                 self.assertEqual(sum(item.name == "api" for item in plan), 1)
             plan = dev.build_services(dev.arguments(["--profile", "studio"]), root, {})
-            self.assertEqual([item.name for item in plan], ["api", "web"])
+            self.assertEqual([item.name for item in plan], ["ai", "api", "web"])
+            self.assertEqual(set(dev.DEFAULT_PORTS), {"ai", "api", "web"})
+            self.assertEqual(set(dev.PROJECTS), {"ai", "api"})
 
     def test_web_readiness_uses_its_own_identity_and_never_the_application_page(self):
         web = next(
@@ -102,9 +104,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(web.health_path, "/__lunar_dev_health")
         self.assertEqual(web.identity, "lunar-web")
 
-    def test_custom_ports_propagate_one_api_host_guard_mcp_and_web_proxy(self):
+    def test_custom_ports_propagate_one_api_host_guard_ai_and_web_proxy(self):
         options = dev.arguments(
-            ["--web-port", "5100", "--api-port", "8100", "--tools-port", "4422"]
+            [
+                "--web-port",
+                "5100",
+                "--api-port",
+                "8000",
+                "--ai-port",
+                "8200",
+            ]
         )
         inherited = {
             "PORT": "9999",
@@ -115,12 +124,14 @@ class PlanTests(unittest.TestCase):
             item.name: item for item in dev.build_services(options, inherited=inherited)
         }
         api, web = plan["api"].env, plan["web"].env
-        self.assertEqual(api["PORT"], "8100")
-        self.assertEqual(api["LUNAR_API_PORT"], "8100")
+        self.assertEqual(api["PORT"], "8000")
+        self.assertEqual(api["LUNAR_API_PORT"], "8000")
         self.assertEqual(api["FRONTEND_PORT"], "5100")
         self.assertEqual(api["LUNAR_FRONTEND_PORT"], "5100")
-        self.assertEqual(api["TOOLS_MCP_URL"], "http://127.0.0.1:4422/mcp")
-        self.assertEqual(web["LUNAR_API_PORT"], "8100")
+        self.assertEqual(api["LUNAR_AI_URL"], "http://127.0.0.1:8200")
+        self.assertEqual(plan["ai"].env["LUNAR_AI_PORT"], "8200")
+        self.assertEqual(plan["ai"].identity, "lunar-ai")
+        self.assertEqual(web["LUNAR_API_PORT"], "8000")
         self.assertEqual(web["VITE_API_URL"], "/api")
         self.assertEqual(web["VITE_CORE_API_URL"], "/api")
         self.assertEqual(web["VITE_AI_EDITOR_ENDPOINT"], "/api/ai-editor/chat")
@@ -163,7 +174,7 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(
                 Path(plan["api"].env["DATA_DIR"]).resolve(), location.resolve()
             )
-            self.assertNotIn("DATA_DIR", plan["tools"].env)
+            self.assertNotIn("DATA_DIR", plan["ai"].env)
             self.assertFalse(
                 location.exists(), "Planning must not create or migrate module data"
             )
@@ -175,7 +186,7 @@ class PlanTests(unittest.TestCase):
         for arguments in (
             ["--web-port", "0"],
             ["--api-port", "65536"],
-            ["--tools-port", "x"],
+            ["--ai-port", "x"],
             ["--startup-timeout", "nan"],
             ["--startup-timeout", "inf"],
             ["--shutdown-timeout", "0"],
@@ -329,9 +340,7 @@ class ProcessTests(unittest.TestCase):
                 smoke=True,
                 emit=logs.append,
             )
-            self.assertTrue(
-                any("TCP ready; MCP protocol not probed" in line for line in logs)
-            )
+            self.assertTrue(any("TCP ready" in line for line in logs))
             with socket.socket() as listener:
                 listener.bind((dev.HOST, port))
 
@@ -488,13 +497,13 @@ class StartupOrderTests(unittest.TestCase):
 
     def test_backends_start_together_and_web_waits_for_both_health_checks(self):
         children, events, healthy = {}, [], set()
-        gates = {"api": False, "tools": False}
+        gates = {"api": False, "ai": False}
         clock = [0.0]
 
         def probe(service):
-            self.assertTrue({"api", "tools"} <= children.keys())
+            self.assertTrue({"api", "ai"} <= children.keys())
             if service.name == "web":
-                self.assertEqual(healthy, {"api", "tools"})
+                self.assertEqual(healthy, {"api", "ai"})
                 return True
             if gates[service.name]:
                 healthy.add(service.name)
@@ -505,17 +514,17 @@ class StartupOrderTests(unittest.TestCase):
 
         def advance(seconds):
             clock[0] += seconds
-            gates["tools" if gates["api"] else "api"] = True
+            gates["ai" if gates["api"] else "api"] = True
 
         self.run_startup(
-            ["web", "api", "tools"],
+            ["web", "api", "ai"],
             children,
             events,
             probe,
             clock=clock,
             pause=advance,
         )
-        for name in ("api", "tools"):
+        for name in ("api", "ai"):
             self.assertLess(
                 events.index(("healthy", name)), events.index(("start", "web"))
             )
@@ -536,7 +545,7 @@ class StartupOrderTests(unittest.TestCase):
                 reason = "api exited unexpectedly" if failure else "Startup timed out"
                 with self.assertRaisesRegex(dev.LaunchError, reason):
                     self.run_startup(
-                        ["web", "api", "tools"],
+                        ["web", "api", "ai"],
                         children,
                         events,
                         probe,
@@ -545,7 +554,7 @@ class StartupOrderTests(unittest.TestCase):
                 self.assertNotIn("web", children)
                 self.assertEqual(
                     {name for action, name in events if action == "stop"},
-                    {"api", "tools"},
+                    {"api", "ai"},
                 )
 
     def test_failure_during_web_warmup_cleans_web_and_all_backends(self):
@@ -562,11 +571,11 @@ class StartupOrderTests(unittest.TestCase):
                 with self.assertRaisesRegex(
                     dev.LaunchError, failing + " exited unexpectedly"
                 ):
-                    self.run_startup(["api", "tools", "web"], children, events, probe)
+                    self.run_startup(["api", "ai", "web"], children, events, probe)
                 self.assertIn("web", children)
                 self.assertEqual(
                     {name for action, name in events if action == "stop"},
-                    {"api", "tools", "web"},
+                    {"api", "ai", "web"},
                 )
 
     def test_web_warmup_uses_remaining_startup_budget(self):
@@ -580,7 +589,7 @@ class StartupOrderTests(unittest.TestCase):
 
         with self.assertRaisesRegex(dev.LaunchError, "Startup timed out: web"):
             self.run_startup(
-                ["api", "tools", "web"],
+                ["api", "ai", "web"],
                 children,
                 events,
                 probe,
@@ -594,7 +603,7 @@ class StartupOrderTests(unittest.TestCase):
         )
         self.assertEqual(
             {name for action, name in events if action == "stop"},
-            {"api", "tools", "web"},
+            {"api", "ai", "web"},
         )
 
     def test_web_only_configuration_starts_without_a_backend(self):

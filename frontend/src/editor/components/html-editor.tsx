@@ -6,6 +6,7 @@ import {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
+  useRef,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { CodeEditor } from '@mache-hangar/lunar-editor-react';
@@ -35,6 +36,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
       showPageMarkers = false,
       showSectionTags = true,
       selectionMenuVisible = true,
+      readOnly = false,
       codeToolbarContainer,
       className = '',
     } = props;
@@ -47,10 +49,24 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
         showPageMarkers,
         showSectionTags,
         selectionMenuVisible,
+        readOnly,
       });
       editor.initialize();
       return editor;
     });
+    const rawPaneRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+      const pane = rawPaneRef.current;
+      if (!pane) return;
+      // The packaged code editor has no document-change callback. Observe its
+      // rendered content only as a notification, then read its complete model
+      // through the public API (never serialize virtualized CodeMirror DOM).
+      const observer = new MutationObserver(() => {
+        if (controller.editorMode === 'raw') void controller.publishContentSnapshot();
+      });
+      observer.observe(pane, { subtree: true, childList: true, characterData: true });
+      return () => observer.disconnect();
+    }, [controller]);
     useControllerEvents(controller, props, htmlEvents);
     useControllerProps(controller, {
       content,
@@ -60,6 +76,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
       showPageMarkers,
       showSectionTags,
       selectionMenuVisible,
+      readOnly,
     });
     useLayoutEffect(() => () => controller.dispose(), [controller]);
     useImperativeHandle(ref, () => controller, [controller]);
@@ -88,7 +105,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
         type="button"
         title="Format HTML (Shift+Alt+F)"
         disabled={
-          controller.codeEditorBusy || controller.codeEditorFormatting
+          readOnly || controller.codeEditorBusy || controller.codeEditorFormatting
         }
         onClick={() => void controller.formatCodeEditor()}
       >
@@ -100,7 +117,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
         className={`html-editor-host ${
           showSectionTags ? '' : 'html-editor-host--hide-section-tags'
         } ${
-          selectionMenuVisible ? '' : 'html-editor-host--hide-selection-menu'
+          selectionMenuVisible && !readOnly ? '' : 'html-editor-host--hide-selection-menu'
         } ${className}`}
         onKeyDown={(event) =>
           controller.handleSessionHistoryKeyDown(event.nativeEvent)
@@ -122,6 +139,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
             <button
               className="html-editor__source-alert-action"
               type="button"
+              disabled={readOnly}
               onClick={() => void controller.confirmSourceRestore()}
             >
               Restore synced HTML
@@ -138,6 +156,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
               ref={setRichEditor}
               content={controller.richEditorHtml}
               sourceVersion={controller.richSourceVersion}
+              readonly={readOnly}
               activePageNumber={activePageNumber}
               scrollToPageToken={scrollToPageToken}
               editorClass={richEditorClass}
@@ -179,9 +198,20 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
             />
           </div>
           <div
+            ref={rawPaneRef}
             className={`html-editor__pane html-editor__code ${
               mode === 'raw' ? 'html-editor__pane--active' : ''
             }`}
+            onKeyDownCapture={(event) => {
+              // The packaged format keymap captures the initial read-only flag.
+              const key = event.key.toLowerCase();
+              const format = event.shiftKey && event.altKey && key === 'f';
+              const history = (event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y');
+              if (!format && !(readOnly && history)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (format && !readOnly) void controller.formatCodeEditor();
+            }}
           >
             {codeToolbarContainer ? (
               mode === 'raw' ? createPortal(codeFormatButton, codeToolbarContainer) : null
@@ -193,6 +223,7 @@ export const HtmlEditor = forwardRef<HtmlEditorApi, HtmlEditorProps>(
             <CodeEditor
               ref={setCodeEditor}
               content={controller.codeEditorHtml}
+              readonly={readOnly}
               format={false}
               language="html"
             />

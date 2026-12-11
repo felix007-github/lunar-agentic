@@ -1,7 +1,7 @@
 import { WtIcon } from "@mache-hangar/components/react";
 import { CloseOutlined } from "@ant-design/icons";
-import { Modal, Tooltip } from "antd";
-import { useState, type ReactNode } from "react";
+import { Tooltip } from "antd";
+import type { ReactNode } from "react";
 import { UiButton } from "../common/UiButton";
 import "./styles.scss";
 
@@ -13,6 +13,8 @@ type EditorHeaderProps = Readonly<{
   saving: boolean;
   title: string;
   actions?: ReactNode;
+  editPresence?: ReactNode;
+  saveStatus?: ReactNode;
 }>;
 
 export function EditorHeader({
@@ -23,8 +25,9 @@ export function EditorHeader({
   saving,
   title,
   actions,
+  editPresence,
+  saveStatus,
 }: EditorHeaderProps) {
-  const [closeConfirmationOpen, setCloseConfirmationOpen] = useState(false);
 
   return (
     <>
@@ -34,12 +37,14 @@ export function EditorHeader({
           className="document-page__header-close"
           aria-label="Close document"
           title="Close document"
-          onClick={() => setCloseConfirmationOpen(true)}
+          onClick={onClose}
         >
           <CloseOutlined aria-hidden="true" />
         </button>
         <strong>{title}</strong>
         <div className="document-page__header-controls">
+          {editPresence}
+          {saveStatus}
           <div className="document-page__header-actions">
             {(!actions || pdfUrl) && (
               <Tooltip
@@ -80,24 +85,6 @@ export function EditorHeader({
           </div>
         </div>
       </header>
-      <Modal
-        className="document-close-modal"
-        centered
-        destroyOnHidden
-        open={closeConfirmationOpen}
-        title="Close document?"
-        okText="Close"
-        cancelText="Cancel"
-        okType="danger"
-        maskClosable={false}
-        onCancel={() => setCloseConfirmationOpen(false)}
-        onOk={() => {
-          setCloseConfirmationOpen(false);
-          onClose();
-        }}
-      >
-        Are you sure you want to close this page? Unsaved changes will be lost.
-      </Modal>
     </>
   );
 }

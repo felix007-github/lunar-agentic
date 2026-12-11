@@ -2,16 +2,12 @@
 
 import asyncio
 from dataclasses import FrozenInstanceError
-from unittest.mock import patch
 
 import pytest
 
-from lunar_api.citations import html
-from lunar_api.citations.reader import CitationDocumentReader
 from lunar_api.common.errors import ServiceError
-from lunar_api.config import Settings
+from lunar_api.services.citations.reader import CitationDocumentReader
 from tests.database import CitationRepository
-from tests.factories import create_app
 
 
 @pytest.fixture
@@ -42,18 +38,3 @@ async def test_reader_preserves_visible_citations_and_rejects_other_conversation
         await reader.read("another-chat", saved["id"])
     assert forbidden.value.status == 404
     assert repository.get(saved["id"]) == saved
-
-
-def test_changed_html_reader_invalidates_the_search_execution_identity(tmp_path):
-    settings = Settings(
-        data_dir=tmp_path / "data",
-        env_file=None,
-        environ={},
-    )
-    before = create_app(settings).state.search.local_runtime
-    assert create_app(settings).state.search.local_runtime == before
-    changed_source = tmp_path / "parser.py"
-    changed_source.write_text("# revised HTML extraction\n", encoding="utf-8")
-    with patch.object(html, "__file__", str(changed_source)):
-        changed = create_app(settings).state.search.local_runtime
-    assert changed != before

@@ -22,6 +22,7 @@ interface ResultObject<T> {
   success: boolean;
   message: string;
   data: T;
+  status?: number;
 }
 class Request {
   instance: AxiosInstance;
@@ -80,10 +81,11 @@ class Request {
   async responseError(err: AxiosError) {
     const requestVersion = (err.config as CustomInternalAxiosRequestConfig | undefined)?.sessionVersion;
     if (err.response?.status === 401 && requestVersion === currentSessionVersion()) notifySessionExpired();
-    const res = err?.response?.data as ResultObject<unknown>;
+    const res = err?.response?.data as (Partial<ResultObject<unknown>> & { detail?: unknown }) | undefined;
     return Promise.resolve({
       success: false,
-      message: res?.message || err.message || "Response error",
+      message: res?.message || (typeof res?.detail === "string" ? res.detail : undefined) || err.message || "Response error",
+      ...(err.response && { status: err.response.status }),
     });
   }
 

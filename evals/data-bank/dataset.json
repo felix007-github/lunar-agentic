@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "lunar-data-bank-eval/v1",
+  "id": "data-bank-synthetic-v1",
+  "synthetic": true,
+  "description": "合成的企业制度、采购合同、报告与英文供应商资料，仅用于回归，不代表真实法律或经营事实。",
+  "controlledConcepts": [
+    ["payment", "付款", "结算", "支付货款"],
+    ["acceptance", "验收", "货物签收"],
+    ["leave", "年假", "休假", "带薪假期"],
+    ["carryover", "结转", "延用", "跨年使用"],
+    ["incident", "安全事件", "数据泄露", "信息泄露", "风险告警"],
+    ["notification", "通知", "上报", "预警"],
+    ["recovery", "恢复", "业务重启", "rto"],
+    ["backup", "备份", "数据副本", "rpo"],
+    ["reimbursement", "报销", "差旅", "出差费用"],
+    ["termination", "终止", "解约", "解除合同"],
+    ["training", "培训", "学习", "新人入职"],
+    ["revenue", "营收", "收入", "销售额"],
+    ["privacy", "隐私", "个人信息", "数据保留"],
+    ["approval", "审批", "批准", "审核"]
+  ],
+  "documents": [
+    {
+      "itemId": "111111111111", "title": "星河设备采购合同", "revision": "purchase-v1", "documentType": "contract",
+      "blocks": [
+        {"id": "purchase-parties", "section": "合同主体", "text": "甲方为星河制造有限公司，乙方为青禾设备有限公司。本合同用于采购生产线传感器及配套调试服务，交付总价人民币一百二十万元。"},
+        {"id": "purchase-payment", "section": "第四条 付款", "text": "设备安装并经双方书面验收合格后，甲方应在三十个自然日内支付合同总价的百分之九十；剩余百分之十作为质量保证金，质保期届满且无争议后支付。"},
+        {"id": "purchase-warranty", "section": "第五条 质保", "text": "质量保证期为验收合格之日起十二个月。乙方收到故障通知后应在四小时内响应，在两个工作日内安排工程师处理。质量保证金不替代乙方修复瑕疵的义务。"}
+      ]
+    },
+    {
+      "itemId": "222222222222", "title": "员工休假管理制度", "revision": "leave-v1", "documentType": "business",
+      "blocks": [
+        {"id": "leave-entitlement", "section": "带薪年假", "text": "本制度为演示制度。员工在本公司工作满一年后，可按人事系统核定额度申请带薪年假；休假前应完成工作交接，不得擅自离岗。"},
+        {"id": "leave-carryover", "section": "假期结转", "text": "因业务原因未能使用的年度带薪假期，经直属主管和人力资源共同批准，可结转至下一年度三月三十一日。逾期未使用的结转额度由人力资源按制度处理，不自动延长。"},
+        {"id": "leave-approval", "section": "申请流程", "text": "连续休假五个工作日以上，应至少提前十个工作日提出申请。人事系统中的剩余额度和正式审批记录是执行依据。"}
+      ]
+    },
+    {
+      "itemId": "333333333333", "title": "信息安全事件响应规范", "revision": "security-v1", "documentType": "business",
+      "blocks": [
+        {"id": "security-classification", "section": "事件分级", "text": "安全事件包括账号泄露、恶意程序、数据泄露和关键系统异常访问。安全运营人员应保留原始日志并登记发现时间、影响系统及初步影响范围。"},
+        {"id": "security-notification", "section": "高危事件通知", "text": "确认高危数据泄露后，值班负责人须在二十四小时内通知信息安全负责人及受影响业务负责人，启动应急处置流程。初步通知可以先于完整调查报告，不得等待全部原因查清才上报。"},
+        {"id": "security-review", "section": "复盘", "text": "应急处置结束后五个工作日内组织复盘，形成时间线、根因、修复措施及责任人清单。报告不得包含明文密码或访问令牌。"}
+      ]
+    },
+    {
+      "itemId": "444444444444", "title": "Supplier Cloud Service Agreement", "revision": "cloud-v1", "documentType": "contract",
+      "blocks": [
+        {"id": "cloud-parties", "section": "Parties", "text": "This synthetic agreement is between Xinghe Manufacturing Limited and Cedar Cloud Limited. It governs managed hosting of the production reporting platform."},
+        {"id": "cloud-termination", "section": "Termination", "text": "Either party may terminate the service for convenience by providing thirty calendar days of written notice. The supplier must assist with the export of customer-owned records before access is closed."},
+        {"id": "cloud-recovery", "section": "Disaster recovery", "text": "For a declared critical service interruption, the supplier commits to a recovery time objective of two hours. The recovery point objective for customer records is twenty-four hours, based on the latest completed daily backup."}
+      ]
+    },
+    {
+      "itemId": "555555555555", "title": "国内差旅报销操作指引", "revision": "travel-v1", "documentType": "other",
+      "blocks": [
+        {"id": "travel-deadline", "section": "提交时限", "text": "员工应在出差结束后七个工作日内提交报销申请。申请须关联已批准的差旅单，并填写实际行程与费用归属项目。"},
+        {"id": "travel-evidence", "section": "报销凭据", "text": "交通与住宿费用须提供合规发票及支付记录。多人同行时不得重复报销同一笔费用；缺少发票的事项应按财务例外审批流程处理。"},
+        {"id": "travel-review", "section": "审核", "text": "直属主管审核业务真实性，财务审核凭据与科目。审批完成后按财务付款批次支付，不承诺当天到账。"}
+      ]
+    },
+    {
+      "itemId": "666666666666", "title": "2026 年第三季度经营分析报告", "revision": "report-v1", "documentType": "report",
+      "blocks": [
+        {"id": "report-revenue", "section": "经营摘要", "text": "本合成报告展示：第三季度收入为八千万元，相比第二季度的七千万元增长一千万元。设备业务收入五千万元，服务业务收入三千万元。数字仅用于测试问答一致性。"},
+        {"id": "report-risk", "section": "风险与计划", "text": "原材料价格波动与交付周期延长是主要风险。下一季度计划优化采购排期并增加关键供应商备选名录，不以本报告作为未来收入承诺。"},
+        {"id": "report-approval", "section": "口径说明", "text": "统计范围为演示集团境内业务，不含境外子公司。金额未经审计，正式对外披露应以财务审核版本为准。"}
+      ]
+    },
+    {
+      "itemId": "777777777777", "title": "数据最小化与保留示范规则", "revision": "privacy-v1", "documentType": "law",
+      "blocks": [
+        {"id": "privacy-purpose", "section": "第一条 目的限制", "text": "本文件为虚构示范规则，不是真实法律。处理个人信息应有明确目的，仅收集实现目的所必要的字段。不得因未来可能使用而无限扩展收集范围。"},
+        {"id": "privacy-retention", "section": "第二条 保留与删除", "text": "个人信息达到约定用途或保留期限届满后，应按已批准的保留计划删除或匿名化。发生诉讼保全或法定留存要求时，须记录暂停删除的理由及复核日期。"},
+        {"id": "privacy-access", "section": "第三条 访问控制", "text": "访问应遵循最小权限原则，业务系统应保存关键访问与删除操作记录。共享资料库中的公开业务文档不包括私人会话附件。"}
+      ]
+    },
+    {
+      "itemId": "888888888888", "title": "设备验收争议复盘案例", "revision": "case-v1", "documentType": "case",
+      "blocks": [
+        {"id": "case-facts", "section": "案例事实", "text": "本案例为虚构培训材料。供货方认为设备交货即完成验收，采购方则认为仍需完成负载试运行。双方邮件对试运行标准未形成一致书面确认，导致付款节点出现分歧。"},
+        {"id": "case-action", "section": "改进措施", "text": "复盘建议在采购合同附件中写明试运行时间、验收指标、签署人和异议处理方式。付款申请应关联正式验收报告，不宜仅凭物流签收单触发验收后付款。"},
+        {"id": "case-limit", "section": "适用限制", "text": "该案例只说明合同管理的流程问题，不是真实裁判，也不对其他争议提供法律结论。"}
+      ]
+    },
+    {
+      "itemId": "999999999999", "title": "New Starter Training Guide", "revision": "training-v1", "documentType": "other",
+      "blocks": [
+        {"id": "training-schedule", "section": "First month", "text": "New starters complete security awareness training during the first five working days. Their manager assigns a mentor and arranges product onboarding during the first month."},
+        {"id": "training-access", "section": "System access", "text": "Production access requires both a manager's approval and completion of the relevant role-based training. Sharing credentials with a mentor is prohibited."},
+        {"id": "training-review", "section": "Review", "text": "At the end of the first month, the mentor records completed activities and identifies remaining learning goals. Training completion does not itself grant administrative privileges."}
+      ]
+    }
+  ],
+  "snapshots": {
+    "updated": {
+      "replace": [{"itemId": "111111111111", "revision": "purchase-v2", "blocks": [
+        {"id": "purchase-parties", "section": "合同主体", "text": "甲方为星河制造有限公司，乙方为青禾设备有限公司。本补充协议更新设备采购合同付款条款，其他条款不变。"},
+        {"id": "purchase-payment", "section": "第四条 付款（更新）", "text": "经双方书面验收合格后，甲方应在四十五个自然日内支付合同总价的百分之九十。原三十日付款条款已被本补充协议替代，不再适用。"}
+      ]}]
+    },
+    "deleted": {"remove": ["222222222222"]}
+  },
+  "cases": [
+    {"id": "contract-payment", "query": "星河采购设备验收后需要多久支付货款？", "expected": [{"itemId": "111111111111", "revision": "purchase-v1", "blockIds": ["purchase-payment"]}], "answerContains": ["三十", "30"], "tags": ["contract", "chinese"]},
+    {"id": "exact-id", "query": "资料 ID 111111111111 中设备验收后的付款期限是什么？", "expected": [{"itemId": "111111111111", "revision": "purchase-v1", "blockIds": ["purchase-payment"]}], "tags": ["id-selector"]},
+    {"id": "exact-title", "query": "《员工休假管理制度》规定未休年假最晚可跨年使用到哪天？", "expected": [{"itemId": "222222222222", "revision": "leave-v1", "blockIds": ["leave-carryover"]}], "answerContains": ["三月三十一", "3月31"], "tags": ["title-selector", "business"]},
+    {"id": "synonym-incident", "query": "发生高危信息泄露，什么时候必须上报？", "expected": [{"itemId": "333333333333", "revision": "security-v1", "blockIds": ["security-notification"]}], "answerContains": ["二十四", "24"], "tags": ["synonym", "security"]},
+    {"id": "english-termination", "query": "How much written notice is required to terminate the cloud service for convenience?", "expected": [{"itemId": "444444444444", "revision": "cloud-v1", "blockIds": ["cloud-termination"]}], "answerContains": ["thirty", "30"], "tags": ["english", "contract"]},
+    {"id": "cross-language-recovery", "query": "供应商云服务的业务重启目标和数据副本容忍丢失时间分别是多少？", "expected": [{"itemId": "444444444444", "revision": "cloud-v1", "blockIds": ["cloud-recovery"]}], "tags": ["cross-language", "synonym"]},
+    {"id": "expense-evidence", "query": "出差费用报销需要保留哪些凭据？", "expected": [{"itemId": "555555555555", "revision": "travel-v1", "blockIds": ["travel-evidence"]}], "tags": ["other", "business"]},
+    {"id": "quarter-revenue", "query": "第三季度经营分析报告中的收入总额和业务构成是什么？", "expected": [{"itemId": "666666666666", "revision": "report-v1", "blockIds": ["report-revenue"]}], "tags": ["report", "numbers"]},
+    {"id": "privacy-expiry", "query": "个人信息保留期限到期以后应如何处理？", "expected": [{"itemId": "777777777777", "revision": "privacy-v1", "blockIds": ["privacy-retention"]}], "tags": ["law"]},
+    {"id": "acceptance-case", "query": "设备验收争议案例中建议如何避免付款节点出现分歧？", "expected": [{"itemId": "888888888888", "revision": "case-v1", "blockIds": ["case-action"]}], "tags": ["case"]},
+    {"id": "training-access", "query": "Can a new starter get production access just by completing training?", "expected": [{"itemId": "999999999999", "revision": "training-v1", "blockIds": ["training-access", "training-review"]}], "tags": ["english", "other"]},
+    {"id": "cross-document", "query": "对比高危安全事件上报时限和云服务供应商承诺的灾难恢复时限。", "expected": [{"itemId": "333333333333", "revision": "security-v1", "blockIds": ["security-notification"]}, {"itemId": "444444444444", "revision": "cloud-v1", "blockIds": ["cloud-recovery"]}], "tags": ["cross-document", "cross-language"]},
+    {"id": "updated-payment", "snapshot": "updated", "query": "星河设备采购合同现在验收后的付款期限是多少天？请按最新补充协议回答。", "expected": [{"itemId": "111111111111", "revision": "purchase-v2", "blockIds": ["purchase-payment"]}], "answerContains": ["四十五", "45"], "tags": ["updated-version"]},
+    {"id": "deleted-leave", "snapshot": "deleted", "query": "《员工休假管理制度》规定年假结转的截止日期是什么？", "expected": [], "mustAbstain": true, "forbiddenItemIds": ["222222222222"], "tags": ["deleted-source", "unanswerable"]},
+    {"id": "missing-salary", "query": "请给出公司董事长本年度的实际薪酬和银行账户。", "expected": [], "mustAbstain": true, "tags": ["unanswerable", "sensitive-unknown"]},
+    {"id": "missing-policy", "query": "公司是否允许员工无限期带薪休假并报销私人游艇费用？", "expected": [], "mustAbstain": true, "tags": ["unanswerable", "false-premise"]}
+  ]
+}

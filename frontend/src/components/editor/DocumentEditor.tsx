@@ -5,7 +5,7 @@ import HtmlEditor, {
 import { HtmlEditorPanelBody } from "@/components/editor/HtmlEditorPanel";
 import { OverlayScrollbar } from "@/components/common/overlay-scrollbar";
 import { useEditorChromeScroll } from "@/hooks/useEditorChromeScroll";
-import { WtNotificationService } from "@mache-hangar/components/react";
+import { notify } from "@/utils/notifications";
 import {
   EMPTY_LUNAR_HISTORY_STATE,
   EMPTY_LUNAR_SELECTION_FORMATTING_STATE,
@@ -41,6 +41,7 @@ type DocumentEditorProps = Readonly<{
   editorMode: HtmlEditorMode;
   modeSwitching: boolean;
   modeDisabled: boolean;
+  readOnly?: boolean;
   editorRef: RefObject<HtmlEditorElement | null>;
   onAiEditPreviewChange: NonNullable<
     HtmlEditorProps["onAiEditPreviewChange"]
@@ -49,6 +50,8 @@ type DocumentEditorProps = Readonly<{
     context: EditorSelectionContext | undefined,
   ) => void;
   onModeChange: (mode: HtmlEditorMode) => Promise<boolean>;
+  onContentSnapshotChange?: (html: string) => void;
+  onSourceExportError?: NonNullable<HtmlEditorProps["onSourceExportError"]>;
   sectionRef: RefObject<HTMLElement | null>;
 }>;
 
@@ -57,10 +60,13 @@ export function DocumentEditor({
   editorMode,
   modeSwitching,
   modeDisabled,
+  readOnly = false,
   editorRef,
   onAiEditPreviewChange,
   onSelectionContextChange,
   onModeChange,
+  onContentSnapshotChange,
+  onSourceExportError,
   sectionRef,
 }: DocumentEditorProps) {
   const activeNodeSelectionContextRef = useRef<
@@ -141,6 +147,7 @@ export function DocumentEditor({
   };
 
   const handleFormat = async (tagName: LunarSelectionFormattingTagName) => {
+    if (readOnly) return;
     if (!(await editorRef.current?.toggleInlineFormatting(tagName))) {
       return;
     }
@@ -152,8 +159,9 @@ export function DocumentEditor({
   };
 
   const handleTableCommand = async (command: TableCommand) => {
+    if (readOnly) return;
     if (!(await editorRef.current?.runTableCommand(command))) {
-      WtNotificationService.warning('This table change could not be applied. Check the selected cells.');
+      notify.warning('This table change could not be applied. Check the selected cells.');
     }
   };
 
@@ -170,11 +178,14 @@ export function DocumentEditor({
         editorMode={editorMode}
         modeSwitching={modeSwitching}
         modeDisabled={modeDisabled}
+        readOnly={readOnly}
         formatting={formatting}
         history={history}
         table={table}
         onTableCommand={command => void handleTableCommand(command)}
-        onHistory={action => void editorRef.current?.[action]()}
+        onHistory={action => {
+          if (!readOnly) void editorRef.current?.[action]();
+        }}
         onFormat={tagName => void handleFormat(tagName)}
         onModeChange={onModeChange}
       />
@@ -191,15 +202,18 @@ export function DocumentEditor({
             codeToolbarContainer={codeToolbarContainer}
             richEditorClass="document-page__editor-document"
             content={content}
+            readOnly={readOnly}
             selectionMenuVisible={false}
             showSectionTags
             onAiEditPreviewChange={onAiEditPreviewChange}
             onSelectionFormattingChange={setFormatting}
             onHistoryStateChange={setHistory}
             onTableStateChange={setTable}
-            onSourceExportError={(detail) =>
-              WtNotificationService.error(detail.message)
-            }
+            onContentSnapshotChange={onContentSnapshotChange}
+            onSourceExportError={(detail) => {
+              onSourceExportError?.(detail);
+              notify.error(detail.message);
+            }}
           />
         </HtmlEditorPanelBody>
       </div>
@@ -208,7 +222,7 @@ export function DocumentEditor({
         wrapRef={sectionRef}
         targetSelector=".html-editor__pane--active:not(.html-editor__code)"
       />
-      <TableToolbar rootRef={sectionRef} state={table} disabled={modeDisabled || editorMode !== 'rich'}
+      <TableToolbar rootRef={sectionRef} state={table} disabled={readOnly || modeDisabled || editorMode !== 'rich'}
         onCommand={command => void handleTableCommand(command)} />
     </section>
   );

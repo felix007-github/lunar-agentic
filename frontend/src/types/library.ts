@@ -17,7 +17,7 @@ export interface LibraryOrigin {
 export interface LibraryFileVariant {
   id: string;
   filename: string;
-  contentType: string;
+  fileType: string;
   size: number;
 }
 
@@ -27,10 +27,12 @@ export interface LibraryItem {
   intakeSource?: LibraryIntakeSource | null;
   title: string;
   filename: string;
-  contentType: string;
+  fileType: string;
   size: number;
   createdAt: string;
   updatedAt: string;
+  lastModifiedAt?: string | null;
+  lastModifiedBy?: string | null;
   uploaderName: string;
   documentType: LibraryDocumentType | null;
   reviewCaseId?: string;
@@ -43,6 +45,7 @@ export interface LibraryItem {
   canEdit: boolean;
   requiresReview: boolean;
   canOpenPrivateWorkspace: boolean;
+  htmlVersion?: string;
 }
 
 export interface LibraryQuery {
@@ -81,7 +84,4 @@ export interface LibraryUpload {
 
 export interface LibraryImport {
   files: number;
-  references: number;
-  skippedSynthetic?: number;
-  warnings: string[];
 }

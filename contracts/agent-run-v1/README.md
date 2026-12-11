@@ -1,11 +1,11 @@
 # Agent Run v1
 
-这是业务运行快照契约，涵盖运行、步骤、产物和事件。Studio 用它保存运行状态，法律搜索的执行轨迹和恢复状态由 Search 模块管理。编辑提案使用 lunar-ai-edit/v1。
+这是 Studio 的业务运行快照契约，涵盖运行、步骤、产物和事件。编辑提案使用 `lunar-ai-edit/v1`。
 
 - 规范：[run.schema.json](run.schema.json)。示例位于 [fixtures](fixtures/summary-waiting.json)。
 - Studio 同一 documentId + turnId 只有一个根运行。范围判断、literal 解析、并行摘要分块和最终归并是该运行中的步骤；每个模型 RPC 的 requestId 不能冒充一个新的用户任务。
 - id 与 application 共同标识运行，revision 是该运行快照的单调版本；subject.revision 仅供展示，完整编辑器 baseVersion（generation + revision）由生产者保存并用于校验。
-- execution 必须说明真实执行器。当前 Studio 为 studio-workflow，法律搜索为 langgraph；统一快照不表示 Studio 已支持 LangGraph checkpoint 恢复。
+- `execution` 记录实际执行器。当前 Studio 使用 `studio-workflow`。
 - 步骤可保留真实 startedAt、finishedAt 与 durationMs；历史轨迹没有绝对步骤时间时省略时间字段，不根据总运行时间伪造每步的起止时间。
 
 ## 生命周期
@@ -26,5 +26,3 @@ Studio 将运行快照、请求缓存与人工处理状态保存在 PostgreSQL �
 运行和文档归属、请求幂等、版本绑定及人工决定校验保留。输入输出只保存有界证据，
 截断内容标记 `truncated` 并带摘要与原始长度，不复制整份文档 HTML、密钥或模型认证配置。
 快照最多 400000 字节，历史 `schemaVersion` 和契约样例继续保留用于已有记录兼容。
-
-法律搜索保存本模块的执行结果和 LangGraph checkpoint，供会话历史和恢复使用。

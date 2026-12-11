@@ -1,0 +1,33 @@
+.document-edit-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 8px;
+}
+
+.document-edit-presence__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--document-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.document-edit-presence__status--locked,
+.document-edit-presence__status--unavailable {
+  color: var(--document-text);
+}
+
+.document-edit-presence__name {
+  max-width: clamp(3em, 7vw, 10em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.document-edit-presence__status .document-edit-presence__avatar {
+  flex-shrink: 0;
+  background: var(--document-sage);
+  color: var(--document-accent);
+  font-weight: 600;
+}

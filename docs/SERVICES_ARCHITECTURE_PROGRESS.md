@@ -1,13 +1,13 @@
 # 服务架构实施进度
 
-> **历史阶段记录。** 本文保留 2026 年 10—11 月的拆分过程、旧端口和当时测试证据。当前后端为两个服务（Lunar API、MCP Tools）及一个进程内共享库（Lunar Gateway）；运行方式以[架构说明](ARCHITECTURE.md)、[服务总览](../services/README.md)和[开发说明](development/services.md)为准。
+> **历史阶段记录。** 本文保留 2026 年 10—11 月的拆分过程、旧端口和当时测试证据。当前后端由 Lunar API 和 Lunar AI 组成。运行方式见[架构说明](ARCHITECTURE.md)、[服务总览](../services/README.md)和[开发说明](development/services.md)。
 
-> **当前存储补充（2026-12-10）。** 运行、维护和数据库测试已统一使用 PostgreSQL，SQLite 存储、测试适配与旧导入工具均已退役；旧数据快照、校验报告和退役代码只保存在 `data/backups/`。Tools 的资料检索改为内存索引。下文 SQLite 缓存、独立 Orchestrator、旧命令和测试数字均为当时的历史证据。统一启动器匹配项目配置后按需启动本地 PG，完整验证使用 `uv run scripts/postgres.py test`；现行规则见 [Lunar API](../services/lunar-api/README.md#配置与数据)。
+> **当前存储补充（2026-12-10）。** 运行、维护和数据库测试已统一使用 PostgreSQL，SQLite 存储、测试适配与旧导入工具均已退役；旧数据快照、校验报告和退役代码只保存在 `data/backups/`。下文 SQLite 缓存、独立 Orchestrator、旧命令和测试数字均为当时的历史证据。统一启动器匹配项目配置后按需启动本地 PG，完整验证使用 `uv run scripts/postgres.py test`；现行规则见 [Lunar API](../services/lunar-api/README.md#配置与数据)。
 
-> **当前用户模块补充（2026-12-10）。** Lunar API 提供自行注册、Cookie 登录和管理员账号管理；本地启动器默认在空用户库初始化管理员并认领原工作区，关闭时由首个注册账号认领，已有账号不重置，规则见 [Auth 本地初始化](../services/lunar-api/src/lunar_api/auth/README.md#本地默认管理员)。后续用户保留独立存储归属，Data Bank 聚合现有资料供全部登录用户读取和下载，归属用户或当前管理员可管理，不搬迁源文件及元数据。原聊天、编辑工作区、Search/Citations 会话、Studio Run 与检查点仍私有，管理员无额外私聊读取权。根入口及用户初始化后校验会话，敏感操作复核当前权限；前端处理账号切换、跨标签及迟到响应。仍按单 API 实例运行，注销不等同于取消全部已启动任务。下文历史描述保留，当前边界见[架构说明](ARCHITECTURE.md#登录权限与请求分派)和 [Auth 说明](../services/lunar-api/src/lunar_api/auth/README.md)。
+> **当前用户模块补充（2026-12-10）。** Lunar API 提供自行注册、Cookie 登录和管理员账号管理；本地启动器默认在空用户库初始化管理员并认领原工作区，关闭时由首个注册账号认领，已有账号不重置，规则见 [Auth 本地初始化](../services/lunar-api/docs/auth.md#本地默认管理员)。后续用户保留独立存储归属，Data Bank 聚合现有资料供全部登录用户读取和下载，归属用户或当前管理员可管理，不搬迁源文件及元数据。原聊天、编辑工作区、Search/Citations 会话、Studio Run 与检查点仍私有，管理员无额外私聊读取权。根入口及用户初始化后校验会话，敏感操作复核当前权限；前端处理账号切换、跨标签及迟到响应。仍按单 API 实例运行，注销不等同于取消全部已启动任务。下文历史描述保留，当前边界见[架构说明](ARCHITECTURE.md#登录权限与请求分派)和 [Auth 说明](../services/lunar-api/docs/auth.md)。
 
 > 2026-10-31 更新：Node AI Service 的全部 HTTP 能力已迁入独立 uv 项目
-> [`services/orchestrator`](../services/lunar-api/src/lunar_api/studio/README.md)，默认复用 8001 端口。
+> [`services/orchestrator`](../services/lunar-api/docs/studio.md)，默认复用 8001 端口。
 > 原 Node 目录现已删除。下文描述该阶段的迁移实现、配置和资源限制。
 > 下文的 14 个服务拆分任务和旧测试数字是阶段历史，不表示仍存在 Node 运行时。
 
@@ -29,7 +29,7 @@ AI 协议、上下文、预览和 Review 编译在 App，
 - 迁移验收记录：113 项 Python 测试通过（含 35 个旧版 Provider 对照样例），Ruff、打包、真实 Gateway 与检索 API smoke 通过；这不是本次文档修改重新运行的测试。
 - 上传会话与任务仍在进程内，重启需重新上传；持久化 Worker、自动 TTL 回收和完整大文档性能基准尚未完成。
 
-当前配置、接口和验证命令见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
+当前配置、接口和验证命令见 [Orchestrator README](../services/lunar-api/docs/studio.md)。
 旧 Node 导出工具、前端旧路由 E2E 和 SSE E2E 仍有待迁移的非 Markdown 引用，不能
 用历史通过记录替代当前执行结果。旧检索部署资源已删除，外部服务需独立提供。
 
@@ -188,7 +188,7 @@ SourceDocument/HTML 更新和 Undo 恢复。
 | 模型输出不能拥有源码身份 | Gateway Provider schema 与提案组装器 | 模型只返回消息或替换文本；服务复制请求中的可信版本和范围，Lunar 再校验提案 |
 | 确定性/正则 Provider 可能被误认为产品 AI | Provider 盘点与 HTTP 测试 | 运行时模式只有 `none`/`gateway`；静态行为仅存在于测试中 |
 | HTTP 错误曾丢弃结构化服务错误消息 | `createHttpAiEditTransport()` | transport 现在解析有界服务错误 envelope，并保留安全回退消息 |
-| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/lunar-api/src/lunar_api/api/studio/streams.py`；生成中断开会取消模型，已开始的最终记录保存会完成 |
+| 旧 Node 实现曾误监听原始请求的 `close` 事件 | 服务拆分时的请求生命周期回归 | 当前取消入口为 `services/lunar-api/src/lunar_api/api/studio/streams.py`。生成中断开会取消模型，已开始的最终记录保存会完成 |
 | Vite HMR 使 `networkidle0` 无法作为可靠就绪信号 | 首次 `pnpm test:e2e:ai` 在导航时超时 | 先等待 DOM 内容，再以投影后的 ProseMirror 内容作为业务就绪条件 |
 | 真实浏览器选区必须覆盖法律文档的列表结构 | 页面 `008ea96ea08a4711b087b0d0cf46aa41` 与同级 `li` 回归 | 使用语义文本范围和稳定测试 ID，同时覆盖单段文本及同级列表块替换 |
 | 已配置的公司 Gateway 可穿过生产编辑器边界 | 实时页面选中 `advertisement`；模型返回 `replace_text` 值 `advertising notice`；接受后 SourceDocument HTML 改变，Undo 恢复原文 | 将 `AI-007` 标记为已完成，但不记录端点或凭据值 |

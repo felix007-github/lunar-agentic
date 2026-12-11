@@ -6,7 +6,7 @@
 
 2026-10-31 运行时说明：服务已迁至 Python Orchestrator，原 Node 目录已删除。
 下文保留 P4 的设计边界；聊天持久化、SSE 和文本向量缓存已由后续实现补齐，
-不属于当前待实现项。配置与验证见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。
+不属于当前待实现项。配置与验证见 [Orchestrator README](../services/lunar-api/docs/studio.md)。
 
 > 阶段边界：本 RFC 的“非目标”描述 P4 实现时点。后续 P5/P6 已增加受约束的
 > 原子多目标编辑、全文字面操作和大文档混合检索；这些后续能力不回写为 P4

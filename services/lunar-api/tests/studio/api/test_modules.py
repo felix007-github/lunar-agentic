@@ -7,14 +7,14 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
 from lunar_api.api.documents import register_routes as install_documents
 from lunar_api.api.studio import register_routes as install_studio
-from lunar_api.api.studio.handlers import register_exception_handlers
-from lunar_api.documents.module import resources as document_resources
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.module import resources as studio_resources
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.api.studio.errors import register_exception_handlers
+from lunar_api.runtime.documents.resources import resources as document_resources
+from lunar_api.runtime.studio.config import Settings
+from lunar_api.runtime.studio.resources import resources as studio_resources
 from tests.database import TestClient, database_for
 from tests.studio.fakes import StreamingModel
 

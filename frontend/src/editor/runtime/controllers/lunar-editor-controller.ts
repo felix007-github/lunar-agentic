@@ -86,6 +86,7 @@ import type {
   LunarSourceVersion,
   ReviewChangeResolvedDetail,
   RichEditorNodeClickDetail,
+  RichEditorTarget,
   SelectionMenuAction,
   SelectionMenuActionDetail,
 } from '../utils/types';
@@ -196,6 +197,17 @@ export class LunarEditorController extends EditorController {
         this.selectionFormattingChange.emit(detail),
       onSourceStateChange: (detail) => this.publishSourceStatus(detail),
     });
+    const view = this.view;
+    const dispatchTransaction = view.props.dispatchTransaction;
+    view.setProps({
+      dispatchTransaction: (transaction) => {
+        // Keep selection/navigation transactions while blocking changes from
+        // history shortcuts and node views even if their controls were focused.
+        if (this.readonly && transaction.docChanged) return;
+        if (dispatchTransaction) dispatchTransaction.call(view, transaction);
+        else view.updateState(view.state.apply(transaction));
+      },
+    });
     this.publishSourceStatus();
     this.publishSelectionFormattingState();
     this.publishHistoryState();
@@ -233,6 +245,7 @@ export class LunarEditorController extends EditorController {
       this.selectionMenuController.connect();
     }
     this.publishHistoryState();
+    this.tableStateChange.emit(getTableState(this.view));
     this.view?.dom
       .querySelectorAll<HTMLElement>('math-field.lunar-math-field')
       .forEach((mathfield) => {
@@ -368,6 +381,14 @@ export class LunarEditorController extends EditorController {
     proposal: unknown,
     requestId: string
   ): Promise<CreateAiEditPreviewResult> {
+    if (this.readonly) {
+      return {
+        kind: 'rejected',
+        code: 'source-state-unavailable',
+        message: '当前文档为只读。',
+        requestId,
+      };
+    }
     if (!this.view) {
       return {
         kind: 'rejected',
@@ -402,6 +423,13 @@ export class LunarEditorController extends EditorController {
   }
 
   async acceptAiEditPreview(): Promise<AiEditPreviewActionResult> {
+    if (this.readonly) {
+      return {
+        kind: 'rejected',
+        code: 'source-state-unavailable',
+        message: '当前文档为只读。',
+      };
+    }
     return this.view ? acceptCoreAiEditPreview(this.view) : { kind: 'missing' };
   }
 
@@ -426,6 +454,7 @@ export class LunarEditorController extends EditorController {
   }
 
   async restoreLastSynchronizedSource() {
+    if (this.readonly) return false;
     const sourceState = getLunarEditorSourceSnapshot(this.view);
     if (!sourceState) {
       return false;
@@ -454,7 +483,18 @@ export class LunarEditorController extends EditorController {
     }
   }
 
-  async revealTarget(target: RichEditorNodeClickDetail) {
+  async revealTarget(target: RichEditorTarget) {
+    if (typeof target === 'function') {
+      const view = this.view;
+      const matched = view && target(view.dom);
+      if (!view || !matched || !view.dom.contains(matched)) return false;
+      expandLunarSectionsAt(view, view.posAtDOM(matched, 0));
+      const element = view.dom.contains(matched) ? matched : target(view.dom);
+      if (!element) return false;
+      element.scrollIntoView({ block: 'center', inline: 'nearest' });
+      this.highlightTarget(element);
+      return true;
+    }
     const targetElement = findRichEditorTargetElement(this.view?.dom, target);
     const didReveal = scrollToRichEditorTarget(
       this.view?.dom,
@@ -583,6 +623,9 @@ export class LunarEditorController extends EditorController {
     const signature = JSON.stringify({
       status: detail.status,
       diagnostics: detail.diagnostics,
+      // Synchronized content can change while its status stays synchronized.
+      // Persistence subscribers need those accepted revisions, including Undo.
+      sourceVersion: getLunarEditorSourceSnapshot(this.view)?.sourceVersion,
     });
     if (signature === this.sourceStatusSignature) {
       return;

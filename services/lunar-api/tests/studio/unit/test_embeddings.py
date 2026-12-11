@@ -3,10 +3,10 @@ import json
 
 import httpx
 import pytest
+from lunar_ai.integrations.studio.embeddings import CachedEmbeddings
+from lunar_ai.runtime.studio.config import Settings
 
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.infrastructure.embeddings import CachedEmbeddings
+from lunar_api.common.studio.errors import ServiceError
 from tests.database import RetrievalStorage
 
 

@@ -5,15 +5,25 @@ from pathlib import PurePath
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from lunar_api.citations.html import CSP
+from lunar_api.api.documents.dependencies import (
+    edit_lease_hold_stream,
+    edit_lease_stream,
+    require_document_actor,
+)
 from lunar_api.common.blocking import run_blocking
-from lunar_api.documents.schemas import ReviewCaseHtmlUpdate
-from lunar_api.documents.storage import ALLOWED_TYPES
-from lunar_api.library import DocumentType, DocumentTypeFilter, IntakeSourceFilter
+from lunar_api.common.citation_html import CSP
+from lunar_api.repositories.documents.store import ALLOWED_TYPES
+from lunar_api.schemas.documents.reviews import (
+    ReviewCaseEditLease,
+    ReviewCaseEditLeaseRequest,
+    ReviewCaseEditLeaseToken,
+    ReviewCaseHtmlUpdate,
+)
+from lunar_api.services.library import DocumentType, DocumentTypeFilter, IntakeSourceFilter
 
 router = APIRouter(prefix="/api/library", tags=["library"])
 
@@ -23,10 +33,10 @@ class RenameItem(BaseModel):
     title: Annotated[str, Field(strict=True)]
 
 
-def library(request: Request):
+def library(request: Request, *, actor=None):
     local = request.app.state.library
     shared = getattr(request.app.state, "shared_library", None)
-    return shared.for_user(request.state.user, local) if shared is not None else local
+    return shared.for_user(actor or request.state.user, local) if shared is not None else local
 
 
 @router.get("")
@@ -67,12 +77,12 @@ async def upload(
     for file in files:
         filename = re.split(r"[/\\]", file.filename or "unnamed")[-1]
         filename = re.sub(r"[\x00-\x1f\x7f]", "", filename)[:180] or "unnamed"
-        content_type = ALLOWED_TYPES.get(PurePath(filename).suffix.lower())
+        file_type = ALLOWED_TYPES.get(PurePath(filename).suffix.lower())
         try:
-            if content_type is None:
+            if file_type is None:
                 skipped.append({"filename": filename, "reason": "仅支持 PDF、HTML 文件。"})
             else:
-                accepted.append((filename, content_type, await file.read()))
+                accepted.append((filename, file_type, await file.read()))
         finally:
             await file.close()
     result = await run_blocking(
@@ -107,23 +117,73 @@ def open_html_review(identifier: str, request: Request):
 
 @router.put("/items/{identifier}/html")
 def update_review_html(identifier: str, body: ReviewCaseHtmlUpdate, request: Request):
-    return {"item": library(request).update_review_html(identifier, body.html)}
+    return library(request).update_review_html(
+        identifier,
+        body.html,
+        expected_version=body.expected_version,
+        lease_id=body.lease_id,
+        actor_id=(getattr(request.state, "user", None) or {}).get("id"),
+    )
+
+
+@router.post("/items/{identifier}/edit-lease", response_model=ReviewCaseEditLease)
+def review_edit_lease(
+    identifier: str,
+    body: ReviewCaseEditLeaseRequest,
+    request: Request,
+    actor: Annotated[dict, Depends(require_document_actor)],
+    renew_only: bool = False,
+):
+    return library(request).edit_lease(
+        identifier, actor=actor, lease_id=body.lease_id, acquire=body.acquire, renew_only=renew_only
+    )
+
+
+@router.get("/items/{identifier}/edit-lease/events", dependencies=[Depends(require_document_actor)])
+def review_edit_lease_events(identifier: str, request: Request):
+    return edit_lease_stream(request, library(request).review_edit_watch(identifier))
+
+
+@router.post("/items/{identifier}/edit-lease/hold")
+def hold_review_edit_lease(
+    identifier: str,
+    body: ReviewCaseEditLeaseToken,
+    request: Request,
+    actor: Annotated[dict, Depends(require_document_actor)],
+):
+    def renew(current):
+        return library(request, actor=current).edit_lease(
+            identifier, actor=current, lease_id=body.lease_id, acquire=True, renew_only=True
+        )
+
+    return edit_lease_hold_stream(request, actor, renew)
+
+
+@router.post("/items/{identifier}/edit-lease/release", status_code=204)
+def release_review_edit_lease(
+    identifier: str,
+    body: ReviewCaseEditLeaseToken,
+    request: Request,
+    actor: Annotated[dict, Depends(require_document_actor)],
+) -> Response:
+    library(request).release_edit_lease(identifier, actor=actor, lease_id=body.lease_id)
+    return Response(status_code=204)
 
 
 @router.get("/items/{identifier}/download")
 def download(identifier: str, request: Request, inline: bool = False):
     item, content = library(request).resolve(identifier, for_download=True)
-    content_type = item["contentType"]
-    disposition = "inline" if inline and content_type == "application/pdf" else "attachment"
+    file_type = item["fileType"]
+    disposition = "inline" if inline and file_type == "application/pdf" else "attachment"
     filename = quote(item["filename"], safe="")
     headers = {
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{filename}",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     }
-    if content_type == "text/html":
+    if file_type == "text/html":
         headers["Content-Security-Policy"] = CSP
-    return Response(content, media_type=content_type, headers=headers)
+    return Response(content, media_type=file_type, headers=headers)
 
 
 @router.delete("/items/{identifier}", status_code=204)

@@ -1,1 +1,1 @@
-"""HTTP API for HTML citation annotations."""
+"""HTTP endpoints for HTML conversation attachments and saved citations."""

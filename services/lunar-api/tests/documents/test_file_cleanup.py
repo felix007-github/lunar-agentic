@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from lunar_api.documents.cleanup_files import main as cleanup_main
-from lunar_api.documents.storage import FileNotFoundInStore
+from lunar_api.repositories.documents.store import DocumentSaveConflict, FileNotFoundInStore
 from tests.database import Store, TestClient
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 
 PDF = b"%PDF-1.4 cleanup test"
 HTML = "<html><body>version zero</body></html>"
@@ -39,7 +39,13 @@ def test_http_save_twice_then_delete_reclaims_all_versions(client: TestClient) -
     case_id, pdf_id, original_id = make_case(store)
     versions = [original_id]
     for text in ("first update", "second update"):
-        response = client.put(f"/api/review-cases/{case_id}/html", json={"html": f"<p>{text}</p>"})
+        response = client.put(
+            f"/api/review-cases/{case_id}/html",
+            json={
+                "html": f"<p>{text}</p>",
+                "expected_version": store.get_review_case(case_id)["html_version"],
+            },
+        )
         assert response.status_code == 200
         versions.append(response.json()["html_file_id"])
         assert client.get(f"/api/files/{versions[-2]}/download").status_code == 404
@@ -56,9 +62,17 @@ def test_shared_versions_survive_until_the_last_reference_is_released(tmp_path: 
     store = Store(tmp_path)
     first_id, pdf_id, original_id = make_case(store)
     second_id = store.create_review_case(pdf_id, original_id)["id"]
-    latest = store.update_review_case_html(first_id, "<p>shared replacement</p>")
+    latest = store.update_review_case_html(
+        first_id,
+        "<p>shared replacement</p>",
+        expected_version=store.get_review_case(first_id)["html_version"],
+    )
     assert store.file_path(original_id).is_file()
-    same_latest = store.update_review_case_html(second_id, "<p>shared replacement</p>")
+    same_latest = store.update_review_case_html(
+        second_id,
+        "<p>shared replacement</p>",
+        expected_version=store.get_review_case(second_id)["html_version"],
+    )
     assert same_latest["html_file_id"] == latest["html_file_id"]
     with pytest.raises(FileNotFoundInStore):
         store.get_file(original_id)
@@ -71,9 +85,18 @@ def test_shared_versions_survive_until_the_last_reference_is_released(tmp_path: 
 def test_identical_save_and_invalid_update_preserve_current_content(tmp_path: Path) -> None:
     store = Store(tmp_path)
     case_id, _, original_id = make_case(store)
-    assert store.update_review_case_html(case_id, HTML)["html_file_id"] == original_id
+    assert (
+        store.update_review_case_html(
+            case_id, HTML, expected_version=store.get_review_case(case_id)["html_version"]
+        )["html_file_id"]
+        == original_id
+    )
     with pytest.raises(ValueError, match="unclosed"):
-        store.update_review_case_html(case_id, "<script>invalid")
+        store.update_review_case_html(
+            case_id,
+            "<script>invalid",
+            expected_version=store.get_review_case(case_id)["html_version"],
+        )
     assert store.get_review_case(case_id)["html_file_id"] == original_id
     assert store.file_path(original_id).read_text() == HTML
     assert len(list(store.files_dir.iterdir())) == 2
@@ -82,13 +105,21 @@ def test_identical_save_and_invalid_update_preserve_current_content(tmp_path: Pa
 def test_concurrent_saves_leave_only_the_current_version(tmp_path: Path) -> None:
     store = Store(tmp_path)
     case_id, pdf_id, _ = make_case(store)
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        list(
-            executor.map(
-                lambda number: store.update_review_case_html(case_id, f"<p>update {number}</p>"),
-                range(12),
+    baseline = store.get_review_case(case_id)["html_version"]
+
+    def save(number):
+        try:
+            store.update_review_case_html(
+                case_id, f"<p>update {number}</p>", expected_version=baseline
             )
-        )
+            return True
+        except DocumentSaveConflict:
+            return False
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(save, range(12)))
+    assert results.count(True) == 1
+    assert results.count(False) == 11
     latest_id = store.get_review_case(case_id)["html_file_id"]
     assert {path.name for path in store.files_dir.iterdir()} == {pdf_id, latest_id}
     with closing(store._connect()) as conn:
@@ -100,7 +131,11 @@ def test_recent_reupload_is_available_for_a_new_case(tmp_path: Path) -> None:
     case_id, pdf_id, original_id = make_case(store)
     backdate(store, original_id)
     store.save_file("again.html", "text/html", HTML.encode())
-    store.update_review_case_html(case_id, "<p>replacement</p>")
+    store.update_review_case_html(
+        case_id,
+        "<p>replacement</p>",
+        expected_version=store.get_review_case(case_id)["html_version"],
+    )
     assert store.file_path(original_id).is_file()
     second_id = store.create_review_case(pdf_id, original_id)["id"]
     store.delete_review_case(second_id)
@@ -122,7 +157,11 @@ def test_reupload_between_commit_and_unlink_keeps_its_content(
         return remove_contents(file_ids)
 
     monkeypatch.setattr(store, "_remove_file_contents", reupload_then_remove)
-    store.update_review_case_html(case_id, "<p>replacement</p>")
+    store.update_review_case_html(
+        case_id,
+        "<p>replacement</p>",
+        expected_version=store.get_review_case(case_id)["html_version"],
+    )
     assert store.file_path(original_id).read_text() == HTML
 
 
@@ -181,7 +220,13 @@ def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", fail_old_content)
-        response = client.put(f"/api/review-cases/{case_id}/html", json={"html": "<p>new</p>"})
+        response = client.put(
+            f"/api/review-cases/{case_id}/html",
+            json={
+                "html": "<p>new</p>",
+                "expected_version": store.get_review_case(case_id)["html_version"],
+            },
+        )
         assert response.status_code == 200
     assert client.get(f"/api/files/{original_id}/download").status_code == 404
     assert original_path.exists()
@@ -194,7 +239,9 @@ def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
 def test_unknown_case_update_does_not_create_an_orphan(tmp_path: Path) -> None:
     store = Store(tmp_path)
     with pytest.raises(KeyError):
-        store.update_review_case_html("missing-case", "<p>must not be written</p>")
+        store.update_review_case_html(
+            "missing-case", "<p>must not be written</p>", expected_version="0" * 32
+        )
     assert list(store.files_dir.iterdir()) == []
 
 
@@ -202,7 +249,8 @@ def test_cleanup_cli_without_postgres_preserves_legacy_files(
     tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "lunar_api.documents.cleanup_files.config.Settings",
+        cleanup_files.config,
+        "Settings",
         lambda: SimpleNamespace(database_url=None, paths={"documents": tmp_path}),
     )
     store = Store(tmp_path)
@@ -211,7 +259,7 @@ def test_cleanup_cli_without_postgres_preserves_legacy_files(
     before = store.get_file(old["id"])
     for arguments in (["--data-dir", str(tmp_path)], ["--data-dir", str(tmp_path), "--apply"]):
         with pytest.raises(SystemExit) as error:
-            cleanup_main(arguments)
+            cleanup_files.main(arguments)
         assert error.value.code == 2
         assert "DATABASE_URL is required" in capsys.readouterr().err
         assert store.file_path(old["id"]).read_bytes() == b"<p>old orphan</p>"

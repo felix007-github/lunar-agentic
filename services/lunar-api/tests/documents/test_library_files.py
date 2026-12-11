@@ -9,7 +9,7 @@ import pytest
 from psycopg import sql
 
 from lunar_api.common.errors import ServiceError
-from lunar_api.documents.storage import FileNotFoundInStore
+from lunar_api.repositories.documents.store import FileNotFoundInStore
 from tests.database import Store
 
 PDF = b"%PDF-1.4 retained data bank fixture"
@@ -92,20 +92,26 @@ def test_data_bank_review_delete_retains_legacy_files_and_cascades_only_chat(tmp
         assert connection.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 0
 
 
-def test_saved_html_keeps_original_and_latest_version_durable_after_case_deletion(tmp_path):
+def test_saved_html_keeps_only_latest_version_durable_after_case_deletion(tmp_path):
     store = Store(tmp_path)
     pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
     html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
     case = store.create_review_case(pdf["id"], html["id"])
-    updated = store.update_review_case_html(case["id"], "<p>Edited durable HTML</p>")
+    updated = store.update_review_case_html(
+        case["id"],
+        "<p>Edited durable HTML</p>",
+        expected_version=store.get_review_case(case["id"])["html_version"],
+    )
     latest = updated["html_file_id"]
     assert latest != html["id"]
-    assert file_count(store, "library_files") == 3
+    assert file_count(store, "library_files") == 2
+    assert not (store.files_dir / html["id"]).exists()
 
     store.delete_review_case(case["id"])
-    backdate(store, [pdf["id"], html["id"], latest])
+    backdate(store, [pdf["id"], latest])
     assert store.cleanup_unreferenced_files(dry_run=False)["candidate_count"] == 0
-    assert store.file_path(html["id"]).read_bytes() == HTML
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(html["id"])
     assert store.file_path(latest).read_text() == "<p>Edited durable HTML</p>"
     assert all(row["retained"] for row in store.list_files())
 
@@ -133,22 +139,33 @@ def test_standalone_html_review_reopens_latest_save_without_leaking_old_versions
     assert first["document_type"] == "law"
     assert store.list_review_cases() == ([first], 1)
 
-    draft = store.update_review_case_html(first["id"], "<p>First edit</p>")
+    draft = store.update_review_case_html(
+        first["id"],
+        "<p>First edit</p>",
+        expected_version=store.get_review_case(first["id"])["html_version"],
+    )
     assert store.retain_all_files() == 0
-    latest = store.update_review_case_html(first["id"], "<p>Second edit</p>")
-    assert store.open_html_review(original["id"]) == latest
+    latest = store.update_review_case_html(
+        first["id"],
+        "<p>Second edit</p>",
+        expected_version=store.get_review_case(first["id"])["html_version"],
+    )
+    assert store.open_html_review(original["id"]) == {
+        key: value for key, value in latest.items() if key not in {"html", "files"}
+    }
     rows = {row["id"]: row for row in store.list_files()}
-    for identifier in (original["id"], latest["html_file_id"]):
+    for identifier in (latest["html_file_id"],):
         assert store.get_library_file(identifier) == rows[identifier]
         assert rows[identifier]["review_case_id"] == first["id"]
     with pytest.raises(FileNotFoundInStore):
         store.get_library_file(draft["html_file_id"])
-    with pytest.raises(ServiceError) as deletion:
-        store.delete_library_file(original["id"])
-    assert deletion.value.status == 409
+    with pytest.raises(FileNotFoundInStore):
+        store.get_library_file(original["id"])
+    assert not (store.files_dir / original["id"]).exists()
 
     store.delete_review_case(first["id"], retain_files=True)
-    assert store.file_path(original["id"]).read_bytes() == HTML
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(original["id"])
     assert store.file_path(latest["html_file_id"]).read_bytes() == b"<p>Second edit</p>"
     assert all(row["retained"] and row["review_case_id"] is None for row in store.list_files())
 

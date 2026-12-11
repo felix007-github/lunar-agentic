@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lunar_api.documents import cleanup_files
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 
 
 def postgres_settings(directory):

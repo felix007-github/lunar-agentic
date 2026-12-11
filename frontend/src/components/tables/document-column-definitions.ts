@@ -14,9 +14,9 @@ export function intakeSourceName(source?: LibraryIntakeSource | null) {
   return (source && intakeSourceNames[source]) || intakeSourceNames.unrecorded;
 }
 
-export function contentTypeName(contentType: string) {
-  if (contentType === "application/vnd.lunar.review") return "PDF / HTML";
-  if (contentType === "application/pdf") return "PDF";
-  if (contentType.startsWith("text/html")) return "HTML";
+export function fileTypeName(fileType: string) {
+  if (fileType === "application/vnd.lunar.review") return "PDF / HTML";
+  if (fileType === "application/pdf") return "PDF";
+  if (fileType.startsWith("text/html")) return "HTML";
   return "文本";
 }

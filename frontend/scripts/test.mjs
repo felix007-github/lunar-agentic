@@ -32,6 +32,8 @@ const suites = {
     browser('studio-sse', 'studio', 'tests/browser/ai-chat-sse-e2e.mjs'),
     browser('studio-navigation', 'studio', 'tests/browser/ai-chat-node-navigation-e2e.mjs'),
     browser('studio-runs', 'studio', 'tests/browser/studio-runs-e2e.mjs'),
+    browser('studio-persistence', 'studio', 'tests/browser/document-persistence-e2e.mjs'),
+    browser('studio-edit-lease', 'studio', 'tests/browser/document-edit-lease-e2e.mjs'),
     ...discoverBrowser('search'),
     browser('citations', 'citations', 'tests/browser/citations-e2e.mjs'),
   ],

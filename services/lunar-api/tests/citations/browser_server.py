@@ -1,6 +1,5 @@
-"""Isolated real API with a deterministic citation model for browser regressions."""
+"""Isolated Assistant API with controlled attachment answers for browser regressions."""
 
-import asyncio
 import json
 import os
 import re
@@ -13,36 +12,23 @@ from lunar_api.config import Settings
 from lunar_api.storage.database import PostgresDatabase
 from tests.database import ensure_browser_database_url
 
-QUOTES = [
-    ("Example v. Sample, 123 Test 456 (2026)", "case"),
-    ("《示例法》第十二条", "statute"),
-    ("Article 14 of the Sample Act", "article"),
-]
+PAYMENT = "项目分两个阶段交付，第二阶段验收后支付尾款。"
 
 
-class CitationModel:
-    def __init__(self):
-        self.calls = 0
+class AttachmentModel:
+    endpoint = "https://test.invalid"
 
     def public(self):
-        return {"configured": True}
+        return {"configured": True, "model": "attachment-test-model"}
 
     async def complete(self, messages):
-        self.calls += 1
-        await asyncio.sleep(0.3)
-        candidates = []
-        for block in json.loads(messages[-1]["content"])["blocks"]:
-            for quote, kind in QUOTES:
-                for occurrence in range(block["text"].count(quote)):
-                    candidates.append(
-                        {
-                            "blockId": block["id"],
-                            "quote": quote,
-                            "kind": kind,
-                            "occurrence": occurrence,
-                        }
-                    )
-        return json.dumps({"citations": candidates}, ensure_ascii=False)
+        request = json.loads(messages[-1]["content"])
+        if "message" in request:
+            return json.dumps({"mode": "document"})
+        source = re.search(r"\[(b\d+)\] " + re.escape(PAYMENT), request["document"])
+        if source is None:
+            return json.dumps({"content": "附件中未找到付款约定。", "blockIds": []})
+        return json.dumps({"content": PAYMENT, "blockIds": [source[1]]}, ensure_ascii=False)
 
 
 if __name__ == "__main__":
@@ -52,7 +38,6 @@ if __name__ == "__main__":
         raise ValueError("An isolated browser schema prefix is required")
     database = PostgresDatabase(os.environ["TEST_DATABASE_URL"], prefix)
     port = int(os.environ["CITATION_TEST_API_PORT"])
-    model = CitationModel()
     app = create_app(
         Settings(
             data_dir=Path(os.environ["CITATION_TEST_DATA"]),
@@ -61,12 +46,8 @@ if __name__ == "__main__":
             environ={},
             env_file=None,
         ),
-        overrides={"citation_provider": model, "database": database},
+        overrides={"search_provider": AttachmentModel(), "database": database},
     )
-
-    @app.get("/_test/citation-model")
-    def count():
-        return {"calls": model.calls}
 
     try:
         uvicorn.run(

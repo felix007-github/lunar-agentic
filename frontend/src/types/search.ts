@@ -1,21 +1,31 @@
-export type ChatRun = {
-  requestId: string; conversationId: string;
-  status: 'running' | 'interrupted' | 'complete' | 'failed' | 'cancelled';
-  stage: { id: string; text: string }; updatedAt: string; resumable: boolean; reason?: string;
-  completedSteps?: string[]; nextSteps?: string[];
+import type { LibraryDocumentType } from './library';
+
+export type ContractSourceLocation = {
+  occurrence: number; matchCount: number; before?: string; after?: string; quote?: string;
 };
+type SourceText = { id: string; title: string; text: string };
+export type LibraryAnswerSource = SourceText & {
+  itemId: string; section?: string; location?: ContractSourceLocation;
+  documentType?: LibraryDocumentType | null; match?: 'name' | 'body';
+};
+type AnswerSource = LibraryAnswerSource | (SourceText & {
+  itemId?: never; jurisdiction: string; year: number; synthetic?: boolean;
+});
 export type Message = {
   id?: string; role: string; content: string; status?: string; requestId?: string;
-  kind?: string; stage?: string; skillId?: string;
+  kind?: string; stage?: string;
   citationDocumentId?: string; citationFilename?: string;
   attachmentContext?: { id: string; filename: string; revision: number; blockIds: string[] };
   attachmentClarification?: { questionMessageId: string; options: { id: string; filename: string }[] };
-  run?: ChatRun;
+  materialClarification?: {
+    questionMessageId: string;
+    options: { kind: 'attachment' | 'library'; id: string; title: string }[];
+  };
   summary?: { conclusion: string; points: { text: string; citationIds: string[] }[]; limitations: string };
-  sources?: { id: string; title: string; jurisdiction: string; year: number; text: string; synthetic?: boolean }[];
+  sources?: AnswerSource[];
 };
 export type Conversation = { id: string; title?: string; messages: Message[] };
 export type ChatState = {
-  configured: boolean; conversations: { id: string; title: string }[];
-  tasks: { id: string; question: string }[];
+  conversations: { id: string; title: string }[];
 };
+export type AssistantAiStatus = 'ready' | 'unconfigured' | 'unavailable';

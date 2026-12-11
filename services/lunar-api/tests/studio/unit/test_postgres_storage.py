@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from lunar_api.studio.core.errors import ServiceError
+from lunar_api.common.studio.errors import ServiceError
 from tests.database import RetrievalStorage, RunStore
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")

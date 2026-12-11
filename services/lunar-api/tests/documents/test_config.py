@@ -9,10 +9,80 @@ import httpx
 import pytest
 
 from lunar_api import config
-from lunar_api.documents.cleanup_files import main as cleanup_files
 from tests.database import TestClient
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 from tests.factories import create_app as platform_app
 from tests.factories import documents_app as create_app
+
+
+def test_document_cleanup_script_help_is_safe_from_another_working_directory(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", cleanup_files.__file__, "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "DATABASE_URL": ""},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    for option in ("--data-dir", "--user-id", "--older-than-hours", "--apply"):
+        assert option in result.stdout
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.fixture(scope="module")
+def cleanup_launcher_python():
+    root = Path(cleanup_files.__file__).resolve().parents[1]
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    root_python = root / ".venv" / executable
+    api_python = root / "services" / "lunar-api" / ".venv" / executable
+    if not root_python.is_file() or not api_python.is_file():
+        pytest.skip("Separate root and API virtual environments are required for handoff checks")
+    probe = subprocess.run(
+        [
+            str(root_python),
+            "-I",
+            "-B",
+            "-c",
+            "from importlib.util import find_spec; print(find_spec('lunar_api') is None)",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    if probe.stdout.strip() != "True":
+        pytest.skip("Root Python already has lunar_api; it cannot exercise the API handoff")
+    return root_python
+
+
+@pytest.mark.parametrize(
+    ("argument", "returncode", "output"),
+    [
+        ("--help", 0, "--older-than-hours"),
+        ("--unknown-cleanup-option", 2, "unrecognized arguments: --unknown-cleanup-option"),
+    ],
+)
+def test_document_cleanup_root_python_handoff_preserves_output_and_exit_code(
+    tmp_path, cleanup_launcher_python, argument, returncode, output
+):
+    result = subprocess.run(
+        [str(cleanup_launcher_python), "-I", "-B", cleanup_files.__file__, argument],
+        cwd=tmp_path,
+        env={**os.environ, "DATABASE_URL": ""},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == returncode, result.stderr
+    assert output in (result.stdout if returncode == 0 else result.stderr)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -30,17 +100,16 @@ def test_fresh_module_import_and_explicit_document_app_stay_configuration_isolat
 from pathlib import Path
 from types import SimpleNamespace
 import pydantic_settings
-import lunar_gateway
+import lunar_ai.integrations.models.config
 import pytest
 
 def forbidden(*args, **kwargs):
     raise AssertionError('Module import or an explicit directory must not read deployment settings')
 
 pydantic_settings.BaseSettings.__init__ = forbidden
-lunar_gateway.load_config = forbidden
+lunar_ai.integrations.models.config.load_config = forbidden
 from tests.factories import documents_app as create_app
-from lunar_api.documents.cleanup_files import main
-from lunar_api.documents import cleanup_files
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 assert not Path('data').exists()
 with pytest.raises(TypeError):
     create_app()
@@ -53,7 +122,7 @@ cleanup_files.config.Settings = lambda: SimpleNamespace(
     database_url=None, paths={'documents': Path('explicit-documents')}
 )
 with pytest.raises(SystemExit) as error:
-    main(['--data-dir', 'explicit-documents'])
+    cleanup_files.main(['--data-dir', 'explicit-documents'])
 assert error.value.code == 2
 assert not Path('data').exists()
 """
@@ -99,7 +168,7 @@ def test_document_cleanup_rejects_missing_postgres_configuration(tmp_path, monke
         lambda: SimpleNamespace(database_url=None, paths={"documents": tmp_path}),
     )
     with pytest.raises(SystemExit) as error:
-        cleanup_files([])
+        cleanup_files.main([])
     assert error.value.code == 2
     assert list(tmp_path.iterdir()) == []
 

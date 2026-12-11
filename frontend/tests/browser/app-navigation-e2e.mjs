@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { mockedEditLease } from './fixtures/edit-lease.fixture.mjs';
 
 // Navigation is read-only. Every business request stays in this local fixture.
 const directory = fileURLToPath(new URL(`../../.cache/app-navigation/${randomUUID()}/`, import.meta.url));
@@ -22,16 +23,22 @@ const vite = await createServer({
 });
 const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [], editorChromeGeometries = [];
 const routes = [
-  ['/files-center', '.files-center-container'], ['/search', '.search-page'], ['/users', '.user-management-page'],
+  ['/files-center', '.files-center-container'], ['/assistant', '.assistant-page'], ['/users', '.user-management-page'],
 ];
 const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
 const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}${Array.from({ length: 50 }, (_, index) => `\n<p>Visible fixture passage ${index + 1}. Keyboard navigation must keep this document readable below its controls.</p>`).join('')}</body></html>`;
+Object.assign(reviewCase, { html: sourceHtml, html_version: '0'.repeat(32) });
 let browser, page;
+let libraryUnavailable = false;
 try {
   await vite.listen();
   const origin = new URL(vite.resolvedUrls.local[0]).origin;
   browser = await puppeteer.launch({ headless: 'shell', ignoreDefaultArgs: ['--hide-scrollbars'], timeout: 120_000 });
   page = await browser.newPage();
+  page.on('dialog', dialog => {
+    if (dialog.type() === 'beforeunload') void dialog.accept();
+    else { errors.push(`Unexpected browser dialog: ${dialog.message()}`); void dialog.dismiss(); }
+  });
   page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(120_000);
   await page.setViewport({ width: 1600, height: 1000 });
@@ -43,18 +50,22 @@ try {
   await page.setRequestInterception(true);
   async function intercept(request) {
     const url = new URL(request.url());
+    const lease = url.origin === origin && mockedEditLease(request);
+    if (lease?.id === reviewCase.review_case_id) return lease.respond(reviewCase.html_version, 'Navigation');
     const json = (body, status = 200) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname.startsWith('/api/')) {
       requests.push(`${request.method()} ${url.pathname}`);
       if (request.method() !== 'GET') { writes.push(`${request.method()} ${url.pathname}`); return json({ error: 'Navigation must not write or call models.' }, 500); }
+      if (url.pathname === '/api/library' && libraryUnavailable) return json({ message: 'Library unavailable' }, 503);
       const body = new Map([
-        ['/api/auth/me', { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', active: true, createdAt: '2026-12-10T00:00:00Z' } }],
+        ['/api/auth/me', { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', documentPermission: 'edit', active: true, createdAt: '2026-12-10T00:00:00Z' } }],
         ['/api/auth/status', { setupRequired: false, registrationEnabled: true }],
         ['/api/auth/users', { items: [] }],
         ['/api/library', { items: [], total: 0, page: 1, size: 10, counts: { file: 0, reference: 0 } }],
         ['/api/review-cases/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
-        ['/api/legal/state', { configured: false, conversations: [], tasks: [] }],
+        ['/api/legal/state', { configured: false, conversations: [] }],
+        ['/api/legal/ai-status', { status: 'unconfigured' }],
       ]).get(url.pathname);
       if (url.pathname === '/api/files/navigation-html/download') return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: sourceHtml });
       if (body !== undefined) return json(body);
@@ -91,6 +102,18 @@ try {
     });
     assert.ok(aligned, 'The sidebar and Data Bank pagination footers must align');
   }
+  const libraryTable = '.files-center-container .ant-table-content';
+  async function assertEmptyLibraryFits(label) {
+    await page.waitForSelector(libraryTable + ' .ant-table-placeholder', { visible: true });
+    await page.waitForSelector('.files-center-container .ant-spin-spinning', { hidden: true });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const metrics = await page.$eval(libraryTable, viewport => {
+      viewport.scrollLeft = viewport.scrollWidth;
+      return { scrollLeft: viewport.scrollLeft, overflow: viewport.scrollWidth - viewport.clientWidth,
+        scrollbarHeight: viewport.offsetHeight - viewport.clientHeight };
+    });
+    assert.deepEqual(metrics, { scrollLeft: 0, overflow: 0, scrollbarHeight: 0 }, `${label} must fit the table viewport`);
+  }
   async function libraryUploadDialog() {
     const trigger = '.files-center-container .top-header wt-button';
     const dialog = '.library-upload-modal';
@@ -122,7 +145,7 @@ try {
     }
   }
 
-  for (const removed of ['/memory', '/evolution', '/agent', '/flows', '/flows?view=runs&task=retired', '/human-loop', '/human-loop/material/retired']) {
+  for (const removed of ['/search', '/memory', '/evolution', '/agent', '/flows', '/flows?view=runs&task=retired', '/human-loop', '/human-loop/material/retired']) {
     await page.goto(origin + removed, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.files-center-container');
     assert.equal(new URL(page.url()).pathname, '/files-center');
@@ -132,11 +155,11 @@ try {
   await page.waitForSelector('.files-center-container');
   assert.equal(new URL(page.url()).pathname, '/files-center', 'The removed evaluation route falls back to the file center');
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', link => link.getAttribute('aria-label')), 'Data Bank');
-  assert.equal(await page.$eval('.app-navigation a[href="/search"]', link => link.getAttribute('aria-label')), 'Assistant');
+  assert.equal(await page.$eval('.app-navigation a[href="/assistant"]', link => link.getAttribute('aria-label')), 'Assistant');
   await Promise.all([
     page.waitForSelector('.app-brand wt-icon-dashboard svg'),
     page.waitForSelector('.app-navigation a[href="/files-center"] wt-icon-article svg'),
-    page.waitForSelector('.app-navigation a[href="/search"] wt-icon-tips svg'),
+    page.waitForSelector('.app-navigation a[href="/assistant"] wt-icon-tips svg'),
     page.waitForSelector('.app-navigation-collapse wt-icon-left_panel_close svg'),
   ]);
   const iconSizes = await page.$$eval('.app-navigation .app-navigation-icon wt-icon svg', icons =>
@@ -146,6 +169,14 @@ try {
     }),
   );
   assert.deepEqual(iconSizes, [[18, 18], [18, 18]]);
+  await assertEmptyLibraryFits('An empty Data Bank');
+  libraryUnavailable = true;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.files-center-container .library-feedback[role="alert"]', { visible: true });
+  await assertEmptyLibraryFits('A Data Bank with a 503 response and no rows');
+  libraryUnavailable = false;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.files-center-container');
   await page.evaluate(() => { window.__platformNavigationMarker = 'same-react-document'; window.__navigationContent = document.querySelector('.files-center-container'); });
   await sidebarWidth(200);
   assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), routes.map(([href]) => href));
@@ -179,11 +210,11 @@ try {
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   assert.equal(await page.$eval('.app-sidebar', element => getComputedStyle(element).transitionDuration), '0s');
   await page.emulateMediaFeatures([]);
-  await navigate('/search', '.search-page');
-  await page.waitForSelector('.search-page textarea:not(:disabled)');
-  await page.type('.search-page textarea', '保留尚未发送的问题');
+  await navigate('/assistant', '.assistant-page');
+  await page.waitForSelector('.assistant-page textarea:not(:disabled)');
+  await page.type('.assistant-page textarea', '保留尚未发送的问题');
   await page.click(collapse); await sidebarWidth(72); await page.click(expand); await sidebarWidth(200);
-  assert.equal(await page.$eval('.search-page textarea', element => element.value), '保留尚未发送的问题');
+  assert.equal(await page.$eval('.assistant-page textarea', element => element.value), '保留尚未发送的问题');
 
   await page.setViewport({ width: 901, height: 844 });
   await page.waitForSelector(collapse, { visible: true }); await sidebarWidth(200);
@@ -199,11 +230,11 @@ try {
   assert.equal(await page.$eval(open, element => element.getAttribute('aria-controls')), 'platform-navigation');
   const closedTop = await page.$eval('.app-content', element => element.getBoundingClientRect().top);
   await page.click('#history-toggle');
-  await page.waitForSelector('.search-page .sidebar.open', { visible: true });
+  await page.waitForSelector('.assistant-page .sidebar.open', { visible: true });
   async function drawerBelowNavigation() {
     const geometry = await page.evaluate(() => {
       const sidebar = document.querySelector('.app-sidebar').getBoundingClientRect();
-      const drawer = document.querySelector('.search-page .sidebar.open').getBoundingClientRect();
+      const drawer = document.querySelector('.assistant-page .sidebar.open').getBoundingClientRect();
       const toggle = document.querySelector('.app-mobile-navigation-toggle');
       const button = toggle.getBoundingClientRect();
       return { navigationBottom: sidebar.bottom, drawerTop: drawer.top, drawerBottom: drawer.bottom, viewportHeight: innerHeight, toggleReachable: document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)?.closest('button') === toggle };
@@ -225,13 +256,17 @@ try {
   assert.ok(panel.contentTop > closedTop); assert.ok(panel.contentTop >= panel.navBottom - 1);
   assert.equal(panel.modal, false); assert.equal(panel.vertical, true); await noOverflow();
   await drawerBelowNavigation();
-  assert.equal(await page.$eval('.search-page textarea', element => element.value), '保留尚未发送的问题', 'Opening the mobile panel must retain the page state');
+  assert.equal(await page.$eval('.assistant-page textarea', element => element.value), '保留尚未发送的问题', 'Opening the mobile panel must retain the page state');
   await page.screenshot({ path: directory + 'navigation-mobile-open.png', fullPage: true, waitForFonts: false });
-  await page.focus('.app-navigation a[href="/search"]'); await page.keyboard.press('Escape');
+  await page.focus('.app-navigation a[href="/assistant"]'); await page.keyboard.press('Escape');
   await page.waitForSelector(open, { visible: true }); await page.waitForSelector('#platform-navigation', { hidden: true });
   assert.equal(await page.$eval(open, element => element === document.activeElement), true, 'Escape returns focus to the navigation toggle');
   await page.click(open); await page.click(close); await page.waitForSelector('#platform-navigation', { hidden: true });
   for (const [href, selector] of [...routes.slice(1).reverse(), routes[0]]) await navigate(href, selector, true);
+  assert.ok(await page.$eval(libraryTable, viewport => {
+    viewport.scrollLeft = viewport.scrollWidth;
+    return viewport.scrollLeft > 0;
+  }), 'Narrow screens must retain access to the remaining table headers');
   await libraryUploadDialog();
   await page.screenshot({ path: directory + 'navigation-mobile.png', fullPage: true, waitForFonts: false });
 
@@ -529,6 +564,10 @@ try {
   await page.waitForFunction(({ key, width }) => Math.abs(Number(localStorage.getItem(key)) - width) < 2, {}, { key: assistantPreference, width: reducedAssistantWidth });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.ProseMirror #navigation-paragraph');
+  const discardLayoutDraft = await page.waitForFunction(() => [...document.querySelectorAll('wt-button')].find(button => button.textContent.trim() === '放弃草稿'));
+  await discardLayoutDraft.asElement().click();
+  await discardLayoutDraft.dispose();
+  await page.waitForFunction(() => !document.body.textContent.includes('发现未保存的本机草稿'));
   await editorWithoutPlatformNavigation();
   assert.ok(Math.abs(await assistantWidth() - reducedAssistantWidth) < 2, 'Reload must preserve the existing assistant-width preference');
   assert.equal(await page.evaluate(key => localStorage.getItem(key), preferenceKey), 'true', 'Entering or reloading the editor must retain the hidden navigation preference');
@@ -617,28 +656,32 @@ try {
   await editorTab.setRequestInterception(true);
   editorTab.on('request', request => { void intercept(request).catch(error => errors.push(`Editor child interception: ${error.message}`)); });
   await editorTab.goto(origin + '/human-loop/navigation-case', { waitUntil: 'domcontentloaded' });
-  await editorTab.waitForSelector('.ProseMirror #navigation-paragraph');
+  await editorTab.waitForSelector('.ProseMirror[contenteditable="true"] #navigation-paragraph');
   await editorWithoutPlatformNavigation(editorTab);
   assert.equal(await editorTab.evaluate(() => window.opener), null, 'The child must retain the real noopener window.open behavior');
   await editorTab.evaluate(() => { window.__navigationEditor = document.querySelector('.ProseMirror'); });
   let closeEvents = 0;
   editorTab.on('close', () => { closeEvents++; });
+  await editorTab.click('.ProseMirror #navigation-paragraph');
+  await editorTab.keyboard.press('End');
+  await editorTab.keyboard.type(' Unsaved navigation test.');
+  await editorTab.waitForFunction(() => document.querySelector('[aria-label="文档保存状态"]')?.textContent.includes('未保存'));
   await editorTab.click('[aria-label="Close document"]');
-  await editorTab.waitForSelector('.ant-modal-footer button:first-child', { visible: true });
-  assert.equal(await editorTab.$eval('.ant-modal-footer button:first-child', element => element.textContent.trim()), 'Cancel');
-  await editorTab.locator('.ant-modal-footer button:first-child').click();
+  await editorTab.waitForSelector('.ant-modal-footer wt-button:first-child', { visible: true });
+  assert.equal(await editorTab.$eval('.ant-modal-footer wt-button:first-child', element => element.textContent.trim()), '继续编辑');
+  await editorTab.locator('.ant-modal-footer wt-button:first-child').click();
   await editorTab.waitForSelector('.ant-modal-content', { hidden: true });
   assert.equal(editorTab.isClosed(), false, 'Cancelling Close must keep the original editor tab open');
   assert.equal(closeEvents, 0);
   assert.equal(await editorTab.evaluate(() => window.__navigationEditor === document.querySelector('.ProseMirror')), true, 'Cancelling Close must retain the mounted editor');
   await editorTab.click('[aria-label="Close document"]');
-  await editorTab.waitForSelector('.ant-modal-footer button:last-child', { visible: true });
-  assert.equal(await editorTab.$eval('.ant-modal-footer button:last-child', element => element.textContent.trim()), 'Close');
+  await editorTab.waitForSelector('.ant-modal-footer wt-button', { visible: true });
   const editorClosed = new Promise((resolve, reject) => {
     editorTab.once('close', resolve);
     AbortSignal.timeout(30_000).addEventListener('abort', () => reject(new Error('The editor tab did not close after confirmation')), { once: true });
   });
-  await Promise.all([editorTab.locator('.ant-modal-footer button:last-child').click(), editorClosed]);
+  const leave = await editorTab.waitForFunction(() => [...document.querySelectorAll('.ant-modal-footer wt-button')].find(button => button.textContent.trim() === '直接离开'));
+  await Promise.all([leave.asElement().click(), editorClosed]);
   assert.equal(editorTab.isClosed(), true, 'Confirming Close must really close the script-opened editor tab');
   assert.equal(closeEvents, 1);
   assert.equal(page.isClosed(), false, 'Closing the editor must leave its parent file-list tab open');

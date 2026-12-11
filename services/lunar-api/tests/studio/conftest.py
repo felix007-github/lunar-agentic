@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from lunar_api.studio.schemas.retrieval import IndexRequest, SearchRequest
+from lunar_api.schemas.studio.retrieval import IndexRequest, SearchRequest
 
 
 @pytest.fixture(autouse=True)

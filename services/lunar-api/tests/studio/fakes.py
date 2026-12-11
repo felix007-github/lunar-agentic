@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from lunar_api.studio.core.errors import ServiceError
+from lunar_api.common.studio.errors import ServiceError
 
 
 class MemoryChatStore:

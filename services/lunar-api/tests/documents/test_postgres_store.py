@@ -13,12 +13,12 @@ from uuid import uuid4
 
 import pytest
 
-from lunar_api.documents import cleanup_files
-from lunar_api.documents.storage.store import FileNotFoundInStore
-from lunar_api.storage.database import PostgresDatabase
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.infrastructure.local_chat import LocalChatStore
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.repositories.documents.store import FileNotFoundInStore
+from lunar_api.repositories.studio.chat import LocalChatStore
+from lunar_api.storage.database import PostgresDatabase, table_columns
 from tests.database import Store, TestClient
+from tests.document_cleanup_command import document_cleanup as cleanup_files
 from tests.factories import documents_app as create_app
 
 from .test_review_cases import _upload_pair
@@ -89,7 +89,13 @@ def test_postgres_documents_and_chat_survive_restart(postgres_database, tmp_path
         assert [message["id"] for message in saved] == ["user-1", "assistant-1"]
         assert saved[1] == accepted
         updated_html = "<html><body><p>保存后的内容</p></body></html>"
-        update = restarted.put(f"/api/review-cases/{case_id}/html", json={"html": updated_html})
+        update = restarted.put(
+            f"/api/review-cases/{case_id}/html",
+            json={
+                "html": updated_html,
+                "expected_version": created.json()["html_version"],
+            },
+        )
         assert update.status_code == 200
         download = restarted.get(f"/api/files/{update.json()['html_file_id']}/download")
         assert download.status_code == 200
@@ -226,7 +232,7 @@ def test_postgres_cleanup_refuses_missing_schema_without_creating_it(
 
 
 def test_read_only_store_does_not_create_files_directory(tmp_path, postgres_database):
-    from lunar_api.documents.storage.store import Store as DocumentStore
+    from lunar_api.repositories.documents.store import Store as DocumentStore
 
     store = DocumentStore(tmp_path, database=postgres_database, initialize=False)
     assert store.files_dir == tmp_path / "files"
@@ -234,14 +240,37 @@ def test_read_only_store_does_not_create_files_directory(tmp_path, postgres_data
 
 
 def test_documents_migrations_record_versions_once(postgres_database):
-    import lunar_api.library  # noqa: F401  (registers the documents migrations)
+    import lunar_api.services.library.service  # noqa: F401  (registers the documents migrations)
     from lunar_api.storage.migrations import apply_migrations
 
     apply_migrations(postgres_database, "documents")
     with closing(postgres_database.connect("documents")) as db:
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations")]
-    assert {1, 2, 3} <= set(versions)
+        columns = table_columns(db, "files")
+    assert {1, 2, 3, 4, 5, 9} <= set(versions)
+    assert "file_type" in columns
+    assert "content_type" not in columns
     assert len(versions) == len(set(versions))
     apply_migrations(postgres_database, "documents")
     with closing(postgres_database.connect("documents")) as db:
         assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == versions
+
+
+def test_documents_file_type_migration_preserves_a_legacy_upload(postgres_database, tmp_path):
+    store = Store(tmp_path, database=postgres_database)
+    body = b"<p>HTML uploaded before the migration</p>"
+    file, _ = store.save_file("old.html", "text/html", body, retain=True)
+    with closing(postgres_database.connect("documents")) as db, db:
+        db.execute("ALTER TABLE files RENAME COLUMN file_type TO content_type")
+        db.execute("DELETE FROM schema_migrations WHERE version = 9")
+
+    restarted_database = PostgresDatabase(postgres_database.dsn, postgres_database.schema_prefix)
+    try:
+        restarted = Store(tmp_path, database=restarted_database)
+        assert restarted.get_library_file(file["id"])["file_type"] == "text/html"
+        assert restarted.file_path(file["id"]).read_bytes() == body
+        with closing(restarted_database.connect("documents")) as db:
+            assert "content_type" not in table_columns(db, "files")
+            assert db.execute("SELECT version FROM schema_migrations WHERE version = 9").fetchone()
+    finally:
+        restarted_database.close()

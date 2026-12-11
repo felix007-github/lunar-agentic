@@ -32,7 +32,7 @@ function deferred() {
 }
 function file(id) {
   return { id, source: 'file', sourceId: id, title: id + '.html', filename: id + '.html',
-    contentType: 'text/html', size: 100, canDelete: true,
+    fileType: 'text/html', size: 100, canDelete: true,
     createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
 }
 

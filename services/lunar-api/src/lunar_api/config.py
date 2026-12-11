@@ -6,7 +6,10 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from lunar_gateway import load_config
+from lunar_ai.config import public_model_config, public_service_config
+from lunar_ai.integrations.models.config import load_config
+
+from lunar_api.common.company_aliases import CompanyAliases
 
 
 def project_root() -> Path:
@@ -38,7 +41,6 @@ class Settings:
         host: str | None = None,
         port: int | None = None,
         frontend_port: int | None = None,
-        tools_mcp_url: str | None = None,
         studio_config: Mapping | None = None,
         search_config: Mapping | None = None,
         database_url: str | None = None,
@@ -86,8 +88,9 @@ class Settings:
             f"http://127.0.0.1:{self.frontend_port}",
             f"http://localhost:{self.frontend_port}",
         ]
-        self.tools_mcp_url = tools_mcp_url or values.get(
-            "TOOLS_MCP_URL", "http://127.0.0.1:4322/mcp"
+        self.data_bank_company_name = values.get("DATA_BANK_COMPANY_NAME", "lunar科技公司").strip()
+        self.data_bank_company_aliases = CompanyAliases.from_json(
+            values.get("DATA_BANK_COMPANY_ALIASES", "{}")
         )
         self.search_model_concurrency = int(values.get("SEARCH_MODEL_CONCURRENCY", 2))
         if not 1 <= self.search_model_concurrency <= 64:
@@ -124,6 +127,28 @@ class Settings:
 
         self.studio_config = role_config("studio", studio_config)
         self.search_config = role_config("search", search_config)
+        if env_file is not None and Path(env_file).resolve() == (PROJECT_ROOT / ".env").resolve():
+            # Only public model metadata crosses into business configuration.
+            # Explicit test/configuration overrides remain authoritative.
+            self.studio_config.update(public_model_config("studio", environ=environment))
+            self.studio_config.update(studio_config or {})
+            self.search_config.update(public_model_config("search", environ=environment))
+            self.search_config.update(search_config or {})
+            self.search_model_concurrency = int(
+                public_service_config(environ=environment).get(
+                    "SEARCH_MODEL_CONCURRENCY", self.search_model_concurrency
+                )
+            )
+            if not 1 <= self.search_model_concurrency <= 64:
+                raise ValueError("SEARCH_MODEL_CONCURRENCY must be between 1 and 64.")
+        for config in (self.studio_config, self.search_config):
+            for key in tuple(config):
+                if (
+                    key.endswith(("_API_KEY", "_TENANT_KEY"))
+                    or key == "API_KEY"
+                    or key.startswith(("DATABASE_", "AUTH_", "TOOLS_MCP_"))
+                ):
+                    del config[key]
         self.paths = {}
         for role in ROLES:
             override = values.get(role.upper() + "_DATA_DIR") if explicit_data is None else None
@@ -132,7 +157,7 @@ class Settings:
 
     @property
     def studio(self):
-        from lunar_api.studio.core.config import Settings as StudioSettings
+        from lunar_api.runtime.studio.config import Settings as StudioSettings
 
         class ScopedStudioSettings(StudioSettings):
             @classmethod

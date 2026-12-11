@@ -1,1 +1,1 @@
-"""Infrastructure shared by business modules; no business-module imports."""
+"""Shared infrastructure and business-specific helpers."""

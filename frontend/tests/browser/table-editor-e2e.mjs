@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import { createServer } from "vite";
-import { componentAuthResponse } from "./fixtures/auth.fixture.mjs";
+import { componentAuthResponse, componentFixtureUser } from "./fixtures/auth.fixture.mjs";
+import { mockedEditLease } from "./fixtures/edit-lease.fixture.mjs";
 
 // Table editing is entirely local: this fixture needs neither Python nor an AI service.
 const id = "table-editor-e2e";
@@ -26,6 +27,7 @@ saved = saved.replace(
 );
 if (cellHitOnly) saved = '<!doctype html><html><body><p id="before">Before table</p><table id="sample"><tbody><tr><td id="wide"><p>Short</p></td><td id="nested"><p><strong>Bold <em>nested text</em></strong></p></td><td id="empty"><p></p></td></tr><tr><td id="rowspan" rowspan="2"><p>Rowspan</p></td><td id="colspan" colspan="2"><p>Colspan</p></td></tr><tr><td id="multi"><p>First paragraph</p><p><span>Second paragraph</span></p></td><td id="last">Last cell</td></tr></tbody></table><p id="after">After table</p></body></html>';
 let saves = 0;
+let htmlVersion = "0".repeat(32);
 const vite = await createServer({
   cacheDir: fileURLToPath(
     new URL("../../node_modules/.vite-e2e/tables", import.meta.url),
@@ -51,6 +53,10 @@ try {
   const origin = vite.resolvedUrls.local[0];
   browser = await puppeteer.launch({ headless: "shell", timeout: 120_000 });
   page = await browser.newPage();
+  page.on("dialog", dialog => {
+    if (dialog.type() === "beforeunload") void dialog.accept();
+    else void dialog.dismiss();
+  });
   await page.setViewport({ width: 1600, height: 1000 });
   page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(120_000);
@@ -75,12 +81,16 @@ try {
     if (request.method() === "OPTIONS") return void request.respond(json({}));
     const account = componentAuthResponse(url.pathname);
     if (account) return void request.respond(json(account));
+    const lease = mockedEditLease(request);
+    if (lease?.id === id) return void lease.respond(htmlVersion, componentFixtureUser.displayName);
     if (url.pathname === `/api/review-cases/${id}`)
       return void request.respond(
         json({
           review_case_id: id,
           pdf_file_id: "table-pdf",
           html_file_id: "table-html",
+          html_version: htmlVersion,
+          html: saved,
           pdf_filename: "table.pdf",
           html_filename: "table.html",
           created_at: "2026-11-18T00:00:00Z",
@@ -98,16 +108,32 @@ try {
       url.pathname === `/api/review-cases/${id}/html` &&
       request.method() === "PUT"
     ) {
-      saved = JSON.parse(request.postData()).html;
+      const payload = JSON.parse(request.postData());
+      assert.equal(payload.expected_version, htmlVersion);
+      saved = payload.html;
+      htmlVersion = randomUUID().replaceAll("-", "");
       saves++;
-      return void request.respond(json({ review_case_id: id }));
+      return void request.respond(json({ review_case_id: id, html_version: htmlVersion, html: saved }));
     }
     void request.respond({
       ...json({ error: "Unexpected fixture request" }),
       status: 500,
     });
   });
-  const ready = () => page.waitForSelector(".ProseMirror #sample");
+  const ready = () => page.waitForSelector('.ProseMirror[contenteditable="true"] #sample');
+  async function reloadEditor() {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await ready();
+    // These boundaries intentionally replace the fixture document. Recovery is
+    // covered separately; discard its offer before measuring the table chrome.
+    const discard = await page.evaluateHandle(() => [...document.querySelectorAll("wt-button")]
+      .find(button => button.textContent.trim() === "放弃草稿"));
+    if (discard.asElement()) {
+      await discard.asElement().click();
+      await page.waitForFunction(() => !document.body.textContent.includes("发现未保存的本机草稿"));
+    }
+    await discard.dispose();
+  }
   const click = async (label) => {
     process.stdout.write(`Table UI: ${label}\n`);
     const selector = `[aria-label="${label}"]`;
@@ -561,8 +587,7 @@ try {
     saved,
     /lunar-table-cell--selected|lunar-table-resize-controls|lunar-table-selection|lunar-table-toolbar/,
   );
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await ready();
+  await reloadEditor();
   assert.equal(await rowCount(), 3);
   assert.equal(
     await page.$eval(".ProseMirror #sample", (table) => table.style.width),
@@ -602,8 +627,7 @@ try {
   // Empty cells can be drag-selected, merged, saved, reloaded and split again.
   saved =
     '<table id="sample"><tbody><tr><td><p></p></td><td><p></p></td></tr><tr><td><p></p></td><td><p></p></td></tr></tbody></table>';
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await ready();
+  await reloadEditor();
   const firstEmpty = ".ProseMirror #sample tr:first-child td:first-child";
   const lastEmpty = ".ProseMirror #sample tr:nth-child(2) td:nth-child(2)";
   await dragCells(firstEmpty, lastEmpty);
@@ -621,8 +645,7 @@ try {
   await save();
   assert.match(saved, /colspan="2"/);
   assert.match(saved, /rowspan="2"/);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await ready();
+  await reloadEditor();
   await page.click(".ProseMirror #sample td p", { offset: { x: 2, y: 12 } });
   await chooseMenu("Merge and split cells", "Split cell");
   await page.waitForFunction(
@@ -661,8 +684,7 @@ try {
         "</tr>",
     ).join("") +
     "</tbody></table>";
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await ready();
+  await reloadEditor();
   await page.click(".ProseMirror #long-30-0 p");
   await page.waitForFunction(() => {
     const bar = document.querySelector(".lunar-table-toolbar");

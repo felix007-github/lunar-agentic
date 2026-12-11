@@ -9,8 +9,8 @@ import { HumanLoopLayout } from "@/layouts/HumanLoopLayout";
 const DocumentLibraryPage = lazy(() => import("@/pages/DocumentLibraryPage"));
 const UserManagementPage = lazy(() => import("@/auth/UserManagementPage"));
 const DocumentWorkspacePage = lazy(() => import("@/pages/DocumentWorkspacePage"));
-const OperationsLayout = lazy(() => import("@/layouts/OperationsLayout"));
-const SearchPage = lazy(() => import("@/pages/SearchPage").then(module => ({ default: module.SearchPage })));
+const AssistantLayout = lazy(() => import("@/layouts/AssistantLayout"));
+const AssistantPage = lazy(() => import("@/pages/AssistantPage").then(module => ({ default: module.AssistantPage })));
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -46,8 +46,8 @@ const router = createBrowserRouter([
             handle: { title: "Users" },
           },
           {
-            path: "search",
-            element: <OperationsLayout><SearchPage /></OperationsLayout>,
+            path: "assistant",
+            element: <AssistantLayout><AssistantPage /></AssistantLayout>,
             handle: { title: "智能助手" },
           },
           { path: "*", element: <Navigate to="/files-center" replace /> },

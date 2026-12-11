@@ -3,12 +3,12 @@ import json
 from pathlib import Path
 
 import pytest
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
-from lunar_api.studio.core.text import units
-from lunar_api.studio.services.chat.history import bounded_exchange
-from lunar_api.studio.services.chat.service import ChatService
-from lunar_api.studio.services.chat.workflow import run_chat
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.common.studio.text import units
+from lunar_api.services.studio.chat import ChatService
+from lunar_api.services.studio.chat_history import bounded_exchange
+from lunar_api.services.studio.chat_workflow import run_chat
 from tests.studio.fakes import MemoryChatStore, StreamingModel
 
 BODY = json.loads((Path(__file__).parents[1] / "fixtures/edit-v1.json").read_text("utf-8"))[

@@ -15,8 +15,8 @@ def _upload_pair(client: TestClient) -> tuple[str, str]:
         ],
     )
     files = resp.json()["files"]
-    pdf_id = next(f["file_id"] for f in files if f["content_type"] == "application/pdf")
-    html_id = next(f["file_id"] for f in files if f["content_type"] == "text/html")
+    pdf_id = next(f["file_id"] for f in files if f["file_type"] == "application/pdf")
+    html_id = next(f["file_id"] for f in files if f["file_type"] == "text/html")
     return pdf_id, html_id
 
 
@@ -62,7 +62,13 @@ def test_update_review_case_html(client: TestClient) -> None:
     review_case_id = created["review_case_id"]
     updated_html = "<html><body><p>edited</p></body></html>"
 
-    resp = client.put(f"/api/review-cases/{review_case_id}/html", json={"html": updated_html})
+    resp = client.put(
+        f"/api/review-cases/{review_case_id}/html",
+        json={
+            "html": updated_html,
+            "expected_version": created["html_version"],
+        },
+    )
 
     assert resp.status_code == 200
     body = resp.json()
@@ -103,7 +109,13 @@ def test_get_unknown_404(client: TestClient) -> None:
 
 
 def test_update_review_case_html_unknown_404(client: TestClient) -> None:
-    resp = client.put("/api/review-cases/nope/html", json={"html": "<html></html>"})
+    resp = client.put(
+        "/api/review-cases/nope/html",
+        json={
+            "html": "<html></html>",
+            "expected_version": "0" * 32,
+        },
+    )
     assert resp.status_code == 404
 
 
@@ -115,7 +127,10 @@ def test_update_review_case_html_rejects_unclosed_script(client: TestClient) -> 
 
     resp = client.put(
         f"/api/review-cases/{created['review_case_id']}/html",
-        json={"html": "<html><body><script>bad()<script></body></html>"},
+        json={
+            "html": "<html><body><script>bad()<script></body></html>",
+            "expected_version": created["html_version"],
+        },
     )
 
     assert resp.status_code == 400
@@ -136,7 +151,10 @@ def test_update_review_case_html_removes_review_nav_ui_div(client: TestClient) -
 
     resp = client.put(
         f"/api/review-cases/{created['review_case_id']}/html",
-        json={"html": updated_html},
+        json={
+            "html": updated_html,
+            "expected_version": created["html_version"],
+        },
     )
 
     assert resp.status_code == 200
@@ -162,7 +180,10 @@ def test_update_review_case_html_removes_style_tags(client: TestClient) -> None:
 
     resp = client.put(
         f"/api/review-cases/{created['review_case_id']}/html",
-        json={"html": updated_html},
+        json={
+            "html": updated_html,
+            "expected_version": created["html_version"],
+        },
     )
 
     assert resp.status_code == 200

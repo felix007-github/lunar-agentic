@@ -1,11 +1,12 @@
-import { Tag, Tooltip, type TableProps } from "antd";
+import { Avatar, Tag, Tooltip, type TableProps } from "antd";
+import { UserOutlined } from "@ant-design/icons";
 import type { DocumentListRow } from "@/types/documents";
 import type { LibraryDocumentTypeFilter, LibraryIntakeSourceFilter } from "@/types/library";
 import { LibraryItemActions } from "@/components/library/LibraryItemActions";
 import { LibraryCheckboxFilter, LibraryTextFilter } from "@/components/library/LibraryColumnFilters";
 import { formatTime } from "@/utils/date-time";
 import { libraryDocumentTypeNames, libraryDocumentTypeOptions } from "@/models/library-document-types";
-import { contentTypeName, intakeSourceName, intakeSourceOptions } from "./document-column-definitions";
+import { fileTypeName, intakeSourceName, intakeSourceOptions } from "./document-column-definitions";
 
 const documentTypeOptions = [...libraryDocumentTypeOptions, { value: "uncategorized", label: "未分类" }] as const;
 
@@ -37,7 +38,7 @@ export const tableColumns = (params: {
     </Tooltip>,
   },
   {
-    title: <LibraryTextFilter title="资料名称" inputLabel="资料名称关键词" placeholder="输入资料名称"
+    title: <LibraryTextFilter title="Title" inputLabel="Title Keywords" placeholder="Enter title"
       value={params.titleFilter} onChange={params.onTitleFilter} />,
     dataIndex: "title", key: "title",
     render: (_value, record) => <div className="library-record-title">
@@ -45,34 +46,56 @@ export const tableColumns = (params: {
       {record.synthetic && <small>合成演示资料</small>}
     </div>,
   },
-  { title: "文件格式", dataIndex: "contentType", width: 150, render: contentTypeName },
+  { title: "File Type", dataIndex: "fileType", width: 130, render: fileTypeName },
   {
-    title: <LibraryCheckboxFilter title="文档类型" options={documentTypeOptions}
+    title: <LibraryCheckboxFilter title="Type" options={documentTypeOptions}
       value={params.documentTypeFilter} onChange={params.onDocumentTypeFilter} />,
-    dataIndex: "documentType", width: 110,
+    dataIndex: "documentType", width: 120,
     render: (value: DocumentListRow["documentType"]) => value ? libraryDocumentTypeNames[value] : "未分类",
   },
   {
-    title: <LibraryCheckboxFilter title="上传者" searchLabel="搜索上传者"
+    title: <LibraryCheckboxFilter title="Uploader" searchLabel="Search uploader"
       options={params.uploaderNames.map(name => ({ value: name, label: name }))}
       value={params.uploaderFilter} onChange={params.onUploaderFilter} />,
-    dataIndex: "uploaderName", width: 136, ellipsis: { showTitle: false },
+    dataIndex: "uploaderName", width: 120, ellipsis: { showTitle: false },
     render: (value: string) => <Tooltip title={value?.trim() || "原始文档"}>
       <span className="library-record-uploader">{value?.trim() || "原始文档"}</span>
     </Tooltip>,
   },
   {
-    title: <LibraryCheckboxFilter title="入库来源" options={intakeSourceOptions}
+    title: <LibraryCheckboxFilter title="Source" options={intakeSourceOptions}
       value={params.intakeSourceFilter} onChange={params.onIntakeSourceFilter} />,
     dataIndex: "intakeSource", width: 112,
     render: (source: DocumentListRow["intakeSource"]) => <Tag>{intakeSourceName(source)}</Tag>,
   },
   {
-    title: "更新时间", dataIndex: "updatedAt", width: 170,
-    render: (value: string) => <span className="library-record-date">{value ? formatTime(value) : "—"}</span>,
+    title: "Last Modified", dataIndex: "updatedAt", width: 130,
+    render: (_value, record) => {
+      const timestamp = record.lastModifiedAt ?? record.updatedAt;
+      const username = record.lastModifiedBy?.trim();
+      const initials = username?.split(/[._-]+/).slice(0, 2).map(part => part.charAt(0)).join("").toUpperCase();
+      const modifier = username ? `@${username}` : "已有记录暂无修改者";
+      return <div className="library-record-modification">
+        <Tooltip title={modifier} trigger={["hover", "focus"]}>
+          <span className="library-record-modifier" role="img" tabIndex={0}
+            aria-label={username ? `最后修改者 ${modifier}` : modifier}>
+            <Avatar size={32} aria-hidden="true" icon={username ? undefined : <UserOutlined />}
+              className={username ? "library-modifier-avatar" : "library-modifier-avatar library-modifier-avatar--unknown"}>
+              {initials}
+            </Avatar>
+          </span>
+        </Tooltip>
+        {timestamp
+          ? <time className="library-record-date" dateTime={timestamp}>
+            <span>{formatTime(timestamp, "YYYY-MM-DD")}</span>
+            <span>{formatTime(timestamp, "HH:mm:ss")}</span>
+          </time>
+          : <span className="library-record-date">—</span>}
+      </div>;
+    },
   },
   {
-    title: "操作", key: "action", fixed: "right", width: 140, align: "center",
+    title: "Action", key: "action", fixed: "right", width: 130, align: "center",
     render: (_value, record) => <LibraryItemActions item={record}
       onReview={() => params.onReview(record)} onDownload={() => params.onDownload(record)} onRename={() => params.onRename(record)}
       onDelete={() => params.onDelete(record)} onDeleteReview={() => params.onDeleteReview(record)} />,

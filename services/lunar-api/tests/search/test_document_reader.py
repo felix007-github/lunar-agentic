@@ -9,7 +9,7 @@ import pytest
 
 from lunar_api.common.documents import DocumentBlock, DocumentContent
 from lunar_api.common.errors import ServiceError
-from lunar_api.search.services.attachment_context import answer_from_attachment
+from lunar_api.services.search.attachment import answer_from_attachment
 
 
 @pytest.fixture

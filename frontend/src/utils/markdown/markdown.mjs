@@ -18,3 +18,7 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
 export function renderMarkdown(text) {
   return `<div class="markdown-body">${markdown.render(String(text ?? ''))}</div>`;
 }
+
+export function renderInlineMarkdown(text) {
+  return markdown.renderInline(String(text ?? ''));
+}

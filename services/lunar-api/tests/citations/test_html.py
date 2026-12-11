@@ -2,8 +2,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from lunar_api.citations.html import index_html, preview_html, render, sanitize
-from lunar_api.citations.service import validate_candidates
+from lunar_api.common.citation_html import index_html, preview_html, render, sanitize
 from lunar_api.common.errors import ServiceError
 
 
@@ -54,7 +53,7 @@ def test_annotation_preserves_text_entities_and_inline_formatting(content, quote
     assert "&quot;unverified&quot;:true" in result
 
 
-def test_existing_citations_are_preserved_and_excluded_from_ai_input():
+def test_existing_citations_are_preserved_without_creating_duplicate_candidate_slots():
     source = sanitize(
         b'<p>See <span data-type="citation" data-anno="{&quot;lni&quot;:&quot;existing&quot;}">'
         b"Existing Act</span> and New Act.</p>"
@@ -104,17 +103,6 @@ def test_spans_cannot_drift_or_overlap():
         render(source, [item, item])
     with pytest.raises(ServiceError, match="不一致"):
         render("<p>Changed source</p>", [item])
-
-
-def test_model_text_must_exist_in_the_supplied_window():
-    block = index_html("<p>Actual Act</p>").blocks[0]
-    with pytest.raises(ServiceError, match="逐字对应"):
-        validate_candidates(
-            '{"citations":[{"blockId":"window","quote":"Invented Act",'
-            '"kind":"statute","occurrence":0}]}',
-            {"window": (block, 0, block.text)},
-            {"window"},
-        )
 
 
 @pytest.mark.parametrize(

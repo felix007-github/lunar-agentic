@@ -21,11 +21,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
-DEFAULT_PORTS = {"web": 5100, "api": 8000, "tools": 4322}
+DEFAULT_PORTS = {"web": 5100, "api": 8000, "ai": 8100}
 WEB_HEALTH_PATH = "/__lunar_dev_health"
 PROFILES = {
-    "all": ("tools", "api", "web"),
-    "studio": ("api", "web"),
+    "all": ("ai", "api", "web"),
+    "studio": ("ai", "api", "web"),
 }
 PROJECTS = {
     "api": (
@@ -34,17 +34,14 @@ PROJECTS = {
         (
             "uvicorn",
             "fastapi",
-            "lunar_gateway",
-            "langgraph",
-            "langgraph.checkpoint.postgres.aio",
+            "lunar_ai.client",
             "psycopg",
             "psycopg_pool",
             "argon2",
-            "mcp",
             "lunar_api",
         ),
     ),
-    "tools": ("tools", "lunar_tools", ("mcp", "lunar_tools")),
+    "ai": ("lunar-ai", "lunar_ai", ("fastapi", "httpx", "lunar_ai")),
 }
 
 
@@ -148,9 +145,9 @@ def build_services(
                 if options.local_admin is not None
                 else environment.get("AUTH_LOCAL_ADMIN", "true")
             ),
-            "TOOLS_MCP_URL": urls["tools"] + "/mcp",
+            "LUNAR_AI_URL": urls["ai"],
         },
-        "tools": {},
+        "ai": {"LUNAR_AI_PORT": str(ports["ai"]), "LUNAR_AI_URL": urls["ai"]},
         "web": {
             "LUNAR_FRONTEND_PORT": str(ports["web"]),
             "FRONTEND_PORT": str(ports["web"]),
@@ -194,11 +191,7 @@ def build_services(
         command = [str(python), "-B", "-m", module]
         if name == "api":
             command.append("--no-reload")
-        if name == "tools":
-            command.extend(
-                ("--transport", "streamable-http", "--port", str(ports[name]))
-            )
-        identity = "lunar-api" if name == "api" else None
+        identity = {"api": "lunar-api", "ai": "lunar-ai"}.get(name)
         services.append(
             Service(
                 name,
@@ -206,7 +199,7 @@ def build_services(
                 tuple(command),
                 child_env,
                 ports[name],
-                None if name == "tools" else "/health",
+                "/health",
                 identity,
                 imports,
             )
@@ -580,9 +573,7 @@ def supervise(
                 if child.service.name in waiting and ready(child.service):
                     waiting.remove(child.service.name)
                     suffix = (
-                        "TCP ready; MCP protocol not probed"
-                        if child.service.health_path is None
-                        else "ready"
+                        "TCP ready" if child.service.health_path is None else "ready"
                     )
                     emit(f"[{child.service.name}] {suffix}: {child.service.url}")
             if not waiting:

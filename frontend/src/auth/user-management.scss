@@ -9,6 +9,10 @@
   gap: 8px;
 }
 
+.user-document-permission-select {
+  width: 92px;
+}
+
 .user-management-modal {
   --wt-color-primary: #31584f;
   --wt-color-primary-500: #274a42;
@@ -18,7 +22,7 @@
   .ant-alert { margin-bottom: 18px; }
   .user-management-form { margin-top: 20px; }
 
-  .user-display-name-form {
+  .user-account-form {
     display: grid;
     gap: 8px;
     margin-block: 18px;

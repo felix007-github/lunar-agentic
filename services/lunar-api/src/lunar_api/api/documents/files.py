@@ -5,13 +5,18 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from ...citations.html import CSP
-from ...documents.schemas import FileRecord, SkippedFile, UploadResult
-from ...documents.storage import ALLOWED_TYPES, FileNotFoundInStore, InvalidHtml, Store
-from .dependencies import get_store
+from lunar_api.api.documents.dependencies import get_store
+from lunar_api.common.citation_html import CSP
+from lunar_api.repositories.documents.store import (
+    ALLOWED_TYPES,
+    FileNotFoundInStore,
+    InvalidHtml,
+    Store,
+)
+from lunar_api.schemas.documents.files import FileRecord, SkippedFile, UploadResult
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
@@ -19,6 +24,7 @@ router = APIRouter(prefix="/api/files", tags=["files"])
 @router.post("", response_model=UploadResult)
 async def upload_files(
     files: Annotated[list[UploadFile], File()],
+    request: Request,
     *,
     store: Annotated[Store, Depends(get_store)],
 ) -> UploadResult:
@@ -29,18 +35,19 @@ async def upload_files(
     unsupported extension are skipped (not fatal to the batch).
     """
     result = UploadResult()
+    username = (getattr(request.state, "user", None) or {}).get("username")
     for upload in files:
         name = upload.filename or "unnamed"
         ext = PurePath(name).suffix.lower()
-        content_type = ALLOWED_TYPES.get(ext)
-        if content_type is None:
+        file_type = ALLOWED_TYPES.get(ext)
+        if file_type is None:
             result.skipped.append(
                 SkippedFile(filename=name, reason=f"unsupported type: {ext or '(none)'}")
             )
             continue
         data = await upload.read()
         try:
-            row, deduplicated = store.save_file(name, content_type, data)
+            row, deduplicated = store.save_file(name, file_type, data, modifier_username=username)
         except InvalidHtml as exc:
             result.skipped.append(SkippedFile(filename=name, reason=str(exc)))
             continue
@@ -48,7 +55,7 @@ async def upload_files(
             FileRecord(
                 file_id=row["id"],
                 filename=row["filename"],
-                content_type=row["content_type"],
+                file_type=row["file_type"],
                 size=row["size"],
                 deduplicated=deduplicated,
             )
@@ -63,7 +70,7 @@ def download_file(file_id: str, *, store: Annotated[Store, Depends(get_store)]) 
         row = store.get_file(file_id)
     except FileNotFoundInStore:
         raise HTTPException(status_code=404, detail=f"Unknown file: {file_id}") from None
-    html = row["content_type"] == "text/html"
+    html = row["file_type"] == "text/html"
     headers = {
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
@@ -74,7 +81,7 @@ def download_file(file_id: str, *, store: Annotated[Store, Depends(get_store)]) 
         headers["Content-Security-Policy"] = CSP
     return FileResponse(
         path=store.files_dir / file_id,
-        media_type=row["content_type"],
+        media_type=row["file_type"],
         filename=row["filename"],
         content_disposition_type="attachment" if html else "inline",
         headers=headers,

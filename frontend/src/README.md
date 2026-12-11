@@ -1,6 +1,6 @@
 # 前端源码目录
 
-源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio 与法律搜索共用这些目录；不再建立 `features/`、`modules/` 或两套应用源码树。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [法律搜索和附件问答](../../services/lunar-api/src/lunar_api/search/README.md)。
+源码按前端职责组织，统一使用 `@/` 指向 `src/`。Studio 与 Assistant 共用这些目录。业务背景见 [Studio 集成说明](../../docs/lunar-studio/ASSISTANT_INTEGRATION.md)与 [Assistant 资料检索与问答](../../services/lunar-api/docs/search.md)。
 
 | 目录 | 职责 |
 | --- | --- |
@@ -14,13 +14,15 @@
 | `store/` | Redux 配置、slice、selector 与异步 action |
 | `types/` | 跨文件使用的 TypeScript 类型与接口 |
 | `models/` | 会话、流程与编辑记录的转换、校验和推导 |
-| `utils/` | 日期、DOM 就绪、Markdown 等辅助函数和库 |
+| `utils/` | 日期、Markdown 等辅助函数和库 |
 | `assets/` | 字体等静态资源；全局与页面样式位于 `assets/styles/` |
 | [editor/](editor/README.md) | 本产品的编辑器装配、插件、Schema、源码投影和编辑器测试 |
 
 `main.tsx` 按 `AppProviders`（Redux、AntD 主题）、`AuthProvider`、`RouterProvider` 的顺序装配应用。业务路由组合 `pages/` 中的页面，公开登录页和守卫放在 `auth/`；`RequireAuth` 在身份确认前阻止业务界面挂载，账号变更后按用户 ID 重新挂载路由内容。页面把可复用展示拆到 `components/`，把有状态协调拆到 `hooks/`。组件和 hooks 可以按用途设子目录，但不再把组件、服务、状态和样式复制成一个业务模块目录。
 
 服务地址集中在 `services/api-config.ts`，网络请求经 `services/` 复用。Redux 保存可序列化的界面状态；编辑器实例、AbortController 与传输对象不放入 Redux。文档是否已应用修改、是否保存到文件仍是不同状态。
+
+`hooks/editor/useDocument.ts` 协调服务端保存版本、正文脏状态和本机草稿；`models/document-drafts.ts` 按账号、文档与编辑窗口保存独立草稿，避免一个标签页清理另一个标签页的修改。编辑器通过非破坏性的正文快照通知同步已接受的修改，读取源码草稿不会重置撤销记录。`useDocumentNavigation` 统一处理路由离开和浏览器关闭提示；草稿恢复、冲突提示与保存状态展示位于 `components/editor/DocumentPersistenceNotice.tsx`。
 
 用户状态集中在 `auth/`，退出或身份变化会重置 Redux 并取消旧请求。传输层检查会话版本，文件列表与聊天状态再检查请求归属，避免迟到响应回写其他账号的界面。令牌只通过 HttpOnly Cookie 传递；localStorage 中的书签 ID 按用户命名空间保存，不作为权限依据。具体约束见[前端用户模块](auth/README.md)。
 

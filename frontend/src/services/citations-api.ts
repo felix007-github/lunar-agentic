@@ -35,13 +35,11 @@ export const citationsApi = {
   upload: (
     file: File,
     conversationId: string,
-    instruction: string,
     signal?: AbortSignal
   ) => {
     const form = new FormData();
     form.append("file", file);
     form.append("conversationId", conversationId);
-    form.append("instruction", instruction);
     return request<CitationDocument>(root, signal, {
       method: "POST",
       body: form,
@@ -52,12 +50,6 @@ export const citationsApi = {
       documentUrl(id) + "/conversation",
       signal,
       jsonBody({})
-    ),
-  analyze: (id: string, revision: number, signal?: AbortSignal) =>
-    request<CitationDocument>(
-      documentUrl(id) + "/analyze",
-      signal,
-      jsonBody({ revision })
     ),
   exportUrl: (id: string) => documentUrl(id) + "/export",
 };

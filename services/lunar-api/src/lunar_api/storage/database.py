@@ -35,7 +35,6 @@ _MODULES = frozenset(
         "citations",
         "studio",
         "retrieval",
-        "checkpoints",
         "metadata",
     }
 )

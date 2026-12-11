@@ -1,6 +1,6 @@
 # Lunar AI Edit v1 跨运行时契约
 
-这里是 Lunar 编辑器前端和 [Lunar API 的 Studio 模块](../../services/lunar-api/src/lunar_api/studio/README.md)
+这里是 Lunar 编辑器前端和 [Lunar API 的 Studio 模块](../../services/lunar-api/docs/studio.md)
 之间的兼容性边界。后端统一使用 Python / FastAPI，公开入口保持 `/api/ai-editor/*`。
 
 > 文档职责：这里只维护 wire manifest、fixtures 和兼容性规则。当前用户能力与限制以 [`docs/LUNAR_AI_EDITOR_CAPABILITIES.md`](../../docs/LUNAR_AI_EDITOR_CAPABILITIES.md) 为准。
@@ -68,23 +68,25 @@
 
 ## 同步、测试与发布
 
-公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从 `services/lunar-api` 运行：
+公共 Schema 在这里维护，不直接修改 Python 包中的同名副本。从仓库根目录运行：
 
 ```powershell
-uv run --locked python scripts/sync_public_contracts.py
-uv run --locked python scripts/sync_public_contracts.py --check
-uv run --locked pytest tests/studio/contracts -q
-uv build --offline
+uv run --locked scripts/sync_public_contracts.py
+uv run --locked scripts/sync_public_contracts.py --check
+uv run --locked --directory services/lunar-api pytest tests/studio/contracts -q
+uv build --project services/lunar-ai --offline
 ```
 
-构建 wheel 和 sdist 时会自动同步七份公共 Schema；sdist 还携带这整个契约目录，
-因此脱离仓库也能重新构建。Python 运行时只读取包内资源，无需 Node 或仓库根目录。
+同步入口位于仓库根目录 `scripts/sync_public_contracts.py`，只依赖 Python 标准库；
+`--check` 只检查副本，不写入文件。构建 wheel 和 sdist 时会自动同步七份公共 Schema；
+sdist 还携带这整个契约目录及同一份同步脚本，因此脱离仓库也能重新构建。
+wheel 不包含维护脚本，Python 运行时只读取包内资源，无需 Node 或仓库根目录。
 契约测试检测副本漂移，并用这里的所有 request/proposal 样例验证 Python 结构校验、
 关系校验及 transport 响应。前端协议测试也读取这里的全部 proposal 样例。
 
-Python 关系校验入口是 `services/lunar-api/src/lunar_api/studio/schemas/contracts.py`；
+Python 关系校验实现在 `services/lunar-ai/src/lunar_ai/schemas/studio/contracts.py`，API 的同名模块保留公共契约导出；
 模型内部输出、检索、validation 和聊天存储等模块专用 Schema 在
-`services/lunar-api/src/lunar_api/studio/schemas/contracts/` 中维护。
+`services/lunar-ai/src/lunar_ai/schemas/studio/contracts/` 中维护。
 这些服务专用 Schema 不属于编辑器公共协议。
 
 旧 Node 服务导出工具已移除。Provider 对照样例仍保留在 Studio 模块 测试目录，

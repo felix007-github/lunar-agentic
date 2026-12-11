@@ -10,9 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON_PROJECTS = (
-    "services/lunar-gateway",
+    "services/lunar-ai",
     "services/lunar-api",
-    "services/tools",
     "experiments/dex/api",
 )
 PNPM_PROJECTS = ("frontend", "experiments/dex/web")

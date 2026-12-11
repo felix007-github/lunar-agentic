@@ -205,6 +205,11 @@
       border-bottom-color: var(--library-line);
     }
 
+    .ant-table-placeholder .ant-table-expanded-row-fixed {
+      // The measured table width includes the empty cell's horizontal padding.
+      max-width: 100%;
+    }
+
     .ant-table-tbody .ant-table-cell {
       font-size: 14px;
     }
@@ -235,6 +240,45 @@
       color: var(--library-muted);
       line-height: 18px;
       font-size: 12px;
+    }
+
+    .library-record-modification {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+
+      .library-record-date {
+        display: grid;
+        white-space: nowrap;
+      }
+
+      .library-record-date > span:first-child {
+        color: var(--library-ink);
+        font-weight: 500;
+      }
+    }
+
+    .library-record-modifier {
+      display: inline-flex;
+      flex: none;
+      border-radius: 50%;
+
+      &:focus-visible {
+        outline: 2px solid var(--library-accent);
+        outline-offset: 2px;
+      }
+
+      .library-modifier-avatar {
+        background: #2b786f;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .library-modifier-avatar--unknown {
+        background: var(--library-sage);
+        color: var(--library-muted);
+      }
     }
 
     .library-record-id,

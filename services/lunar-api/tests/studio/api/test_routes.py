@@ -1,5 +1,5 @@
 from lunar_api.common.limits import RequestSizeLimit
-from lunar_api.studio.core.config import Settings
+from lunar_api.runtime.studio.config import Settings
 from tests.database import TestClient
 from tests.factories import studio_app as create_app
 from tests.studio.unit.test_retrieval import service
@@ -7,7 +7,9 @@ from tests.studio.unit.test_retrieval import service
 
 def test_disabled_health_configuration_and_migration_boundary(tmp_path, contract):
     unused = tmp_path / "unused"
-    app = create_app(Settings(_env_file=None, retrieval_provider="none", data_dir=unused))
+    app = create_app(
+        Settings(_env_file=None, ai_provider="none", retrieval_provider="none", data_dir=unused)
+    )
     with TestClient(app) as client:
         health = client.get("/health").json()
         assert health["service"] == "lunar-agent-orchestrator"

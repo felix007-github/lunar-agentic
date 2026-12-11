@@ -3,10 +3,10 @@ import json
 
 import httpx
 import pytest
+from lunar_ai.integrations.studio.qdrant import QdrantVectorStore
+from lunar_ai.runtime.studio.config import Settings
 
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.infrastructure.qdrant import QdrantVectorStore
+from lunar_api.common.studio.errors import ServiceError
 
 
 def test_qdrant_stages_batches_without_deleting_then_loads_and_queries(index_request):

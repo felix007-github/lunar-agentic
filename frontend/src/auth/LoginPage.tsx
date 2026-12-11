@@ -3,6 +3,7 @@ import { Alert, Input } from "antd";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { UiButton } from "@/components/common/UiButton";
 import { AuthStatus } from "./AuthStatus";
+import { isValidPasswordLength, MIN_PASSWORD_LENGTH, PASSWORD_INPUT_LIMIT, PASSWORD_LENGTH_ERROR } from "./password";
 import { safeReturnPath } from "./safe-return.mjs";
 import { useAuth } from "./useAuth";
 
@@ -26,6 +27,10 @@ export function LoginPage() {
     const values = new FormData(event.currentTarget);
     const username = String(values.get("username") ?? "").trim();
     const password = String(values.get("password") ?? "");
+    if (registering && !isValidPasswordLength(password)) {
+      setError(PASSWORD_LENGTH_ERROR);
+      return;
+    }
     if (registering && password !== String(values.get("confirmPassword") ?? "")) {
       setError("两次输入的密码不一致。");
       return;
@@ -61,17 +66,17 @@ export function LoginPage() {
             <Input id="auth-display-name" name="displayName" autoComplete="nickname" placeholder="你希望如何被称呼" maxLength={80} disabled={busy} />
           </>}
           <label htmlFor="auth-password">密码</label>
-          <Input.Password id="auth-password" name="password" defaultValue={prefillLocalLogin ? "Abc123" : ""} autoComplete={registering ? "new-password" : "current-password"} placeholder={registering ? "至少 10 个字符" : "输入密码"} required minLength={registering ? 10 : undefined} maxLength={128} disabled={busy} />
+          <Input.Password id="auth-password" name="password" defaultValue={prefillLocalLogin ? "Abc123" : ""} autoComplete={registering ? "new-password" : "current-password"} placeholder={registering ? "至少 6 个字符" : "输入密码"} required minLength={registering ? MIN_PASSWORD_LENGTH : undefined} maxLength={PASSWORD_INPUT_LIMIT} disabled={busy} />
           {registering && <>
             <label htmlFor="auth-confirm-password">确认密码</label>
-            <Input.Password id="auth-confirm-password" name="confirmPassword" autoComplete="new-password" placeholder="再次输入密码" required minLength={10} maxLength={128} disabled={busy} />
+            <Input.Password id="auth-confirm-password" name="confirmPassword" autoComplete="new-password" placeholder="再次输入密码" required minLength={MIN_PASSWORD_LENGTH} maxLength={PASSWORD_INPUT_LIMIT} disabled={busy} />
           </>}
           <UiButton id="auth-submit" className="auth-submit" size="large" loading={busy} disabled={!canSubmit} onPress={() => form.current?.requestSubmit()}>{registering ? "创建账号并进入" : "登录"}</UiButton>
           <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
           <AuthStatus />
         </form>
         <p className="auth-switch">{registering ? "已有账号？" : "还没有账号？"}<Link id="auth-switch-mode" to={"/login?" + modeQuery} onClick={() => setError("")}>{registering ? "返回登录" : "创建账号"}</Link></p>
-        <p className="auth-privacy">每个账号的文档、对话和引用标注相互独立。</p>
+        <p className="auth-privacy">对话和会话附件按账号隔离。</p>
       </section>
       <span className="auth-page-caption" aria-hidden="true">A space for focused work.</span>
     </main>

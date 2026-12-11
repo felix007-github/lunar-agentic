@@ -6,12 +6,12 @@
 > smoke 已完成；`P6-007` 剩余项仅指真实外部检索环境下的浏览器页面验收。
 > 因此“功能已实现”与“外部浏览器验收仍在进行”并不矛盾。
 
-> **当前存储补充（2026-12-10）。** Embedding 缓存和索引发布记录使用 PostgreSQL 的 `lunar_retrieval`（前缀可配置），运行、维护和数据库测试已移除 SQLite 实现；Qdrant、BM25+ 与 RRF 不变。下文“Core 使用 SQLite”、SQLite 发布记录、旧路径及阶段验收数字保留为历史证据；旧数据与退役工具仅存于 `data/backups/`。当前启动、初始化与完整测试入口见 [Lunar API](../services/lunar-api/README.md#配置与数据)和[后端开发](development/services.md)。
+> **当前实现补充（2026-12-11）。** AI 拆分后，Embedding、Qdrant、BM25／RRF 计算位于 Lunar AI，当前 Embedding 缓存为 AI 进程内可重建缓存；索引发布／CAS 继续由 API 在 PostgreSQL 的 `lunar_retrieval` 中管理，历史 Embedding 缓存表保留。原向量集合与用户 namespace 保留。下文旧 SQLite、缓存持久化描述、目录和阶段验收数字仅为历史证据；当前运行与数据边界以 [架构说明](ARCHITECTURE.md)和 [Lunar AI](../services/lunar-ai/README.md)为准。
 
 > 2026-10-31 运行时更新：检索已迁至 Python Orchestrator，当前为 Qdrant + BM25+
 > + RRF，文本向量缓存和索引发布记录保存在独立 SQLite。旧 Node 目录及部署资源已删除。
 > 原阶段百分比、远程环境信息和下方 `pnpm` 测试数字均为历史证据；当前启动与 smoke
-> 见 [Orchestrator README](../services/lunar-api/src/lunar_api/studio/README.md)。迁移时真实 Gateway 与检索
+> 见 [Orchestrator README](../services/lunar-api/docs/studio.md)。迁移时真实 Gateway 与检索
 > API smoke 已通过，完整真实检索到编辑的浏览器验收仍不能由这些 API 结果代替。
 
 2026-11-03：编辑器已分为 lunar-editor-core、lunar-editor-react 与 App 产品装配，
@@ -44,12 +44,12 @@ AI 和 Review 属于 App。当前测试入口为 Jest/jsdom，旧 Stencil/Node �
 2. 原阶段任务板 `docs/archive/lunar-ai-hybrid-retrieval/task-board.xlsx` 仅作历史参考；当前实现与验证入口见[文档索引](README.md)。
 3. 运行 `git status --short`，保留用户或其他任务的修改。
 4. Editor 入口：`frontend/src/editor/plugins/ai/context-builder.ts`、同目录 `protocol.ts` 和 `frontend/src/editor/runtime/controllers/lunar-editor-controller.ts`。
-5. Service 入口：`services/lunar-api/src/lunar_api/studio/app.py`、`core/config.py`、`services/lunar-api/src/lunar_api/studio/services/retrieval.py` 和服务内 `infrastructure/`。
+5. Service 入口位于 Lunar API 的[资源装配](../services/lunar-api/src/lunar_api/runtime/studio/resources.py)和[检索适配](../services/lunar-api/src/lunar_api/integrations/studio/retrieval.py)，以及 Lunar AI 的[检索实现](../services/lunar-ai/src/lunar_ai/services/studio/retrieval.py)。
 6. Frontend 入口：`frontend/src/components/assistant/Assistant.tsx` 和 `ai/retrieval.ts`、`ai/transport.ts`。
 7. 先运行 focused tests；用户要求不要在每次小改后运行完整 build。
 8. 真实联调需独立准备 Embedding 与 Qdrant，在 Orchestrator `.env` 配置端点；使用
    远程 loopback 服务时先建立 SSH 隧道。然后在 `services/orchestrator` 运行
-   `uv run --locked python scripts/smoke.py --retrieval`。旧 Compose 和模型下载脚本已删除。
+   `uv run scripts/postgres.py test`；跨服务检索用例位于 `services/lunar-api/tests/studio/unit/test_ai_boundary.py`。旧匿名 smoke、Compose 和模型下载脚本已删除。
 
 ## 架构切片图
 

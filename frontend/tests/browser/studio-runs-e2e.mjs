@@ -83,7 +83,7 @@ try{
   backend=await startLunarApiFixture(backendOptions);
   const files=new FormData();files.append('files',new Blob(['%PDF-1.4\n%%EOF'],{type:'application/pdf'}),'Synthetic.pdf');files.append('files',new Blob([html],{type:'text/html'}),'Large contract.html');
   const uploaded=await backend.fetch(apiUrl+'/api/files',{method:'POST',headers:{Origin:origin},body:files}).then(response=>response.json());
-  const saved=await backend.fetch(apiUrl+'/api/review-cases',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({pdf_file_id:uploaded.files.find(file=>file.content_type==='application/pdf').file_id,html_file_id:uploaded.files.find(file=>file.content_type==='text/html').file_id})}).then(response=>response.json());
+  const saved=await backend.fetch(apiUrl+'/api/review-cases',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({pdf_file_id:uploaded.files.find(file=>file.file_type==='application/pdf').file_id,html_file_id:uploaded.files.find(file=>file.file_type==='text/html').file_id})}).then(response=>response.json());
   documentId=saved.review_case_id;assert.ok(documentId);
   browser=await puppeteer.launch({headless:'shell',timeout:120000});
   const studio=await browser.newPage(),errors=[],uiPosts=[];

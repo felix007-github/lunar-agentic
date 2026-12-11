@@ -14,8 +14,8 @@ export const libraryApi = {
   openHtmlReview: (id: string, signal?: AbortSignal) => serve.post<{ itemId: string }>(
     itemPath(id) + "/review", undefined, { baseURL: API_BASE_URL, signal },
   ),
-  saveReviewHtml: (id: string, html: string, signal?: AbortSignal) => serve.put<{ item: LibraryItem }>(
-    itemPath(id) + "/html", { html }, { baseURL: API_BASE_URL, signal },
+  saveReviewHtml: (id: string, html: string, expectedVersion: string, signal?: AbortSignal, leaseId?: string) => serve.put<LibraryItemContent>(
+    itemPath(id) + "/html", { html, expected_version: expectedVersion, lease_id: leaseId }, { baseURL: API_BASE_URL, signal },
   ),
   rename: (id: string, title: string, signal?: AbortSignal) => serve.request<{ item: LibraryItem }>({
     method: "PATCH", url: itemPath(id), baseURL: API_BASE_URL, data: { title }, signal,

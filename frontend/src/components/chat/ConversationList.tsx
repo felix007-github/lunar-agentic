@@ -88,7 +88,7 @@ export function ConversationList({ conversations, currentId, busy, onSelect, onR
       >
         <Link
           className={'conversation' + (chat.id === currentId ? ' selected' : '')}
-          to={'/search?conversation=' + encodeURIComponent(chat.id)}
+          to={'/assistant?conversation=' + encodeURIComponent(chat.id)}
           aria-current={chat.id === currentId ? 'page' : undefined}
           aria-disabled={busy}
           aria-haspopup="menu"

@@ -6,26 +6,23 @@ from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
+from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
 from lunar_api.common.execution_log import LOGGER_NAME
-from lunar_api.studio.core.config import Settings
-from lunar_api.studio.core.errors import ServiceError
-from lunar_api.studio.infrastructure.local_chat import LocalChatStore
-from lunar_api.studio.infrastructure.runs import MAX_SNAPSHOT_BYTES, encoded
-from lunar_api.studio.services.chat.service import ChatService
-from lunar_api.studio.services.execution import StudioExecution
-from lunar_api.studio.services.gateway.provider import GatewayProvider
+from lunar_api.common.studio.errors import ServiceError
+from lunar_api.repositories.studio.chat import LocalChatStore
+from lunar_api.repositories.studio.runs import MAX_SNAPSHOT_BYTES, encoded
+from lunar_api.runtime.studio.config import Settings
+from lunar_api.services.studio.chat import ChatService
+from lunar_api.services.studio.execution import StudioExecution
+from tests.contract_resources import contract_directory
 from tests.database import RunStore, TestClient
 from tests.factories import studio_app as create_app
 from tests.studio.fakes import MemoryChatStore, StreamingModel
 
 CASES = json.loads((Path(__file__).parents[1] / "fixtures/provider-parity.json").read_text("utf-8"))
 BODY = copy.deepcopy(CASES[0]["request"])
-SCHEMA = next(
-    parent / "contracts/agent-run-v1/run.schema.json"
-    for parent in Path(__file__).resolve().parents
-    if (parent / "contracts/agent-run-v1/run.schema.json").is_file()
-)
+SCHEMA = contract_directory("agent-run-v1") / "run.schema.json"
 VALIDATOR = Draft202012Validator(
     json.loads(SCHEMA.read_text("utf-8")), format_checker=FormatChecker()
 )
@@ -322,7 +319,7 @@ def test_obsolete_core_page_is_readable_and_excluded_from_next_model_context():
                 return [message], False
 
         page = await LocalChatStore(Store()).list("document-1")
-        from lunar_api.studio.services.chat.history import conversation_from_history
+        from lunar_api.services.studio.chat_history import conversation_from_history
 
         assert page["items"][0]["status"] == "obsolete"
         assert conversation_from_history(page)["exchanges"] == []
