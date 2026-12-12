@@ -68,7 +68,7 @@ Documents、Search 和 Studio 的隔离测试应用工厂位于 [`tests/applicat
 
 服务端根据会话中的用户身份选择业务资源，不接受客户端指定 schema、文件目录或数据所有者。首个账号保留现有 PostgreSQL 前缀、文件根和 Qdrant collection；后续账号使用服务端分配的业务前缀、`data/users/<32 位十六进制用户 ID>/documents/files/` 和独立的可选 Qdrant collection。这是同库、同应用连接身份下的应用层命名空间隔离，不是 PostgreSQL RLS 或每用户独立数据库账号；其他用户资源在当前工作区不存在，读取、修改、删除和下载按相应接口返回 404。管理员可以创建、停用和管理账号，但不能通过业务 API 阅读其他用户的数据。停用或角色变更会撤销对应账号全部会话，重新启用不恢复旧会话；不能停用当前账号或移除最后一位启用的管理员。
 
-密码使用 Argon2id 加盐哈希。浏览器只持有 HttpOnly、SameSite=Lax、Path=/ 的不透明 `lunar_session` Cookie，数据库保存令牌摘要；会话有效期由 `AUTH_SESSION_HOURS` 配置，默认 `12` 小时，范围 1—168 小时，访问不自动续期。每个账号最多保留 10 个会话。退出只撤销当前会话；修改密码验证当前密码后保留当前会话、撤销其他会话，不延长有效期。认证中间件处理的 API 响应禁止缓存；前端不在 localStorage 中保存登录令牌，退出或身份变化后清除旧请求与界面状态，并阻止迟到的文件列表回写。
+密码使用 Argon2id 加盐哈希。浏览器只持有 HttpOnly、SameSite=Lax、Path=/ 的不透明 `lunar_session` Cookie，数据库保存令牌摘要。会话闲置期限由 `AUTH_SESSION_HOURS` 配置，默认 `24` 小时，范围 1—168 小时。页面用户操作触发续期，后台校验不会续期。每个账号最多保留 10 个会话。退出只撤销当前会话；自行修改密码保留当前会话并撤销其他会话。认证中间件处理的 API 响应禁止缓存。前端在退出或身份变化后清除旧请求与界面状态，并阻止迟到的文件列表回写。
 
 当前监听与 Host/Origin 校验限定本机 HTTP 地址，`AUTH_COOKIE_SECURE=false` 对应本地开发。HTTPS 场景应为 `true`，但该标志只控制 Cookie，不能单独启用 HTTPS 或远程部署；还需配套设计 Origin、Host 和代理信任边界，见 [Auth 配置与边界](docs/auth.md#会话与隔离)。
 

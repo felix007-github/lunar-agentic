@@ -2,11 +2,10 @@
 
 from contextlib import asynccontextmanager
 
-import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from lunar_api.api.studio import health, register_routes
+from lunar_api.api.studio import register_routes
 from lunar_api.api.studio.errors import register_exception_handlers
 from lunar_api.common.limits import RequestSizeLimit
 from lunar_api.runtime.documents.resources import resources as document_resources
@@ -27,14 +26,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app):
         async with (
-            httpx.AsyncClient() as client,
             document_resources(
                 settings.data_dir / "documents", database=database, store=document_store
             ) as documents,
             resources(
                 settings,
                 documents,
-                client,
                 provider=provider,
                 retrieval=retrieval,
                 chat_service=chat_service,
@@ -56,5 +53,4 @@ def create_app(
     )
     register_exception_handlers(app)
     register_routes(app)
-    app.include_router(health.router)
     return app

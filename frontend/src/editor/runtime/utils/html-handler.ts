@@ -3,7 +3,6 @@ import type {
   HtmlToken,
   HtmlInsertion,
   HtmlEditorState,
-  RevisionChangeJump,
 } from './types';
 
 const sensitiveTextTags = new Set(['script', 'pre', 'textarea']);
@@ -185,11 +184,6 @@ function applyHtmlInsertions(html: string, insertions: HtmlInsertion[]) {
   return result + html.slice(lastIndex);
 }
 
-function countHtmlTag(html: string, tagName: 'add' | 'del') {
-  return (html.match(new RegExp(`<\\s*${tagName}(?:\\s|>)`, 'gi')) || [])
-    .length;
-}
-
 export function sanitizeHtml(html: string) {
   return stripEditorNavArtifacts(stripScriptTags(html))
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
@@ -307,32 +301,4 @@ export function createHtmlEditorState(html: string): HtmlEditorState {
     documentHtml,
     editorHtml: htmlWithPageMarkers,
   };
-}
-
-export function findChangedPagesInHtml(html: string): RevisionChangeJump[] {
-  const htmlWithPageNumberComments = addPageNumberCommentsByDataPs(
-    sanitizeHtml(html)
-  );
-  const matches = Array.from(
-    htmlWithPageNumberComments.matchAll(pageNumberCommentCapturePattern)
-  );
-
-  return matches
-    .map((match, index) => {
-      const pageNumber = Number(match[1]);
-      const start = match.index || 0;
-      const end =
-        matches[index + 1]?.index ?? htmlWithPageNumberComments.length;
-      const pageHtml = htmlWithPageNumberComments.slice(start, end);
-      const addCount = countHtmlTag(pageHtml, 'add');
-      const delCount = countHtmlTag(pageHtml, 'del');
-
-      return {
-        id: `review-html-${pageNumber}`,
-        page_number: pageNumber,
-        add_count: addCount,
-        del_count: delCount,
-      };
-    })
-    .filter((item) => item.add_count > 0 || item.del_count > 0);
 }

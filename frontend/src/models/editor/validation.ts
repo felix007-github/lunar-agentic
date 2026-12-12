@@ -18,13 +18,6 @@ export type ValidationStatus =
   | "mismatch"
   | "missing";
 
-export const validationStatusLabels: Record<ValidationStatus, string> = {
-  verified: "Verified",
-  "needs-review": "Needs review",
-  mismatch: "Mismatch",
-  missing: "Missing",
-};
-
 export type ValidationSeverity = "error" | "warning";
 
 export type DeterministicCheck =

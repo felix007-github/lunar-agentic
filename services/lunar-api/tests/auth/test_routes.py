@@ -1,5 +1,10 @@
 """Cookie and public response contracts for account HTTP endpoints."""
 
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from http.cookies import SimpleCookie
+
 import psycopg
 import pytest
 from fastapi import FastAPI, Request
@@ -49,6 +54,45 @@ def test_register_sets_a_private_cookie_and_never_returns_storage_or_password_fi
     assert logged_out.status_code == 200
     assert SESSION_COOKIE not in client.cookies
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_activity_renewal_extends_the_same_cookie_and_database_expiry(client, monkeypatch):
+    now = [datetime.now(UTC).replace(microsecond=0)]
+    auth = client.app.state.auth
+    monkeypatch.setattr(auth, "_clock", lambda: now[0])
+    path = "/api/auth/session/renew"
+    assert client.post(path).status_code == 401
+    registered = client.post("/api/auth/register", json={"username": "admin", "password": PASSWORD})
+    assert registered.status_code == 201
+    token = client.cookies[SESSION_COOKIE]
+    initial_expiry = now[0] + timedelta(hours=24)
+
+    now[0] += timedelta(hours=23)
+    validated = client.get("/api/auth/me")
+    assert validated.status_code == 200
+    assert "set-cookie" not in validated.headers
+    with closing(auth.repository.connect()) as db:
+        assert db.execute("SELECT expires_at FROM sessions").fetchone()[0] == initial_expiry
+
+    renewed = client.post(path)
+    assert renewed.status_code == 200
+    assert renewed.json() == registered.json()
+    assert token not in renewed.text
+    cookie = SimpleCookie(renewed.headers["set-cookie"])[SESSION_COOKIE]
+    assert cookie.value == client.cookies[SESSION_COOKIE] == token
+    assert cookie["max-age"] == "86400"
+    assert cookie["httponly"] and cookie["secure"] and cookie["samesite"] == "lax"
+    expires = parsedate_to_datetime(cookie["expires"])
+    assert expires == now[0] + timedelta(hours=24)
+    with closing(auth.repository.connect()) as db:
+        assert [row[0] for row in db.execute("SELECT expires_at FROM sessions")] == [expires]
+
+    now[0] = initial_expiry
+    assert client.get("/api/auth/me").status_code == 200
+    now[0] = expires
+    expired = client.post(path)
+    assert expired.status_code == 401
+    assert "set-cookie" not in expired.headers
 
 
 def test_login_invalid_password_and_unknown_account_have_same_public_failure(client):

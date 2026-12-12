@@ -58,7 +58,7 @@ Consolidation 编辑器顶部工具栏不经过模型：加粗、斜体、下划
 | 在选中文字前/后插入公式 | 一个非空 `selection.kind: text` | `insert_math` | `insert_math` | 只允许 `before`/`after`，只创建一个 `math_inline`；选中文字保持不变 |
 | 生成或更新文首全文摘要 | 点击“生成全文摘要”；小文档单次处理，大文档按阅读顺序执行 Map-Reduce | `document_summary`（`overview`、`keyPoints`） | `upsert_summary` | 摘要请求不发送 edit candidate、source target 或原始 HTML。每次模型请求最多 100K 字符；大文档先按约 60K 正文字符组成语义块组，再按实际序列化后的模型用户 Prompt 进行 90K 预检和自动二次拆分，最多 64 组。Map 阶段最多并发处理 3 组，结果仍按原始顺序归并；任一组失败会取消同批请求。界面显示完成块数、进度条以及从首个模型请求开始的实际等待时间；兼容 JSON 外包裹文本、缺少展示字段、`key_points` 和英文标题/项目符号结果，无效结果自动修复一次。Preview 与接受结果共用 `document-summary-v1` 模板，旧摘要不会再次进入全文上下文 |
 | 无选区组合修改多处已定位内容 | 无选区，至少两个独立可信候选 | `edit_batch` | `replace_text` 与 `set_math_latex` 的原子组合，或纯 `format_selection` 批次 | 任一候选失效、重复、重叠或 no-op 时整批拒绝；格式操作不能与其他类型混批 |
-| 大文档中跨语言查找相关内容 | 无选区，文档超过直接上下文预算 | 检索后继续使用上述语义输出 | 不新增 edit operation | 完整 chunk catalog → BGE-M3/Qdrant dense + BM25+ → RRF → opaque chunkId → 浏览器重建当前 exact candidates；索引上传过程通过 SSE 显示，重复文本复用持久化向量缓存 |
+| 大文档中跨语言查找相关内容 | 无选区，文档超过直接上下文预算 | 检索后继续使用上述语义输出 | 不新增 edit operation | 完整 chunk catalog → BGE-M3/Qdrant dense + BM25+ → RRF → opaque chunkId → 浏览器重建当前 exact candidates。索引上传过程通过 SSE 显示，重复文本复用 AI 进程内的向量缓存 |
 | 普通聊天、无法安全定位或无需修改 | 任意上下文 | `message`；兼容 Gateway 直接返回的有界纯文本或缺少 `kind` 的 message-only JSON | 无 | 聊天文字支持 Markdown/公式展示和 SSE 增量显示；不生成空 proposal，不修改文档；编辑 JSON 仍须通过完整严格 Schema |
 | 按文档恢复聊天和编辑结果 | 审核案例接入 history adapter | 服务端恢复有界已完成历史 | 无 | Core 持久化消息及接受/拒绝/停止状态，前端 Redux 按 documentId 缓存；历史不保存可重放操作，未确认/失败/停止记录不进入模型上下文 |
 
@@ -161,11 +161,10 @@ source 身份，复用旧节点的移动通过同一结构事务提交。
 | 本文档 | 当前能力、限制、安全边界、入口和变更清单 | 是 |
 | [编辑器 AI 协议 README](../frontend/src/editor/plugins/ai/README.md) | 前端 wire 结构、validator、compiler 与 preview 实现细节 | 否；能力状态链接本文档 |
 | [跨运行时契约 README](../contracts/lunar-ai-edit-v1/README.md) | manifest、fixtures 与兼容性维护规则 | 否 |
-| [Orchestrator README](../services/lunar-api/docs/studio.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
+| [Studio 说明](../services/lunar-api/docs/studio.md) | 服务运行、配置、Provider、检索依赖和维护限制 | 否 |
 | `docs/LUNAR_AI_*_RFC.md` | 某一能力切片的设计决策和非目标 | 否；属于设计记录 |
-| `docs/LUNAR_AI_*_PROGRESS.md` | 某一阶段的任务、历史测试证据和当时风险 | 否；属于进度快照 |
 
-RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖本文档的当前状态。
+当前能力以本文档为准，历史阶段记录可通过[归档索引](archive/README.md)追溯。
 
 ## 9. 能力变更检查清单
 
@@ -176,5 +175,5 @@ RFC/Progress 中的旧测试数量、阶段百分比或“下一步”不覆盖�
 3. 同步前端 TypeScript protocol/JSON Schema/validator 与 Orchestrator JSON Schema、Python 关系校验。
 4. 同步模型 output schema、prompt、可信 provider resolution 和前端 `allowedOperations`。
 5. 补齐 Editor compiler/preview/Undo、Service provider/protocol、App transport 的测试。
-6. 运行受影响层 typecheck、tests 和 production build；只把当前可复现结果写入 Progress，不在本文档固定测试数量。
+6. 运行受影响层的类型检查、测试和生产构建，记录实际验证范围。
 7. 若引入新的安全边界或架构选择，新增/更新对应 RFC；完成后把 RFC 保留为设计记录，不再让它承担总能力清单职责。

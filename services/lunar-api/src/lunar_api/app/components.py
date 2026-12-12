@@ -146,7 +146,6 @@ class UserComponents:
                 studio_resources.resources(
                     settings.studio,
                     documents,
-                    client,
                     provider=overrides.get("studio_provider"),
                     retrieval=overrides.get("studio_retrieval"),
                     chat_service=overrides.get("studio_chat_service"),

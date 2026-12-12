@@ -19,8 +19,6 @@ def test_real_tcp_disconnect_cancels_generation_and_persists_stopped_state():
     started, cancelled, stopped = threading.Event(), threading.Event(), threading.Event()
 
     class Provider:
-        id = "disconnect-test"
-
         async def respond(self, request, emit=None):
             started.set()
             try:

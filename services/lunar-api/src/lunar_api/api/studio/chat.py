@@ -5,6 +5,7 @@ from fastapi import APIRouter, Path, Query, Request, Response
 
 from lunar_api.api.studio.dependencies import JsonBody
 from lunar_api.api.studio.streams import run_connected, sse_response
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.studio.errors import ServiceError
 from lunar_api.common.studio.text import units
 from lunar_api.schemas.studio.contracts import validate
@@ -22,8 +23,9 @@ def invalid_chat():
 async def history(
     document_id: DocumentId, request: Request, before: Annotated[int | None, Query(ge=1)] = None
 ):
-    value = await request.app.state.studio.chat.list(document_id, before)
-    return request.app.state.studio.execution.decorate(document_id, value)
+    studio = request.app.state.studio
+    value = await studio.chat.list(document_id, before)
+    return await run_blocking(studio.execution.decorate, document_id, value)
 
 
 @router.put("/documents/{document_id}/turns/{turn_id}")
@@ -37,9 +39,10 @@ async def begin(document_id: DocumentId, turn_id: TurnId, request: Request, body
     instruction = body["instruction"].strip()
     if not instruction or units(instruction) > 100000:
         raise invalid_chat()
-    value = await request.app.state.studio.chat.begin(document_id, turn_id, instruction)
-    request.app.state.studio.runs.begin_turn(document_id, turn_id, instruction)
-    return request.app.state.studio.execution.decorate(document_id, value, turn_id)
+    studio = request.app.state.studio
+    value = await studio.chat.begin(document_id, turn_id, instruction)
+    await run_blocking(studio.runs.begin_turn, document_id, turn_id, instruction)
+    return await run_blocking(studio.execution.decorate, document_id, value, turn_id)
 
 
 @router.post("/documents/{document_id}/turns/{turn_id}/outcome")
@@ -74,21 +77,22 @@ async def outcome(document_id: DocumentId, turn_id: TurnId, request: Request, bo
             raise invalid_chat()
         for item in references:
             validate("node_reference", item, code="invalid-chat-request")
-    identifier, done = request.app.state.studio.runs.decision(document_id, turn_id, body)
-    value = await request.app.state.studio.chat.report(document_id, turn_id, body)
+    studio = request.app.state.studio
+    identifier, done = await run_blocking(studio.runs.decision, document_id, turn_id, body)
+    value = await studio.chat.report(document_id, turn_id, body)
     if not done:
-        request.app.state.studio.runs.finish_decision(identifier)
-    return request.app.state.studio.execution.decorate(document_id, value, turn_id)
+        await run_blocking(studio.runs.finish_decision, identifier)
+    return await run_blocking(studio.execution.decorate, document_id, value, turn_id)
 
 
 @router.get("/runs")
 async def runs(request: Request, documentId: Annotated[str | None, Query(max_length=256)] = None):
-    return {"items": request.app.state.studio.runs.list(documentId)}
+    return {"items": await run_blocking(request.app.state.studio.runs.list, documentId)}
 
 
 @router.get("/runs/{identifier}")
 async def run(identifier: str, request: Request):
-    return request.app.state.studio.runs.get(identifier)
+    return await run_blocking(request.app.state.studio.runs.get, identifier)
 
 
 @router.post("/chat")

@@ -30,8 +30,6 @@ from lunar_ai.services.studio.gateway.stream_projection import MessageProjection
 
 
 class GatewayProvider:
-    id = "openai-compatible-gateway"
-
     def __init__(self, client):
         self.client = client
 

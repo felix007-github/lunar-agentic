@@ -113,8 +113,6 @@ def test_storage_failure_emits_error_and_never_success():
     store = MemoryChatStore()
 
     class Provider:
-        id = "test"
-
         async def respond(self, request, emit=None):
             store.fail = True
             return {"kind": "message", "message": "Not saved"}

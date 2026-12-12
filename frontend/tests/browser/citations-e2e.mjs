@@ -101,7 +101,11 @@ try {
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 60000 });
   const page = await browser.newPage();
   const modelRequests = [];
+  let renewalRequests = 0;
+  const isRenewal = request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/api/auth/session/renew";
   page.on("request", request => {
+    if (isRenewal(request)) renewalRequests++;
     const path = new URL(request.url()).pathname;
     if (request.method() === "POST" && (path === "/api/legal/chat" || path.endsWith("/analyze"))) {
       modelRequests.push(path);
@@ -110,6 +114,12 @@ try {
   page.setDefaultTimeout(30000);
   await page.setViewport({ width: 1600, height: 1050 });
   page.on("pageerror", (error) => errors.push(error.message));
+  async function assertRenewal(response, username) {
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).user.username, username);
+    assert.ok(response.headers()["set-cookie"]?.startsWith(sessionCookie + ";"),
+      "Renewal must update the existing session cookie without changing its token");
+  }
   await page.goto(ui + "/assistant", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#auth-username");
   assert.match(page.url(), /\/login\?/);
@@ -130,6 +140,19 @@ try {
     .map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   assert.ok(sessionCookie, "Registration must create a server-side session cookie");
   assert.equal((await get("/api/auth/me")).user.role, "admin");
+  const [passiveCheck] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === "GET"
+      && new URL(response.url()).pathname === "/api/auth/me"),
+    page.evaluate(() => window.dispatchEvent(new Event("focus"))),
+  ]);
+  assert.equal(passiveCheck.status(), 200);
+  assert.equal(passiveCheck.headers()["set-cookie"], undefined);
+  assert.equal(await page.evaluate(async () => {
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    return (await fetch("/api/auth/me", { cache: "no-store" })).status;
+  }), 200);
+  assert.equal(renewalRequests, 0, "Startup, a focus check and synthetic input must not renew the session");
   assert.equal(await page.$("#upload-html"), null, "The upload option starts hidden");
   await page.waitForSelector(`${addAttachment} wt-icon svg`, { visible: true });
   const alignment = await page.$eval(addAttachment, (button) => {
@@ -142,7 +165,11 @@ try {
   });
   assert.ok(Math.abs(alignment.x) < 1 && Math.abs(alignment.y) < 1, `Upload icon offset: ${JSON.stringify(alignment)}`);
   assert.ok(await page.$("wt-button#send"));
-  await page.click(addAttachment);
+  const [pointerRenewal] = await Promise.all([
+    page.waitForResponse(response => isRenewal(response.request())),
+    page.click(addAttachment),
+  ]);
+  await assertRenewal(pointerRenewal, "citation-admin");
   await page.waitForSelector('#upload-html[role="menuitem"]', { visible: true });
   assert.equal(await page.$eval("#upload-html", (item) => item.textContent.trim()), "上传 HTML");
   await page.waitForSelector("#upload-html wt-icon svg", { visible: true });
@@ -157,6 +184,7 @@ try {
   assert.ok(Math.abs(menuIconOffset) < 1, `Upload menu icon offset: ${menuIconOffset}px`);
   await page.keyboard.press("Escape");
   await page.waitForSelector("#upload-html", { hidden: true });
+  assert.equal(renewalRequests, 1, "A burst of trusted interaction must not renew repeatedly");
   assert.ok(await page.$eval(addAttachment, (button) => button === document.activeElement));
   assert.equal(await page.$('.app-navigation a[href="/citations"]'), null);
   const question = "这份 HTML 提到什么时候付尾款？";
@@ -415,6 +443,11 @@ try {
   })).status, 401, "Logout must revoke the server-side session");
   await signIn("citation-member", true);
   assert.equal((await get("/api/auth/me")).user.role, "member");
+  const [keyboardRenewal] = await Promise.all([
+    page.waitForResponse(response => isRenewal(response.request())),
+    page.keyboard.press("Tab"),
+  ]);
+  await assertRenewal(keyboardRenewal, "citation-member");
   const privateState = await get("/api/legal/state");
   assert.equal(JSON.stringify(privateState).includes(chatId), false);
   for (const path of [endpoint, endpoint + "/export", "/api/legal/conversations/" + chatId]) {

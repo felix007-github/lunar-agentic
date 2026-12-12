@@ -4,14 +4,6 @@ import type { RichEditorNodeClickDetail } from '@mache-hangar/lunar-editor-core/
 export type RichEditorTarget = RichEditorNodeClickDetail |
   ((root: HTMLElement) => HTMLElement | undefined);
 
-export interface RevisionChangeJump {
-  id: string;
-  page_number: number;
-  add_count: number;
-  del_count: number;
-  resolved?: boolean;
-}
-
 export type ReviewChangeAction = 'accept' | 'reject';
 
 export type ReviewChangeResolvedDetail = {

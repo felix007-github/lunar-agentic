@@ -70,20 +70,10 @@
 .account-menu-summary small { color: #89958e; font-size: 11px; }
 .is-navigation-collapsed .account-menu-identity { display: none; }
 .is-navigation-collapsed .account-menu-trigger.ant-btn { padding-inline: 10px; }
-.user-management-drawer .ant-drawer-header { border-color: #edf0eb; }
-.user-management-drawer .ant-drawer-body { background: #fafbf8; }
 .user-management-intro { margin: 0 0 22px; color: #7a8882; font-size: 12px; line-height: 1.8; }
-.user-management-drawer .ant-alert { margin-bottom: 18px; }
-.user-management-section + .user-management-section { margin-top: 32px; }
-.user-management-section h3 { margin: 0 0 16px; color: #41564e; font-size: 13px; font-weight: 600; }
-.user-management-section h3 > span { margin-left: 7px; color: #89958e; font-size: 11px; font-weight: 400; }
 .user-management-form { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 14px 12px; }
 .user-management-form label { color: #64756c; font-size: 12px; }
 .user-management-create { grid-column: 2; justify-self: start; }
-.account-list-name { display: flex; flex-direction: column; color: #41564e; font-size: 12px; }
-.account-list-name small { margin-top: 4px; color: #89958e; font-size: 10px; }
-.user-management-section .ant-table { background: transparent; }
-.user-management-drawer { --wt-color-primary: #31584f; --wt-color-primary-500: #274a42; --wt-color-primary-600: #203f38; --wt-button-border-radius: 8px; }
 
 @media (max-width: 900px) {
   .app-sidebar { position: relative; }

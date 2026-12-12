@@ -2,6 +2,9 @@
 
 import asyncio
 
+from anyio import CancelScope
+
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.studio.errors import ServiceError
 from lunar_api.services.studio.chat_workflow import run_chat
 
@@ -11,45 +14,59 @@ class StudioExecution:
         self.store = store
 
     async def execute(self, body, turn, chat, provider, emit=None, claimed_run=None):
-        identifier, cached = self.store.reserve(body, turn, claimed_run)
-        if cached is not None:
+        request_id = body["requestId"]
+        reserved = False
+
+        def reserve():
+            nonlocal reserved
+            _, cached = self.store.reserve(body, turn, claimed_run)
+            # Cancellation can arrive before the worker returns its committed reservation.
+            reserved = cached is None
             return cached
+
         try:
+            cached = await run_blocking(reserve)
+            if cached is not None:
+                return cached
             result = await run_chat(body, turn, chat, provider, emit)
         except asyncio.CancelledError:
-            self.store.finish(
-                body["requestId"],
-                error=ServiceError(499, "request-cancelled", "执行已取消。"),
-                cancelled=True,
-            )
+            if reserved:
+                with CancelScope(shield=True):
+                    await run_blocking(
+                        self.store.finish,
+                        request_id,
+                        error=ServiceError(499, "request-cancelled", "执行已取消。"),
+                        cancelled=True,
+                    )
             raise
         except ServiceError as error:
-            self.store.finish(body["requestId"], error=error)
+            if reserved:
+                await run_blocking(self.store.finish, request_id, error=error)
             raise
         except Exception as error:
+            if not reserved:
+                raise
             failure = ServiceError(502, "provider-failed", "文档任务执行失败。")
-            self.store.finish(body["requestId"], error=failure)
+            await run_blocking(self.store.finish, request_id, error=failure)
             raise failure from error
-        self.store.finish(body["requestId"], result=result)
+        await run_blocking(self.store.finish, request_id, result=result)
         return result
 
     def decorate(self, document, value, turn=None):
         # Keep durable run identifiers in history for execution-log lookups.
         result = {**value, "items": []}
-        latest = None
+        candidates = []
         for message in value["items"]:
             metadata = dict(message.get("metadata_json", {}))
-            identity = metadata.get("turnId", turn)
-            if identity:
-                run_id = self.store.run_id(document, identity)
-                try:
-                    self.store.get(run_id)
-                except ServiceError as error:
-                    if error.status != 404:
-                        raise
-                else:
-                    metadata["runId"] = latest = run_id
             result["items"].append({**message, "metadata_json": metadata})
+            if identity := metadata.get("turnId", turn):
+                candidates.append((metadata, self.store.run_id(document, identity)))
+
+        existing = self.store.existing_ids({run_id for _, run_id in candidates})
+        latest = None
+        for metadata, run_id in candidates:
+            if run_id in existing:
+                metadata["runId"] = latest = run_id
         if turn:
             latest = self.store.run_id(document, turn)
         if latest:

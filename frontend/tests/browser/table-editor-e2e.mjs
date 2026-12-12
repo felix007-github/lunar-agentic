@@ -79,7 +79,7 @@ try {
       return void request.respond(json({ items: [], has_more: false }));
     if (url.origin !== new URL(origin).origin || !url.pathname.startsWith("/api/")) return void request.continue();
     if (request.method() === "OPTIONS") return void request.respond(json({}));
-    const account = componentAuthResponse(url.pathname);
+    const account = componentAuthResponse(url.pathname, request.method());
     if (account) return void request.respond(json(account));
     const lease = mockedEditLease(request);
     if (lease?.id === id) return void lease.respond(htmlVersion, componentFixtureUser.displayName);

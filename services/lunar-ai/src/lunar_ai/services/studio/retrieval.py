@@ -35,8 +35,6 @@ def content_digest(request: IndexRequest) -> str:
 
 
 class HybridRetrieval:
-    id = "qdrant-bm25-rrf"
-
     def __init__(
         self,
         embeddings: Embeddings,

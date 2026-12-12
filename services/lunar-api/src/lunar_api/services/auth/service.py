@@ -42,7 +42,7 @@ class AuthService:
         self,
         database: PostgresDatabase,
         *,
-        session_hours: int = 12,
+        session_hours: int = 24,
         cookie_secure: bool = False,
         clock=None,
         limits=None,
@@ -151,6 +151,19 @@ class AuthService:
         if digest is not None:
             with self.repository.transaction() as db:
                 self.repository.remove_session(db, digest)
+
+    def renew_session(self, actor, *, current_token):
+        """Extend a live session's idle deadline while retaining its token."""
+        digest = session_token_digest(current_token)
+        if digest is None or not actor or not actor.get("id"):
+            raise ServiceError(401, "请先登录。")
+        with self.repository.transaction() as db:
+            now = self._clock()
+            expires = now + timedelta(hours=self.session_hours)
+            row = self.repository.renew_session(db, digest, actor["id"], now, expires)
+            if row is None:
+                raise ServiceError(401, "请先登录。")
+            return AuthSession(internal_user(row), current_token, expires)
 
     def _require_session(self, db, actor, current_token):
         digest = session_token_digest(current_token)

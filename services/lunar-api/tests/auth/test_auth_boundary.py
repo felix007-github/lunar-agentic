@@ -210,6 +210,7 @@ def test_unsafe_auth_and_business_requests_reject_missing_or_untrusted_origin(en
             "/api/auth/login",
             "/api/auth/register",
             "/api/auth/password",
+            "/api/auth/session/renew",
             "/api/files",
             "/api/legal/conversations",
             "/api/citations/documents",
@@ -246,6 +247,12 @@ def test_forged_expired_and_logged_out_cookies_never_reach_business_data(environ
         replayed = client.get("/api/review-cases", headers=valid_cookie)
         assert replayed.status_code == 401
         assert_private(replayed)
+        replayed_renew = client.post(
+            "/api/auth/session/renew", headers={**valid_cookie, "Origin": ORIGIN}
+        )
+        assert replayed_renew.status_code == 401
+        assert_private(replayed_renew)
+        assert "set-cookie" not in replayed_renew.headers
         logged_in = client.post(
             "/api/auth/login",
             json={"username": "owner", "password": PASSWORD},
@@ -259,6 +266,9 @@ def test_forged_expired_and_logged_out_cookies_never_reach_business_data(environ
         expired = client.get("/api/review-cases")
         assert expired.status_code == 401
         assert_private(expired)
+        expired_renew = client.post("/api/auth/session/renew", headers={"Origin": ORIGIN})
+        assert expired_renew.status_code == 401
+        assert "set-cookie" not in expired_renew.headers
         assert app.state.tenants._applications == {}
 
 

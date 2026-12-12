@@ -33,11 +33,9 @@
 迁移范围已经完成；后续问题按当前实现定位，不重新启动旧任务板：
 
 1. 阅读数据流和性能文档，确认当前已解决项、设计保留与未解决问题。
-2. `docs/archive/lunar-editor-source-unit-migration/task-board.xlsx` 只作为原阶段辅助记录。
-3. 检查 `git status --short`，保护无关修改。
-4. 在本仓库 `frontend` 运行 `pnpm test editor`；core 包内测试在
+2. 在本仓库 `frontend` 运行 `pnpm test editor`；core 包内测试在
    web-components 仓库运行。类型/构建入口见[文档导航](README.md)。
-5. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
+3. 通用编译入口为 `web-components/packages/lunar-editor-core/src/source/`，产品 Review 入口为
    `frontend/src/editor/runtime/source/`，业务集成回归在 `frontend/src/editor/__tests__/`。
 
 ## Architecture Slice Map
@@ -241,7 +239,3 @@ flowchart LR
 | 新旧编译路径并存可能造成双重编译。 | SourceUnit compiler 成功后立即返回；旧路径只作 unsupported 回退。 | Open |
 | 源码范围回退的投影成本。 | 2026-11-03 已支持带解析上下文的 block 局部校验和增量映射；缺少可靠局部边界时仍完整校验。 | 常规局部路径已解决；完整兜底为设计保留 |
 | 合成基准不能替代真实产品负载。 | 真实法律 HTML 的解析、IME、粘贴、Accept/Reject、模式切换、导出和堆占用仍需浏览器测量。Rich 历史已由 ProseMirror 按默认 depth=100 管理；待验证的是自定义 Source 历史载荷，而非补做历史淘汰机制。 | 待性能验证 |
-
-## Update Policy
-
-以下情况必须同步更新本文件和任务看板：任务状态变化、当前切片变化、测试新增/失败、发现新的架构约束、出现 blocker、进度百分比变化。只有满足切片退出条件并记录测试证据后才能标记为 Done。

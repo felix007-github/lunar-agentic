@@ -3,7 +3,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from lunar_api.common.errors import ServiceError
-from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.database import DBConnection, PostgresDatabase
 from lunar_api.storage.migrations import apply_migrations, register
 from lunar_api.repositories.search.execution_log import log_result, search_event
 
@@ -17,7 +17,75 @@ CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,created_at TEXT NOT
 CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
 """
 
+def _migrate_execution_history(db: DBConnection) -> None:
+    """Preserve old request links for replies saved before conversations existed."""
+    last_id = None
+    while True:
+        rows = db.execute(
+            """
+            SELECT e.id, e.created_at, e.data
+            FROM executions AS e
+            WHERE e.kind = 'public'
+              AND (?::text IS NULL OR e.id > ?)
+              AND NOT EXISTS (SELECT 1 FROM chat_turns AS t WHERE t.id = e.id)
+            ORDER BY e.id
+            LIMIT 128
+            """,
+            (last_id, last_id),
+        ).fetchall()
+        if not rows:
+            return
+
+        conversations = []
+        turns = []
+        for request_id, created_at, raw in rows:
+            execution = json.loads(raw)
+            question = execution["task"]["question"]
+            conversation_id = "history:" + request_id
+            chat = {
+                "id": conversation_id,
+                "title": question[:32],
+                "createdAt": created_at,
+                "updatedAt": created_at,
+                "messages": [
+                    {
+                        "id": "user:" + request_id,
+                        "role": "user",
+                        "content": question,
+                        "status": "complete",
+                        "createdAt": created_at,
+                    },
+                    {
+                        "id": "assistant:" + request_id,
+                        "role": "assistant",
+                        "content": execution["text"],
+                        "status": "complete",
+                        "createdAt": created_at,
+                        "requestId": request_id,
+                        "summary": execution["summary"],
+                        "sources": execution["sources"],
+                        "kind": execution.get("kind", "search"),
+                    },
+                ],
+            }
+            conversations.append((conversation_id, created_at, created_at, encode(chat)))
+            turns.append((request_id, conversation_id))
+
+        db.executemany(
+            "INSERT INTO conversations (id,created_at,updated_at,data) VALUES (?,?,?,?) "
+            "ON CONFLICT (id) DO NOTHING",
+            conversations,
+        )
+        db.executemany(
+            "INSERT INTO chat_turns (id,conversation_id,status) VALUES (?,?,'complete') "
+            "ON CONFLICT (id) DO NOTHING",
+            turns,
+        )
+        last_id = rows[-1][0]
+
+
 register("search", 1, _SCHEMA)
+register("search", 2, _migrate_execution_history)
 
 
 class Repository:
@@ -53,7 +121,6 @@ class Repository:
         with closing(self.connect()) as db:return self._conversation(db,identifier)
 
     def conversations(self):
-        self.migrate_searches()
         with closing(self.connect()) as db:
             result=[]
             for row in db.execute('SELECT data FROM conversations ORDER BY updated_at DESC,id'):
@@ -65,7 +132,6 @@ class Repository:
         chat={'id':str(uuid4()),'title':'新的对话','createdAt':now(),'updatedAt':now(),'messages':[]}
         with closing(self.connect()) as db,db:
             db.begin_write()
-            if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0]>=100:raise ServiceError(400,'演示服务最多保存 100 个会话。')
             db.execute('INSERT INTO conversations VALUES (?,?,?,?)',(chat['id'],chat['createdAt'],chat['updatedAt'],encode(chat)))
         return chat
 
@@ -85,7 +151,6 @@ class Repository:
                 "SELECT 1 FROM chat_turns WHERE conversation_id=? AND status='pending'", (identifier,)
             ).fetchone():
                 raise ServiceError(409, '请等待当前对话执行完成后再删除。')
-            # Remove saved results too, otherwise legacy migration recreates the chat.
             db.execute('DELETE FROM executions WHERE id IN (SELECT id FROM chat_turns WHERE conversation_id=?)', (identifier,))
             db.execute('DELETE FROM chat_turns WHERE conversation_id=?', (identifier,))
             db.execute('DELETE FROM conversations WHERE id=?', (identifier,))
@@ -97,8 +162,6 @@ class Repository:
             if chat_id:
                 chat = self._conversation(db, chat_id)
             else:
-                if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0] >= 100:
-                    raise ServiceError(400, '演示服务最多保存 100 个会话。')
                 chat = {'id': str(uuid4()), 'title': '新的对话', 'createdAt': now(), 'updatedAt': now(), 'messages': []}
                 db.execute('INSERT INTO conversations VALUES (?,?,?,?)', (chat['id'], chat['createdAt'], chat['updatedAt'], encode(chat)))
             if any(m.get('citationDocumentId') == document_id for m in chat['messages']):
@@ -213,23 +276,7 @@ class Repository:
         log_result(result, conversation_id=chat_id, status=log_status)
         return chat
 
-    def migrate_searches(self):
-        """Keep historical execution-only replies accessible as conversations."""
-        with closing(self.connect()) as db,db:
-            db.begin_write()
-            rows=db.execute("SELECT id,created_at,data FROM executions WHERE kind='public' AND id NOT IN (SELECT id FROM chat_turns) ORDER BY created_at DESC LIMIT 100").fetchall()
-            for identifier,created,raw in rows:
-                if db.execute('SELECT COUNT(*) FROM conversations').fetchone()[0]>=100:break
-                value=json.loads(raw);cid='history:'+identifier
-                chat={'id':cid,'title':value['task']['question'][:32],'createdAt':created,'updatedAt':created,'messages':[
-                    {'id':'user:'+identifier,'role':'user','content':value['task']['question'],'status':'complete','createdAt':created},
-                    {'id':'assistant:'+identifier,'role':'assistant','content':value['text'],'status':'complete','createdAt':created,'requestId':identifier,
-                     'summary':value['summary'],'sources':value['sources'],'kind':value.get('kind','search')}]}
-                db.execute('INSERT INTO conversations VALUES (?,?,?,?) ON CONFLICT DO NOTHING',(cid,created,created,encode(chat)))
-                db.execute("INSERT INTO chat_turns VALUES (?,?,'complete') ON CONFLICT DO NOTHING",(identifier,cid))
-
     def for_request(self,identifier):
-        self.migrate_searches()
         with closing(self.connect()) as db:
             row=db.execute('SELECT conversation_id FROM chat_turns WHERE id=?',(identifier,)).fetchone()
             if not row:raise ServiceError(404,'此请求没有对应会话。')

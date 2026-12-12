@@ -14,15 +14,15 @@ Documents 是 [Lunar API](../README.md) 同一业务进程内的文档持久化�
 | GET | `/api/files/{id}/download` | 下载存储内容 |
 | GET / POST | `/api/review-cases` | 列表与创建 PDF/HTML 配对 |
 | GET / DELETE | `/api/review-cases/{id}` | 读取或删除案例 |
-| PUT | `/api/review-cases/{id}/html` | 保存 HTML |
-| POST | `/api/review-cases/{id}/edit-lease` | 获取、续期或查看编辑锁 |
-| POST | `/api/review-cases/{id}/edit-lease/release` | 释放本页面持有的编辑锁 |
+| PUT | `/api/review-cases/{id}/html`、`/api/library/items/{id}/html` | 保存同一审阅案例的 HTML，分别传私有案例 ID 和共享资料 ID |
+| POST | `/api/review-cases/{id}/edit-lease`、`/api/library/items/{id}/edit-lease` | 获取或续期编辑锁，`acquire: false` 只查询状态 |
+| POST | `/api/review-cases/{id}/edit-lease/release`、`/api/library/items/{id}/edit-lease/release` | 以当前账号和页面令牌释放匹配的锁 |
 | GET | `/api/review-cases/{id}/edit-lease/events`、`/api/library/items/{id}/edit-lease/events` | 订阅已提交的编辑锁变化 |
 | POST | `/api/review-cases/{id}/edit-lease/hold`、`/api/library/items/{id}/edit-lease/hold` | 编辑期间通过 SSE 续期本页面持有的锁 |
 | GET | `/api/review-cases/{id}/chat-messages` | 分页聊天记录 |
 | GET / PUT | `/api/review-cases/{id}/chat-messages/{message_id}` | 稳定 ID 读取与更新消息 |
 
-所有文件、案例、聊天接口（包括下载）都经过生产根应用认证。原 `/api/files`、`/api/review-cases` 和文档聊天接口仍分派到当前用户的 Documents Store，他人资源返回 404，管理员也不获得他人的私有聊天或编辑工作区读取权。Data Bank 的 `/api/library` 另行提供所有登录用户可读、可下载的共享资料入口，管理操作限资料归属用户或当前管理员，并保留引用约束。公开认证接口、会话撤销和权限复验规则见 [Auth](auth.md)。
+所有文件、案例、聊天接口（包括下载）都经过生产根应用认证。原 `/api/files`、`/api/review-cases` 和文档聊天接口分派到当前用户的 Documents Store，他人私有资源返回 404。Data Bank 的 `/api/library` 为所有登录用户提供共享资料读取和下载。重命名、删除资料和解除审阅分组仅限资料归属用户或当前管理员。管理员和 `documentPermission: edit` 的普通用户可以编辑共享 HTML，保存写回资料所属工作区。案例私有聊天和运行记录由资料归属用户访问。公开认证接口和权限复验规则见 [Auth](auth.md)。
 
 正式运行必须配置 `DATABASE_URL`。文件元数据、审阅案例和文档聊天写入 PostgreSQL 的 `<用户存储前缀>_documents` schema；首个账号沿用 `DATABASE_SCHEMA_PREFIX`，默认为 `lunar_documents`，后续用户的前缀由服务端分配。Store 每次操作从该用户的连接池借用连接，完成提交或回滚后归还。生产、维护和数据库测试均使用同一 PostgreSQL 实现，不再提供文件数据库分支。
 
@@ -38,9 +38,11 @@ PDF/HTML 内容按用户级 `lunar_api.config.Settings` 的 documents 路径保�
 
 接受 AI 提案表示编辑器已应用修改，不是保存 HTML。用户保存操作才调用 HTML 写入接口；历史消息和 Run 不具有再次执行编辑操作的权限。
 
-案例保存采用乐观并发校验。`GET /api/review-cases/{id}` 返回同一快照中的 `html` 和不透明的 `html_version`。Human Loop 通过 `PUT /api/review-cases/{id}/html` 提交 `html`、`expected_version` 和页面的 `lease_id`，成功后返回净化后的正文和新版本。版本不一致返回 409，在写文件和入库引用前终止。每次成功保存都生成新版本，即使内容相同也不会复用旧版本。Data Bank 的共享保存使用同一案例版本，字段为 `item.htmlVersion`。版本迁移在应用初始化／启动时执行，共享读取仍不执行 DDL。编辑器的 SourceVersion、AI 提案版本与此持久保存版本分别管理。
+私有和共享入口解析到同一审阅案例，共用编辑锁和持久保存版本。私有详情返回同一快照中的 `html` 和 `html_version`，共享详情返回 `content` 和 `item.htmlVersion`。Human Loop 通过对应的保存接口提交 `html`、读取时的版本（`expected_version`）和页面生成的 `lease_id`。保存成功返回净化后的正文和新版本。每次成功保存都生成新版本，即使正文相同。保存版本独立于编辑器的 SourceVersion 和 AI 提案版本。版本迁移在应用初始化或启动时执行，共享详情读取使用免迁移路径。
 
-Human Loop 使用页面生成的 `lease_id` 获取和续期 45 秒编辑锁，保存时随 `expected_version` 提交该令牌。私有和共享入口解析到相同审阅案例，只有当前账号和令牌都匹配的页面可以在锁有效期间保存。锁校验与版本校验在同一写事务中执行。令牌失效或锁被其他页面占用时返回 423。
+Human Loop 取得 45 秒编辑锁后才启用编辑和保存。获取和续期要求账号有文档编辑权限。只读页面可用 `acquire: false` 查询当前编辑者和版本。锁被占用时，申请返回 `acquired: false` 和当前编辑者。释放时须匹配持锁账号和页面令牌。
+
+保存接口先校验文档编辑权限（403），再在同一写事务中校验锁和版本，校验通过后才写入正文及文件引用。存在有效锁时，账号和 `lease_id` 必须同时匹配。同一账号的不同标签页使用不同令牌，因此持锁期间只有持锁页面可保存。没有有效锁时，HTTP API 允许省略 `lease_id` 或传 `null`，仍会校验当前编辑权限和 `expected_version`。锁不匹配或传入的令牌已失效返回 423，锁校验通过但版本不一致返回 409。
 
 续期请求使用 `?renew_only=true`，原锁过期或释放后，迟到的续期不会重新获取编辑锁。编辑状态 SSE 连接在订阅就绪时发送 `ready`，在获取或释放有效锁的事务提交后发送 `change`，单纯续期不发消息。已有审阅案例的 `ready` 带 `tracksExpiry: true`，连接会在已知锁的到期时间检查数据库，续期后等待新的到期时间，确认过期时也发送 `change`。客户端收到事件后调用原编辑锁接口读取当前状态，断线重连时也会重新检查。连接定期发送保活注释，最长 60 秒后重新连接并校验会话。
 
@@ -54,7 +56,7 @@ Data Bank 的 `POST /api/library/files` 使用 multipart `files` 与必填的 `d
 
 Documents schema 在服务启动时迁移，现有数据库会将 `files.content_type` 重命名为 `files.file_type` 并保留原有 MIME 值。文件下载响应根据该值设置 HTTP `Content-Type`。
 
-资料重命名通过 JSON `{ "title": "新资料名称" }` 提交，返回更新后的 `{ "item": ... }`。名称去除首尾空白后须为 1—180 个字符，禁止控制字符和路径分隔符。同文件关联的多个案例名称独立，重复上传及导入保留用户命名。仍关联案例的文件别名直接改名返回 409，应通过资料组操作。下载名称随逻辑名称更新，并保留正确格式扩展名。共享条目及组内文件使用 12 位资料 ID，管理权限按服务端记录的实际归属校验，普通用户写他人条目返回 403。删除共享审阅组使用该组的资料 ID。完整规则见[资料重命名](../../../docs/DATA_BANK.md#资料重命名)。
+资料重命名通过 JSON `{ "title": "新资料名称" }` 提交，返回更新后的 `{ "item": ... }`。名称去除首尾空白后须为 1—180 个字符，禁止控制字符和路径分隔符。同文件关联的多个案例名称独立，重复上传及导入保留用户命名。仍关联案例的文件别名直接改名返回 409，应通过资料组操作。下载名称随逻辑名称更新，并保留正确格式扩展名。共享条目及组内文件使用 12 位资料 ID。普通用户重命名或删除他人条目返回 403。删除共享审阅组使用该组的资料 ID。完整规则见[资料重命名](../../../docs/DATA_BANK.md#资料重命名)。
 
 ## 验证
 

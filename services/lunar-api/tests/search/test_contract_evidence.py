@@ -4,15 +4,15 @@ import json
 
 import pytest
 
-from lunar_api.common.errors import ServiceError
-from lunar_api.common.company_aliases import CompanyAliases
-from lunar_api.services.search.contract_answers import (
+from lunar_ai.services.search.contract_answers import (
     _BLOCK_LIMIT,
     _BODY_LIMIT,
     _evidence,
     _locate_sources,
-    answer_contract_question,
 )
+from lunar_api.common.company_aliases import CompanyAliases
+from lunar_api.common.errors import ServiceError
+from lunar_api.services.search.contract_answers import answer_contract_question
 
 COMPANY = "月光科技有限公司"
 COUNTERPARTY = "北辰信息技术有限公司"

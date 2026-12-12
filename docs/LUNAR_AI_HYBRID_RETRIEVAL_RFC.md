@@ -8,13 +8,9 @@
 
 2026-10-31 实现更新：后端为 Python Orchestrator，词法通道使用 BM25+，
 替代原 MiniSearch。文本向量缓存和发布记录持久化到独立 SQLite；新版本先暂存
-Qdrant points，完整成功后才切换发布记录。下文的运行时细节已同步这一实现，
-原 P6 阶段测试与部署证据仍保留在 Progress 文档中。
+Qdrant points，完整成功后才切换发布记录。下文的运行时细节描述这一历史实现。
 
-实现后的验证状态：自动化编排测试以及真实 BGE-M3 + Qdrant API smoke
-已经通过；真实外部检索环境下的浏览器页面验收仍由
-[`LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md`](LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)
-中的 `P6-007` 跟踪。当前用户能力以 canonical 能力清单为准。
+该阶段通过自动化编排测试和真实 BGE-M3 + Qdrant API smoke。真实外部检索环境下的浏览器端无选区定位和提案闭环当时仍待验证。当前能力和验证入口见 [编辑能力清单](LUNAR_AI_EDITOR_CAPABILITIES.md)和 [Studio 说明](../services/lunar-api/docs/studio.md)。
 
 > 2026-11-03 前端边界：协议、候选、提案和预览在 App 的
 > `frontend/src/editor/plugins/ai/`；core 只提供通用 Source/编译/版本/历史，

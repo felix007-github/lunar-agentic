@@ -9,8 +9,6 @@ from lunar_api.common.studio.errors import ServiceError
 
 
 class GatewayProvider:
-    id = "openai-compatible-gateway"
-
     def __init__(self, client: AIClient | None = None):
         self.client = client or AIClient(timeout=600)
 
@@ -62,8 +60,6 @@ class GatewayProvider:
 
 
 class UnconfiguredProvider:
-    id = "unconfigured"
-
     async def respond(self, request, emit=None):
         raise ServiceError(503, "provider-unavailable", "No AI model provider is configured.")
 

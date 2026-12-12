@@ -87,6 +87,10 @@ try{
   documentId=saved.review_case_id;assert.ok(documentId);
   browser=await puppeteer.launch({headless:'shell',timeout:120000});
   const studio=await browser.newPage(),errors=[],uiPosts=[];
+  studio.on('dialog', dialog => {
+    if (dialog.type() === 'beforeunload') void dialog.accept();
+    else { errors.push(`Unexpected browser dialog: ${dialog.message()}`); void dialog.dismiss(); }
+  });
   await backend.authenticatePage(studio);
   studio.setDefaultTimeout(60000);
   studio.on('pageerror',error=>errors.push(error.message));

@@ -5,7 +5,7 @@ from fastapi.responses import StreamingResponse
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.documents.store import ReviewCaseNotFound, Store
-from lunar_api.services.auth_users import can_edit_documents
+from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.storage.documents.edit_events import EditLeaseWatch, hold_edit_lease
 
 _EDIT_LEASE_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}

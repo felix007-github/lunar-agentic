@@ -6,13 +6,12 @@ from lunar_ai.client import AIClient
 from lunar_ai.errors import AIServiceError
 from lunar_ai.services.studio.retrieval import content_digest, index_id, owner_key
 
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.studio.errors import ServiceError, stale_index
 from lunar_api.schemas.studio.retrieval import PROTOCOL, IndexRequest, SearchRequest
 
 
 class RemoteRetrieval:
-    id = "qdrant-bm25-rrf"
-
     def __init__(self, storage, scope: str, *, client: AIClient | None = None):
         self.storage, self.scope = storage, scope
         self.client = client or AIClient(timeout=600)
@@ -41,7 +40,7 @@ class RemoteRetrieval:
         owner, identity = owner_key(request), index_id(request)
         async with self.locks[int(owner[:8], 16) % len(self.locks)]:
             digest = await asyncio.to_thread(content_digest, request)
-            published = await asyncio.to_thread(self.storage.publication, identity)
+            published = await run_blocking(self.storage.publication, identity)
             if published and published["content_digest"] != digest:
                 raise ServiceError(
                     409, "retrieval-version-conflict", "This version has different chunks."
@@ -50,7 +49,7 @@ class RemoteRetrieval:
             description = await self._call("retrieval.describe", {}, client=client)
             namespace = description["namespace"]
             if not published or published["namespace"] != namespace:
-                expected = await asyncio.to_thread(self.storage.active_storage_id, owner)
+                expected = await run_blocking(self.storage.active_storage_id, owner)
                 staged = await self._call(
                     "retrieval.stage", {"request": request.model_dump(by_alias=True)}, client=client
                 )
@@ -60,7 +59,7 @@ class RemoteRetrieval:
                         "retrieval-configuration-changed",
                         "AI retrieval configuration changed; retry indexing.",
                     )
-                await asyncio.to_thread(
+                await run_blocking(
                     self.storage.publish,
                     owner,
                     identity,
@@ -79,7 +78,7 @@ class RemoteRetrieval:
 
     async def search(self, request: SearchRequest) -> dict:
         identity = index_id(request)
-        publication = await asyncio.to_thread(self.storage.publication, identity)
+        publication = await run_blocking(self.storage.publication, identity)
         if not publication:
             raise stale_index()
         result = await self._call(
@@ -90,7 +89,7 @@ class RemoteRetrieval:
             },
         )
         # Recheck API-owned publication after AI I/O: a replaced version must never leak.
-        current = await asyncio.to_thread(self.storage.publication, identity)
+        current = await run_blocking(self.storage.publication, identity)
         if not current or current["storage_id"] != publication["storage_id"]:
             raise stale_index()
         return result

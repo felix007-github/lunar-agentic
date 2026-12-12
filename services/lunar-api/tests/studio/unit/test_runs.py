@@ -15,6 +15,7 @@ from lunar_api.repositories.studio.runs import MAX_SNAPSHOT_BYTES, encoded
 from lunar_api.runtime.studio.config import Settings
 from lunar_api.services.studio.chat import ChatService
 from lunar_api.services.studio.execution import StudioExecution
+from lunar_api.storage.database import DBConnection
 from tests.contract_resources import contract_directory
 from tests.database import RunStore, TestClient
 from tests.factories import studio_app as create_app
@@ -196,6 +197,51 @@ def test_request_idempotence_conflict_and_real_task_cancellation(tmp_path):
         assert_wire(snapshot)
 
     asyncio.run(scenario())
+
+
+def test_history_resolves_distinct_runs_in_one_query(tmp_path, monkeypatch):
+    store = RunStore(tmp_path / "run-store")
+    document = "history-document"
+    first = store.begin_turn(document, "first", "First instruction")
+    second = store.begin_turn(document, "second", "Second instruction")
+    store.begin_turn("different-document", "missing", "Different document")
+    page = {
+        "items": [
+            {"id": "first-user", "metadata_json": {"turnId": "first"}},
+            {"id": "first-assistant", "metadata_json": {"turnId": "first"}},
+            {"id": "old-message"},
+            {"id": "second-user", "metadata_json": {"turnId": "second"}},
+            {"id": "missing-user", "metadata_json": {"turnId": "missing"}},
+        ],
+        "has_more": True,
+    }
+    original = copy.deepcopy(page)
+    queries = []
+    execute = DBConnection.execute
+
+    def capture_runs(connection, statement, parameters=None):
+        if "FROM runs" in statement:
+            queries.append((statement, parameters))
+        return execute(connection, statement, parameters)
+
+    monkeypatch.setattr(DBConnection, "execute", capture_runs)
+    result = StudioExecution(store).decorate(document, page)
+
+    assert len(queries) == 1
+    statement, (identifiers,) = queries[0]
+    assert statement.startswith("SELECT id FROM runs")
+    assert len(identifiers) == 3
+    assert set(identifiers) == {first, second, store.run_id(document, "missing")}
+    assert [item["id"] for item in result["items"]] == [item["id"] for item in page["items"]]
+    assert [item["metadata_json"].get("runId") for item in result["items"]] == [
+        first,
+        first,
+        None,
+        second,
+        None,
+    ]
+    assert result["runId"] == second and result["has_more"] is True
+    assert page == original
 
 
 @pytest.mark.parametrize("decision", ["accepted", "rejected", "obsolete"])

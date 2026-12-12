@@ -38,12 +38,10 @@
 
 ## 设计参考与历史证据
 
-- [历史迁移验收](MIGRATION_STATUS.md)、[归档索引](archive/README.md)。
+- [迁移验收与历史记录](archive/README.md)。
 - [SourceUnit 迁移](LUNAR_SOURCE_UNIT_MIGRATION.md)。
-- 智能上下文：[RFC](LUNAR_AI_SMART_CONTEXT_RFC.md)、[阶段记录](LUNAR_AI_SMART_CONTEXT_PROGRESS.md)。
-- 全文批次替换：[RFC](LUNAR_AI_BATCH_REPLACE_RFC.md)、[阶段记录](LUNAR_AI_BATCH_REPLACE_PROGRESS.md)。
-- 跨段编辑：[阶段记录](LUNAR_AI_CROSS_PARAGRAPH_PROGRESS.md)。
-- 混合检索：[RFC](LUNAR_AI_HYBRID_RETRIEVAL_RFC.md)、[阶段记录](LUNAR_AI_HYBRID_RETRIEVAL_PROGRESS.md)。
-- [早期服务架构阶段记录](SERVICES_ARCHITECTURE_PROGRESS.md)。
+- [智能上下文 RFC](LUNAR_AI_SMART_CONTEXT_RFC.md)。
+- [全文批次替换 RFC](LUNAR_AI_BATCH_REPLACE_RFC.md)。
+- [混合检索 RFC](LUNAR_AI_HYBRID_RETRIEVAL_RFC.md)。
 
 历史路径、性能数值、测试数量与通过结论不代表当前全仓状态。当前入口文档维护实际目录、配置、命令和限制；带日期的验收与研究保留其证据语境，不当作启动手册。

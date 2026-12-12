@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from lunar_api import __version__
-from lunar_api.api.documents import register_health_route, register_routes
+from lunar_api.api.documents import register_routes
 from lunar_api.repositories.documents.store import Store
 from lunar_api.storage.database import PostgresDatabase
 
@@ -31,7 +31,10 @@ def create_app(data_dir: str | Path, *, database: PostgresDatabase) -> FastAPI:
 
     app.state.documents = SimpleNamespace(store=Store(data_dir, database=database))
 
-    register_health_route(app)
+    @app.get("/health", tags=["meta"])
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
     register_routes(app)
 
     return app

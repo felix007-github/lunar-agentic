@@ -3,10 +3,12 @@
 import asyncio
 import json
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 import httpx
 import pytest
 
+from lunar_ai import identity as identity_module
 from lunar_ai.app import components as app_module
 from lunar_ai.app import create_app
 from lunar_ai.client import AIClient
@@ -104,6 +106,30 @@ def test_model_change_rejects_old_pin_before_upstream_and_keeps_clients_independ
                 assert len(models) == 2
 
     asyncio.run(scenario())
+
+
+def test_implementation_fingerprint_covers_package_content_and_dependencies(tmp_path, monkeypatch):
+    original = identity_module.implementation_fingerprint()
+    assert len(original) == 64 and set(original) <= set("0123456789abcdef")
+    directory = Path(identity_module.__file__).parent
+    package = tmp_path / "lunar_ai"
+    for source in directory.rglob("*"):
+        if source.is_file() and source.suffix in (".py", ".json"):
+            target = package / source.relative_to(directory)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(identity_module, "__file__", str(package / "identity.py"))
+    assert identity_module.implementation_fingerprint() == original
+
+    for relative in ("integrations/models/client.py", "schemas/studio/contracts/proposal.json"):
+        target = package / relative
+        contents = target.read_bytes()
+        target.write_bytes(contents + b"\n")
+        assert identity_module.implementation_fingerprint() != original
+        target.write_bytes(contents)
+
+    monkeypatch.setattr(identity_module, "version", lambda name: "changed-dependency-version")
+    assert identity_module.implementation_fingerprint() != original
 
 
 def test_implementation_identity_is_frozen_for_the_running_app(tmp_path, monkeypatch):

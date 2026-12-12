@@ -25,6 +25,7 @@ const errors = [], writes = [], unexpected = [], requests = [], requestFailures 
 const routes = [
   ['/files-center', '.files-center-container'], ['/assistant', '.assistant-page'], ['/users', '.user-management-page'],
 ];
+const navigationAccount = { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', documentPermission: 'edit', active: true, createdAt: '2026-12-10T00:00:00Z' } };
 const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
 const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}${Array.from({ length: 50 }, (_, index) => `\n<p>Visible fixture passage ${index + 1}. Keyboard navigation must keep this document readable below its controls.</p>`).join('')}</body></html>`;
 Object.assign(reviewCase, { html: sourceHtml, html_version: '0'.repeat(32) });
@@ -55,10 +56,11 @@ try {
     const json = (body, status = 200) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname.startsWith('/api/')) {
       requests.push(`${request.method()} ${url.pathname}`);
+      if (request.method() === 'POST' && url.pathname === '/api/auth/session/renew') return json(navigationAccount);
       if (request.method() !== 'GET') { writes.push(`${request.method()} ${url.pathname}`); return json({ error: 'Navigation must not write or call models.' }, 500); }
       if (url.pathname === '/api/library' && libraryUnavailable) return json({ message: 'Library unavailable' }, 503);
       const body = new Map([
-        ['/api/auth/me', { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', documentPermission: 'edit', active: true, createdAt: '2026-12-10T00:00:00Z' } }],
+        ['/api/auth/me', navigationAccount],
         ['/api/auth/status', { setupRequired: false, registrationEnabled: true }],
         ['/api/auth/users', { items: [] }],
         ['/api/library', { items: [], total: 0, page: 1, size: 10, counts: { file: 0, reference: 0 } }],

@@ -64,7 +64,7 @@ flowchart LR
     AI --> Model["外部模型服务 · HTTP/SSE"]
 ```
 
-模块协作使用注入的对象和方法。Studio 的文档聊天适配器与 Search、Citations 复用公共 `run_blocking`，卸载各自链路中的同步存储工作；Search/Citations 的 HTML 解析也在线程中执行。Studio Run 日志仍有同步调用，不能将该封装理解为覆盖所有持久化路径。取消时等待已开始的数据库操作退出，保留会话或轮次锁的有效范围。搜索执行继续校验版本与幂等身份。
+模块协作使用注入的对象和方法。Studio 文档聊天、Run 和检索发布链路与 Search、Citations 复用公共 `run_blocking`，在工作线程中执行同步存储操作。Search 和 Citations 的 HTML 解析也在线程中执行。取消时等待已开始的数据库操作退出，保留会话或轮次锁的有效范围。搜索执行继续校验版本与幂等身份。
 
 每位用户的业务应用创建 `ConversationService`，将它与该用户的一组会话锁注入 Search，并供 Citations 使用。Citations 的 `CitationDocumentReader` 读取所属会话的文档并解析 HTML。Search 通过 `DocumentReader` 接口取得文件信息、版本和不可变文本块。
 
@@ -84,7 +84,7 @@ AI 启动时冻结实现与按角色计算的有效配置 HMAC 指纹。API 通�
 
 根认证中间件保护业务 `/api`、SSE、下载及 Swagger/OpenAPI。`/health`、注册状态的公开读取方法，以及注册、登录、退出的公开 POST 方法不要求已有会话；退出仍会撤销所带会话。`OPTIONS` 交由 CORS 策略处理。API 写请求必须带配置允许的 Origin，登录和注册也不例外；Host/Origin 与 CORS 负责 HTTP 访问边界，账号身份与权限由认证模块校验。
 
-登录使用 `lunar_session` Cookie（HttpOnly、SameSite=Lax、Path=/），服务端仅存随机令牌的 SHA-256 摘要，密码使用 Argon2id。`AUTH_SESSION_HOURS` 默认 12，范围 1—168 小时，是固定有效期，读取当前用户不会续期；每个账号最多保留 10 个会话。退出撤销当前会话；改密保留当前会话、撤销其他会话；停用或角色变更撤销目标账号全部会话。HTTPS 应启用 `AUTH_COOKIE_SECURE`。具体字段、限速和接口见 [Auth 说明](../services/lunar-api/docs/auth.md)。
+登录使用 `lunar_session` Cookie（HttpOnly、SameSite=Lax、Path=/），服务端仅存随机令牌的 SHA-256 摘要，密码使用 Argon2id。`AUTH_SESSION_HOURS` 默认 `24`，范围 1—168 小时，控制会话闲置期限。用户操作触发活动续期，读取当前用户只校验会话。每个账号最多保留 10 个会话。退出撤销当前会话；改密保留当前会话、撤销其他会话；停用或角色变更撤销目标账号全部会话。HTTPS 应启用 `AUTH_COOKIE_SECURE`。具体字段、限速和接口见 [Auth 说明](../services/lunar-api/docs/auth.md)。
 
 每次受保护请求先从 Cookie 查询有效会话和启用用户；业务请求等待用户应用初始化完成后，再认证一次，防止等待期间注销、过期或停用的会话进入业务处理器。账号管理和改密在认证事务写锁内复核当前令牌、用户身份及实时权限，创建账号和改密的密码运算结束后也复核。未登录或失效会话返回 401，已登录但无管理权限返回 403；受认证中间件处理的响应带 `private, no-store` 和 `Vary: Cookie`。撤销不会追溯回滚已经提交的操作，也不等同于统一取消所有已开始的服务端流和后台任务。
 
@@ -94,13 +94,17 @@ AI 启动时冻结实现与按角色计算的有效配置 HMAC 指纹。API 通�
 
 Data Bank 沿用 `/files-center`，为所有登录用户聚合现有 Documents 文件和明确导入的工具资料快照。源文件、名称、类型、上传者及入库来源仍留在各自命名空间。不同归属用户下相同文件哈希、来源 ID 是独立条目，筛选、计数和分页在聚合后计算。服务端将 12 位资料 ID 映射到归属账号和本地资料标识，再从账号注册表读取真实存储前缀和文件根。
 
-所有登录用户可读和下载，归属用户或当前管理员才可重命名、删除，并受原案例引用保护。权限依据每次请求的当前身份与实际命名空间归属。停用账号的已有共享资料仍可读。配对 PDF/HTML 显示一组。拥有文档编辑权限的用户可在 Human Loop 保存 HTML 正文，正文写回资料所属工作区。普通用户默认只读，由管理员授权。原案例聊天仅所属账号可访问。Assistant 附件、聊天和 Studio Run 按用户隔离。范围和权限字段见 [Data Bank](DATA_BANK.md)。
+所有登录用户可读和下载。重命名、删除资料和解除审阅分组仅限资料归属用户或当前管理员，并受案例引用保护。停用账号的已有共享资料仍可读。配对 PDF/HTML 显示一组。
+
+管理员与获授 `documentPermission: edit` 的普通用户可在 Human Loop 编辑自己及他人的共享 HTML，正文写回资料所属工作区。普通用户默认只读，资料归属和正文编辑权限分别校验。私有案例聊天及运行记录只对资料归属用户开放，其他用户通过共享入口发起的模型运行归入操作者自己的工作区。范围和权限字段见 [Data Bank](DATA_BANK.md#共享访问与管理权限)。
 
 Data Bank 在 API 的既有 PostgreSQL 派生索引中缓存当前可读取正文，按资料版本增量刷新。合同路径继续使用 `pg_trgm`／GIN、公开 ID／名称直达、公司别名与双方核对；通用问答使用不受旧合同候选上限截断的授权快照。Lunar AI 通过 LangChain 文本分块组件保留原文定位，复用 BM25、Embedding 和 Qdrant 做可选混合召回及 RRF 排名融合，再进行证据回答和引用校验。Data Bank 与 Studio 的派生集合隔离，API 在输出前复验资料版本。配置、边界和评测见 [Data Bank RAG](DATA_BANK_RAG.md)。
 
 Data Bank 的「同步已有资料」为当前用户已有的 Documents 文件建立持久入库引用。既有的非演示检索快照保留在归属用户的 Documents schema 中，可继续从共享资料库查看和检索。
 
-文档保存由 Documents 维护持久的 `html_version`。私有审阅和 Data Bank 共享编辑使用同一个版本，读取正文与版本保持快照一致，保存携带 `expected_version` 并在写事务内校验；旧版本返回 409，避免多个用户或标签页静默覆盖。前端单独跟踪已接受正文与最后保存正文的差异，提供离开提示和按账号、文档、窗口隔离的本机草稿。草稿恢复不会自动提交服务器或跳过版本检查，未接受的 AI 建议不作为正文草稿保存。这些能力继续位于原前端和 Lunar API 内，不新增服务。
+私有审阅与 Data Bank 共享编辑使用同一 Documents 审阅案例的编辑锁和持久保存版本。Human Loop 按账号和页面令牌获取 45 秒编辑锁，通过 SSE 续期。API 每次续锁都复核当前会话和编辑权限，续锁本身不会延长登录会话。保存请求先校验编辑权限，再在同一写事务中检查有效锁与 `expected_version`，分别以 403、423 和 409 表示权限不足、锁无效和版本冲突。有效锁要求账号和 `lease_id` 同时匹配。没有有效锁时，API 允许省略 `lease_id`，编辑权限与版本仍须通过校验。详见 [Documents](../services/lunar-api/docs/documents.md#聊天与编辑边界)。
+
+前端跟踪当前正文和最后保存正文的差异，提供离开提示和按账号、文档、窗口隔离的本机草稿。恢复的草稿需由用户保存，保存时仍使用编辑锁和版本校验。草稿记录已应用的正文修改。
 
 API 启动还会为已登记且已经存在的用户 Documents schema 应用待执行迁移，使所属用户尚未登录时的共享资料也能读取保存版本；不会为未初始化的账号创建业务 schema 或文件目录。共享 GET 继续使用免迁移的读取路径。
 
@@ -162,4 +166,4 @@ API 业务配置入口是 `services/lunar-api/.env`；模型配置集中到 `ser
 
 当前后端为 API 与 AI 两个服务，独立 MCP 入口及依赖已移除。后续若继续拆分业务模块，需要同时设计数据所有权、跨进程一致性、锁与任务生命周期。PostgreSQL 已承接存储，应用的内存锁和任务调度仍按单实例运行。
 
-当前安装和启动命令见[服务开发说明](development/services.md)，各模块的 HTTP 契约与数据规则见 [Lunar API](../services/lunar-api/README.md)。早期服务拆分、旧端口及验收数字保留在[历史阶段记录](SERVICES_ARCHITECTURE_PROGRESS.md)，用于追溯过程。
+当前安装和启动命令见[服务开发说明](development/services.md)，各模块的 HTTP 契约与数据规则见 [Lunar API](../services/lunar-api/README.md)。早期服务拆分、旧端口及验收记录见[历史归档](archive/README.md)。

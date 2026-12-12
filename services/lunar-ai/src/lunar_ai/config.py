@@ -126,7 +126,6 @@ class Settings:
             for layer in all_layers
         ]
         self.values = {key: value for key, value in values.items() if key.startswith(allowed)}
-        self.host = "127.0.0.1"
         self.port = int(environment.get("LUNAR_AI_PORT", values.get("LUNAR_AI_PORT", 8100)))
         if not 1 <= self.port <= 65535:
             raise ValueError("LUNAR_AI_PORT must be a valid port.")

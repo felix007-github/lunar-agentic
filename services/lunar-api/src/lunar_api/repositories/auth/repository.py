@@ -127,6 +127,14 @@ class AuthRepository:
     def remove_session(self, db, token_hash):
         db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
 
+    def renew_session(self, db, token_hash, user_id, now, expires_at):
+        return db.execute(
+            "UPDATE sessions AS s SET expires_at=? FROM users "
+            "WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? "
+            "AND users.id=s.user_id AND users.disabled=FALSE RETURNING users.*",
+            (expires_at, token_hash, user_id, now),
+        ).fetchone()
+
     def remove_user_sessions(self, db, identifier, *, keep=None):
         if keep is None:
             db.execute("DELETE FROM sessions WHERE user_id=?", (identifier,))

@@ -19,7 +19,6 @@ from lunar_api.storage.database import PostgresDatabase
 async def resources(
     settings,
     documents,
-    http_client,
     *,
     database: PostgresDatabase,
     provider=None,
@@ -28,7 +27,7 @@ async def resources(
     run_store=None,
     ai_client=None,
 ):
-    runs = run_store or RunStore(database)
+    runs = run_store or await run_blocking(RunStore, database)
     await run_blocking(runs.interrupt_running)
     if retrieval is None and settings.retrieval_provider == "qdrant":
         storage = await run_blocking(RetrievalStorage, database)

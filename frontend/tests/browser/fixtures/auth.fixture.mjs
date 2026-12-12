@@ -6,8 +6,10 @@ export const componentFixtureUser = Object.freeze({
   createdAt: '2026-12-10T00:00:00Z',
 });
 
-export function componentAuthResponse(path) {
-  if (path === '/api/auth/me') return { user: componentFixtureUser };
-  if (path === '/api/auth/status') return { setupRequired: false, registrationEnabled: true };
+export function componentAuthResponse(path, method) {
+  if ((method === 'GET' && path === '/api/auth/me') || (method === 'POST' && path === '/api/auth/session/renew')) {
+    return { user: componentFixtureUser };
+  }
+  if (method === 'GET' && path === '/api/auth/status') return { setupRequired: false, registrationEnabled: true };
   return undefined;
 }

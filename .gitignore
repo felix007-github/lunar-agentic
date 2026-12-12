@@ -1,13 +1,11 @@
 # OS / editor
 .DS_Store
-*.swp
 .idea/
 .vscode/
 
 # Env / secrets
 .env
 .env.*
-!.env.production
 !.env.example
 
 # Python

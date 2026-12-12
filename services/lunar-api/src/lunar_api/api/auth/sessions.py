@@ -74,6 +74,16 @@ async def me(request: Request):
     )
 
 
+@router.post("/session/renew")
+async def renew_session(request: Request):
+    session = await run_blocking(
+        request.app.state.auth.renew_session,
+        require_actor(request),
+        current_token=request.cookies.get(SESSION_COOKIE),
+    )
+    return _session_response(request, session)
+
+
 @router.post("/logout")
 async def logout(request: Request):
     await run_blocking(request.app.state.auth.logout, request.cookies.get(SESSION_COOKIE))

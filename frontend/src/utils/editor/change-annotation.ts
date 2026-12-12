@@ -29,7 +29,3 @@ export function getChangeId(annotation: ChangeAnnotation) {
     normalizeAnnotationValue(annotation.change_id)
   );
 }
-
-export function getTargetChangeId(marker: Element) {
-  return getChangeId(parseChangeAnnotation(marker));
-}

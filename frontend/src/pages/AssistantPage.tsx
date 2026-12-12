@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
 import { ConfigProvider } from 'antd';
 import { workspaceTheme } from '../assets/styles/workspace-theme';
@@ -27,7 +27,10 @@ const aiStatusText = {
 };
 
 export function AssistantPage() {
-  const [params, setParams] = useSearchParams();
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  // Read the opening link once. Selecting a conversation replaces the active URL.
+  const [initialParams] = useState(() => new URLSearchParams(search));
   const [state, setState] = useState<ChatState>();
   const [aiStatus, setAiStatus] = useState<AssistantAiStatus | 'checking'>('checking');
   const canSend = aiStatus === 'ready';
@@ -74,30 +77,26 @@ export function AssistantPage() {
     return () => { cancelled = true; };
   }, [preview]);
 
-  function remember(id: string | null) {
+  const remember = useCallback((id: string | null) => {
     setCurrentId(id);
     writeConversationPreference(id);
-    setParams(id ? { conversation: id } : {}, { replace: true });
-  }
-  function showConversation(chat: Conversation) {
+    const query = id ? `?${new URLSearchParams({ conversation: id })}` : '';
+    void navigate({ search: query }, { replace: true });
+  }, [navigate]);
+  const showConversation = useCallback((chat: Conversation) => {
     follow.current = true;
     setConversation(chat); remember(chat.id); setSidebar(false); setPreview(undefined);
     previewTrigger.current = null;
-  }
-  async function select(id: string) {
+  }, [remember]);
+  const select = useCallback(async (id: string) => {
     const signal = lifetime.current?.signal;
     const chat = await searchApi.conversation(id, signal);
     if (!signal?.aborted) showConversation(chat);
-  }
-  async function probeAiStatus(signal: AbortSignal) {
-    setAiStatus('checking');
-    try {
-      const next = await searchApi.aiStatus(signal);
-      if (!signal.aborted) setAiStatus(next.status);
-    } catch {
-      if (!signal.aborted) setAiStatus('unavailable');
-    }
-  }
+  }, [showConversation]);
+  const probeAiStatus = useCallback((signal: AbortSignal) => searchApi.aiStatus(signal).then(
+    next => { if (!signal.aborted) setAiStatus(next.status); },
+    () => { if (!signal.aborted) setAiStatus('unavailable'); },
+  ), []);
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller;
     void (async () => {
@@ -105,21 +104,24 @@ export function AssistantPage() {
         const next = await searchApi.state(controller.signal);
         if (controller.signal.aborted) return;
         setState(next);
-        if (params.get('citation')) {
-          const chat = await citationsApi.conversation(params.get('citation')!, controller.signal);
+        const citationId = initialParams.get('citation');
+        const requestId = initialParams.get('request');
+        if (citationId) {
+          const chat = await citationsApi.conversation(citationId, controller.signal);
           if (controller.signal.aborted) return;
           showConversation(chat);
           setStatus('已载入文件所在的会话。');
           const updated = await searchApi.state(controller.signal);
           if (!controller.signal.aborted) setState(updated);
-        } else if (params.get('request')) {
-          const chat = await searchApi.forRequest(params.get('request')!, controller.signal);
+        } else if (requestId) {
+          const chat = await searchApi.forRequest(requestId, controller.signal);
           if (controller.signal.aborted) return;
           showConversation(chat); setStatus('已载入此请求所在的会话。');
         } else {
-          const id = params.get('conversation') || readConversationPreference() || next.conversations[0]?.id;
+          const id = initialParams.get('conversation') || readConversationPreference() || next.conversations[0]?.id;
           if (id && next.conversations.some(item => item.id === id)) {
-            await select(id); setStatus('继续这段对话，或新建一个问题。');
+            await select(id);
+            if (!controller.signal.aborted) setStatus('继续这段对话，或新建一个问题。');
           } else { remember(null); setStatus(''); }
         }
       } catch (error) {
@@ -130,7 +132,7 @@ export function AssistantPage() {
     })();
     void probeAiStatus(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [initialParams, probeAiStatus, remember, select, showConversation]);
 
   useLayoutEffect(() => {
     if (!scroll.current) return;
@@ -280,7 +282,10 @@ export function AssistantPage() {
         <p id="connection" role="status">{aiStatusText[aiStatus]}</p>
         {aiStatus === 'unavailable' && <UiButton plain id="retry-ai-status" onPress={() => {
           const signal = lifetime.current?.signal;
-          if (signal) void probeAiStatus(signal);
+          if (signal) {
+            setAiStatus('checking');
+            void probeAiStatus(signal);
+          }
         }}>重新检测</UiButton>}
       </div>
     </aside>

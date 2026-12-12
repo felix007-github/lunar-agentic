@@ -6,17 +6,9 @@
 
 - [Studio 架构、已知问题与历史性能数据](lunar-studio-architecture-notes.md)
 - [2026-11-14 迁移与验证记录](migration-and-verification-2026-11-14.md)
+- [2026-11-18 迁移验收](../MIGRATION_STATUS.md)
+- [SourceUnit 迁移与验证记录](../LUNAR_SOURCE_UNIT_MIGRATION.md)
 
-## 阶段任务板
+## 已完成的工程阶段
 
-保留六份原阶段 Excel 任务板，供进度文档中的历史记录查阅：
-
-- `lunar-ai-batch-replace/task-board.xlsx`
-- `lunar-ai-cross-paragraph/task-board.xlsx`
-- `lunar-ai-hybrid-retrieval/task-board.xlsx`
-- `lunar-ai-smart-context/task-board.xlsx`
-- `lunar-editor-source-unit-migration/task-board.xlsx`
-- `services-architecture/task-board.xlsx`
-
-迁移到 lunar-agentic 时移除了重复的 PNG 预览、NDJSON 检查输出和旧看板生成脚本。
-这些资料不是启动或测试依赖。当前架构和验证入口见[项目说明导航](../README.md)。
+早期服务拆分、跨段编辑、智能上下文、全文替换和混合检索的阶段进度及 Excel 任务板可在 Git 历史查阅。现行实现和验证入口见[架构说明](../ARCHITECTURE.md)、[编辑能力清单](../LUNAR_AI_EDITOR_CAPABILITIES.md)和[项目说明导航](../README.md)。

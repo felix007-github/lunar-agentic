@@ -53,7 +53,7 @@ python -m unittest discover -s scripts/tests -v
 
 启动器的 `/health` 就绪检查为公开入口。访问历史、编辑、问答、附件和 API 文档均要求登录。管理员账号管理权限仅适用于账号操作。
 
-用户会话和业务数据在同一个 API 进程中按身份分派；PostgreSQL schema、内容文件和可选 Qdrant collection 分别隔离。默认会话固定有效期为 `AUTH_SESSION_HOURS=12`，本机 HTTP 使用 `AUTH_COOKIE_SECURE=false`，HTTPS 场景应为 `true`。工作区初始化后再次校验会话，管理员操作与改密在事务内复验身份和权限。重启应用不会清空 PostgreSQL 中的账号与未过期会话；进程内任务和锁仍按单 API 实例管理。公开认证端点、撤销规则及连接池预算见 [Auth 说明](../services/lunar-api/docs/auth.md)。
+用户会话和业务数据在同一个 API 进程中按身份分派；PostgreSQL schema、内容文件和可选 Qdrant collection 分别隔离。`AUTH_SESSION_HOURS` 默认 `24` 小时，活动续期会重置会话闲置期限。本机 HTTP 使用 `AUTH_COOKIE_SECURE=false`，HTTPS 场景应为 `true`。工作区初始化后再次校验会话，管理员操作与改密在事务内复验身份和权限。重启应用不会清空 PostgreSQL 中的账号与未过期会话；进程内任务和锁仍按单 API 实例管理。公开认证端点、撤销规则及连接池预算见 [Auth 说明](../services/lunar-api/docs/auth.md)。
 
 启动器及当前 HTTP 策略面向本机开发；远程或 HTTPS 部署还需相应的 Host、Origin 与代理配置，不能只改 Cookie 开关。前端默认同源 `/api` 代理已包含会话请求所需的地址关系。
 

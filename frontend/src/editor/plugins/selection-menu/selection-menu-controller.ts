@@ -39,10 +39,6 @@ export class SelectionMenuController {
     this.teardownListeners?.();
     this.teardownListeners = undefined;
   }
-  getScrollContainer() {
-    this.updateScrollContainer();
-    return this.scrollContainer || this.options.getEditorEl();
-  }
   updateScrollContainer() {
     const editorEl = this.options.getEditorEl();
     this.scrollContainer = findSelectionScrollContainer(editorEl) || editorEl;

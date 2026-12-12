@@ -3,7 +3,7 @@
 import copy
 import hashlib
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 
 from lunar_api.common.execution_log import log_event
@@ -474,6 +474,13 @@ class RunStore:
     def get(self, identifier):
         with self.transaction() as db:
             return self._load(db, identifier)[0]
+
+    def existing_ids(self, identifiers: set[str]) -> set[str]:
+        if not identifiers:
+            return set()
+        with closing(self.database.connect("studio")) as db:
+            rows = db.execute("SELECT id FROM runs WHERE id = ANY(?::text[])", (list(identifiers),))
+            return {row[0] for row in rows}
 
     def list(self, document=None):
         with self.transaction() as db:

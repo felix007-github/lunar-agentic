@@ -174,9 +174,11 @@ try {
     if (url.pathname.startsWith('/api/')) {
       const path = decodeURIComponent(url.pathname), method = request.method();
       requests.push(method + ' ' + path + url.search);
-      if (method !== 'GET') writes.push(method + ' ' + path);
       const json = (value, status = 200) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(value) });
-      if (path === '/api/auth/me') return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, documentPermission: actorPermission, active: true, createdAt } });
+      if ((method === 'GET' && path === '/api/auth/me') || (method === 'POST' && path === '/api/auth/session/renew')) {
+        return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, documentPermission: actorPermission, active: true, createdAt } });
+      }
+      if (method !== 'GET') writes.push(method + ' ' + path);
       if (path === '/api/auth/status') return json({ setupRequired: false, registrationEnabled: true });
       const draft = standaloneReviews.find(review => [
         '/api/review-cases/' + review.id,

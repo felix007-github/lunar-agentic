@@ -58,7 +58,7 @@ class Settings:
         self.database_schema_prefix = database_schema_prefix or values.get(
             "DATABASE_SCHEMA_PREFIX", "lunar"
         )
-        self.auth_session_hours = int(values.get("AUTH_SESSION_HOURS", 12))
+        self.auth_session_hours = int(values.get("AUTH_SESSION_HOURS", 24))
         if not 1 <= self.auth_session_hours <= 168:
             raise ValueError("AUTH_SESSION_HOURS must be between 1 and 168.")
         cookie_secure = values.get("AUTH_COOKIE_SECURE", "false").lower()

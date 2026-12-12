@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from lunar_ai.client import AIClient
 from lunar_ai.services.studio.gateway.provider import GatewayProvider
 
 from lunar_api.api.documents import register_routes as install_documents
@@ -39,7 +40,11 @@ def test_local_document_chat_proposal_and_restart(tmp_path):
                 httpx.AsyncClient(transport=httpx.MockTransport(forbidden)) as http,
                 document_resources(tmp_path / "documents", database=database) as documents,
                 studio_resources(
-                    settings, documents, http, provider=GatewayProvider(model), database=database
+                    settings,
+                    documents,
+                    provider=GatewayProvider(model),
+                    database=database,
+                    ai_client=AIClient("http://ai.test", "test-token", client=http),
                 ) as studio,
             ):
                 app.state.documents, app.state.studio = documents, studio

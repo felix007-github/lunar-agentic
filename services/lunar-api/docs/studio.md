@@ -16,7 +16,7 @@ ChatService 保留轮次锁、上下文预算、提案归属和人工决定幂�
 
 Studio 在 API 内管理文档轮次、幂等 Run 和版本。Studio 关键步骤可按 `runId` 或 `requestId` 查询。[执行日志](../../../docs/development/services.md#执行日志)
 
-同文档、同 turn 归属一个稳定 runId，并行 summary-chunk 与 reduce 是同一根 Run 的步骤。仅已成功完成的相同 requestId 和输入返回持久缓存；执行中的重复请求返回 409，已失败的请求重放原错误，改变输入或完整 baseVersion 会冲突。`X-Agent-Run-Id`、begin 响应和历史 metadata 关联运行；`GET /api/ai-editor/runs` 与 `GET /api/ai-editor/runs/{id}` 读取日志。
+同文档、同 turn 归属一个稳定 runId，并行 summary-chunk 与 reduce 是同一根 Run 的步骤。仅已成功完成的相同 requestId 和输入返回持久缓存；执行中的重复请求返回 409，已失败的请求重放原错误，改变输入或完整 baseVersion 会冲突。`X-Agent-Run-Id`、begin 响应和历史 metadata 关联运行。历史页批量匹配当前页关联的 Run ID，详情可通过 `GET /api/ai-editor/runs` 和 `GET /api/ai-editor/runs/{id}` 查询。
 
 运行引擎标记为 `studio-workflow`，浏览器负责分块规划。重启后各用户业务应用首次初始化时，将该用户仍在执行的请求标为 interrupted，等待人工处理的提案保留；当前没有 Studio checkpoint 续跑能力。
 

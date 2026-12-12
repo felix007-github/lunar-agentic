@@ -16,12 +16,6 @@ export type SourceAmendment = Readonly<{
   type: SourceAmendmentType;
 }>;
 
-export type SourceAmendmentFocusRequest = Readonly<{
-  linkId: string;
-  requestId: number;
-  targetAnchorId?: string;
-}>;
-
 function normalizeText(value: unknown) {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 }
@@ -86,43 +80,4 @@ export function extractTargetAmendments(html: string): SourceAmendment[] {
     });
 
   return Array.from(amendmentsByLinkId.values());
-}
-
-export function updateTargetAmendmentNote(
-  html: string,
-  amendmentId: string,
-  note: string,
-) {
-  const parsedDocument = new DOMParser().parseFromString(html, "text/html");
-  let updatedMarkerCount = 0;
-
-  parsedDocument
-    .querySelectorAll('[data-type="changedText"]')
-    .forEach((marker) => {
-      const annotation = parseChangeAnnotation(marker);
-      if (getChangeId(annotation) !== amendmentId) {
-        return;
-      }
-
-      const annotationAttribute = marker.hasAttribute("data-anno")
-        ? "data-anno"
-        : "data-anna";
-      marker.setAttribute(
-        annotationAttribute,
-        JSON.stringify({ ...annotation, note }),
-      );
-      updatedMarkerCount += 1;
-    });
-
-  if (!updatedMarkerCount) {
-    return { html, updatedMarkerCount } as const;
-  }
-
-  const doctype = parsedDocument.doctype
-    ? `<!DOCTYPE ${parsedDocument.doctype.name}>\n`
-    : "";
-  return {
-    html: `${doctype}${parsedDocument.documentElement.outerHTML}`,
-    updatedMarkerCount,
-  } as const;
 }

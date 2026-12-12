@@ -5,15 +5,12 @@ from tests.factories import studio_app as create_app
 from tests.studio.unit.test_retrieval import service
 
 
-def test_disabled_health_configuration_and_migration_boundary(tmp_path, contract):
+def test_disabled_retrieval_configuration_and_migration_boundary(tmp_path, contract):
     unused = tmp_path / "unused"
     app = create_app(
         Settings(_env_file=None, ai_provider="none", retrieval_provider="none", data_dir=unused)
     )
     with TestClient(app) as client:
-        health = client.get("/health").json()
-        assert health["service"] == "lunar-agent-orchestrator"
-        assert health["retrieval"] == "unconfigured" and health["chatAvailable"] is False
         unavailable = client.post("/api/ai-editor/retrieval/index", json=contract["indexRequest"])
         assert unavailable.status_code == 503
         assert unavailable.json()["error"]["code"] == "retrieval-unavailable"

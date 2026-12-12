@@ -63,13 +63,6 @@ CSP = (
     "img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'"
 )
-KINDS = {
-    "case": "判例",
-    "statute": "法律法条",
-    "regulation": "法规",
-    "article": "条款",
-    "other": "其他引文",
-}
 
 
 class Sanitizer(HTMLParser):

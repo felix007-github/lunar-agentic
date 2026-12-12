@@ -163,12 +163,6 @@
   }
 }
 
-.document-close-modal {
-  .ant-modal-content { border: 1px solid #dce2da; border-radius: 16px; background: #fffefa; }
-  .ant-modal-header { background: transparent; }
-  .ant-modal-title { color: #293e38; }
-}
-
 @media (max-width: 1000px) {
   .document-page__editor {
     width: 100% !important;

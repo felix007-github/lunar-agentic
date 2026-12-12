@@ -98,7 +98,7 @@ let aiStatusProbe = Promise.resolve('ready');
 const api = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
-    const account = componentAuthResponse(url.pathname);
+    const account = componentAuthResponse(url.pathname, request.method);
     if (account) return json(response, account);
     if (url.pathname === '/api/legal/state') return json(response, {
       configured: true, conversations: [...chats.values()].map(({ id, title }) => ({ id, title })),

@@ -72,6 +72,8 @@ try {
   const apiWrites = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
+    // Opening the picker with the keyboard can renew the login session.
+    if (path === '/api/auth/session/renew') return;
     if (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
       apiWrites.push(`${request.method()} ${path}`);
     }
@@ -94,7 +96,7 @@ try {
   const [chooser] = await Promise.all([page.waitForFileChooser(), page.keyboard.press('Space')]);
   await chooser.cancel();
   assert.equal(await page.$eval('.citation-file-input', input => input.files.length), 0);
-  assert.equal(apiWrites.length, writesBeforePicker, 'Canceling the file chooser leaves data unchanged');
+  assert.deepEqual(apiWrites.slice(writesBeforePicker), [], 'Canceling the file chooser leaves data unchanged');
 
   await page.type('#message', '你好');
   await page.focus('#send');

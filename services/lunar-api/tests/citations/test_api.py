@@ -73,6 +73,43 @@ def test_deleting_chat_preserves_uploaded_file_and_allows_new_conversation(tmp_p
         assert reopened.json()["messages"][0]["citationDocumentId"] == identifier
 
 
+@pytest.mark.parametrize("create_from_html", [False, True], ids=["ordinary", "uploaded-html"])
+def test_workspace_can_create_its_101st_conversation(tmp_path, create_from_html):
+    with client_for(tmp_path) as client:
+        repository = client.app.state.search.repository
+        previous_ids = {repository.create_conversation()["id"] for _ in range(100)}
+        assert len(previous_ids) == 100
+
+        if create_from_html:
+            document = upload(client)
+            assert document["conversationId"] is None
+            document_url = f"/api/citations/documents/{document['id']}"
+            response = client.post(document_url + "/conversation", json={})
+        else:
+            response = client.post("/api/legal/conversations", json={})
+
+        assert response.status_code == 200, response.text
+        chat = response.json()
+        assert chat["id"] not in previous_ids
+        assert client.get(f"/api/legal/conversations/{chat['id']}").json() == chat
+        if create_from_html:
+            assert [message["kind"] for message in chat["messages"]] == [
+                "citation_upload",
+                "citation_task",
+            ]
+            assert all(
+                message["citationDocumentId"] == document["id"] for message in chat["messages"]
+            )
+            assert client.get(document_url).json()["conversationId"] == chat["id"]
+        else:
+            assert chat["messages"] == []
+        state = client.get("/api/legal/state")
+        assert state.status_code == 200, state.text
+        ids = [item["id"] for item in state.json()["conversations"]]
+        assert len(ids) == 101
+        assert set(ids) == previous_ids | {chat["id"]}
+
+
 def test_attachment_and_history_survive_restart_and_repeat_linking(tmp_path):
     with client_for(tmp_path) as client:
         chat = client.post("/api/legal/conversations", json={}).json()

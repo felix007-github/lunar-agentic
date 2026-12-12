@@ -1,14 +1,7 @@
 """Authorized Data Bank snapshots delegated to the AI answer engine."""
 
-from lunar_ai.services.search.contract_answers import (
-    _BLOCK_LIMIT as _BLOCK_LIMIT,
-    _BODY_LIMIT as _BODY_LIMIT,
-    _evidence as _evidence,
-    _locate_sources as _locate_sources,
-    company_key as company_key,
-)
-from lunar_ai.services.search.contract_answers import answer_contract_question as engine_answer
 from lunar_ai.common.search.errors import ServiceError as EngineError
+from lunar_ai.services.search.contract_answers import answer_contract_question as engine_answer
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError

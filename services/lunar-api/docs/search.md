@@ -14,6 +14,8 @@ Search 是 [Lunar API](../README.md) 中负责 Assistant 的业务模块。前�
 
 全部 Assistant API 均需登录。对话和请求 ID 只在当前用户工作区查询，管理员同样不能读取他人的私有对话。Data Bank 通过共享资料的权限边界提供可阅读的原文。上传 HTML 并关联会话、从文件建立会话及删除会话由 `ConversationService` 在同一用户的 PostgreSQL 事务中协调 Search 与 Citations。删除会话会解除附件关联，已上传的 HTML 可独立保留。会话和消息使用 `<用户存储前缀>_search`，默认 `lunar_search`。账号隔离见 [Auth](auth.md)。
 
+工作区首次应用 Search 版本 2 迁移时，尚未关联会话的旧公开问答记录会转换成会话。转换保留 `history:<请求 ID>`、消息和引用，旧请求链接仍通过原请求 ID 打开对应会话。迁移与版本记录在同一个 PostgreSQL 事务中提交，之后读取列表和历史链接只查询数据。
+
 每条新请求通过内部 AI 身份握手固定当轮模型配置与实现。重用已完成的 `requestId` 和相同输入可以得到保存的回答。发送、重命名、删除和文件关联按会话互斥，不同会话独立执行。同步存储操作在线程中执行，取消会等待已开始的事务完成。Search 的进程级 `SEARCH_MODEL_CONCURRENCY` 默认 2，范围 1–64。关键执行步骤可按 `requestId` 查询 [结构化日志](../../../docs/development/services.md#执行日志)。
 
 | 入口 | 职责 |

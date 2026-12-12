@@ -19,13 +19,6 @@ from lunar_ai.protocol import MAX_REQUEST_BYTES
 def safe_error(error):
     if isinstance(error, AIServiceError):
         return error
-    if type(error).__module__.startswith("lunar_ai.") and (
-        type(getattr(error, "status", None)) is int
-        and isinstance(getattr(error, "message", None), str)
-    ):
-        return AIServiceError(
-            error.status, getattr(error, "code", "ai-request-failed"), error.message
-        )
     return AIServiceError(500, "ai-execution-failed", "AI execution failed.")
 
 

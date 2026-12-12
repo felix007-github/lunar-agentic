@@ -191,8 +191,47 @@ def test_expired_session_and_disabled_user_cannot_authenticate(tmp_path):
     service.update_user(admin.user, member.user["id"], {"active": False}, current_token=admin.token)
     assert service.authenticate(member.token) is None
     assert raises_status(401, service.login, "member", PASSWORD) == "账号或密码错误。"
-    now[0] += timedelta(hours=13)
+    now[0] = admin.expires_at
     assert service.authenticate(admin.token) is None
+    raises_status(401, service.renew_session, admin.user, current_token=admin.token)
+    raises_status(401, service.renew_session, member.user, current_token=member.token)
+
+
+def test_renewal_racing_logout_cannot_restore_the_session(service):
+    session = service.register("owner", PASSWORD)
+    ready = Barrier(2)
+
+    def renew():
+        ready.wait()
+        try:
+            return service.renew_session(session.user, current_token=session.token)
+        except ServiceError as failure:
+            assert failure.status == 401
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        renewal = executor.submit(renew)
+        ready.wait()
+        service.logout(session.token)
+        outcome = renewal.result()
+    if outcome is not None:
+        assert outcome.token == session.token
+    assert service.authenticate(session.token) is None
+    raises_status(401, service.renew_session, session.user, current_token=session.token)
+
+
+def test_preexisting_sessions_can_renew_with_the_current_idle_timeout(tmp_path):
+    database = database_for(tmp_path)
+    now = [datetime.now(UTC)]
+    previous = AuthService(database, session_hours=12, clock=lambda: now[0])
+    session = previous.register("owner", PASSWORD)
+    current = AuthService(database, session_hours=24, clock=lambda: now[0])
+    now[0] += timedelta(hours=11)
+    renewed = current.renew_session(session.user, current_token=session.token)
+    assert renewed.expires_at == now[0] + timedelta(hours=24)
+    assert renewed.token == session.token
+    now[0] = session.expires_at
+    assert current.authenticate(session.token) == session.user
 
 
 def test_members_cannot_manage_accounts_or_escalate_by_forging_actor_role(service):
@@ -293,7 +332,7 @@ def test_concurrent_administrators_cannot_both_remove_their_admin_role(service):
     assert service.authenticate(sessions[0].token)["role"] == "admin"
 
 
-@pytest.mark.parametrize("operation", ["list", "create", "update", "password"])
+@pytest.mark.parametrize("operation", ["list", "create", "update", "password", "renew"])
 def test_sensitive_operations_require_a_session_belonging_to_the_actor(service, operation):
     admin = service.register("admin", PASSWORD)
     member = service.register("member", PASSWORD)
@@ -308,6 +347,7 @@ def test_sensitive_operations_require_a_session_belonging_to_the_actor(service, 
         "password": lambda: service.change_password(
             admin.user, PASSWORD, SECOND_PASSWORD, current_token=member.token
         ),
+        "renew": lambda: service.renew_session(admin.user, current_token=member.token),
     }
     raises_status(401, callbacks[operation])
     assert service.repository.count() == 2
@@ -399,7 +439,7 @@ def test_password_change_rechecks_the_session_after_password_work(service, monke
         if revocation == "logout":
             service.logout(session.token)
         elif revocation == "expiry":
-            now[0] += timedelta(hours=13)
+            now[0] = session.expires_at
         elif revocation == "role":
             service.update_user(
                 admin.user, session.user["id"], {"role": "admin"}, current_token=admin.token

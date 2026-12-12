@@ -135,7 +135,6 @@ export type LunarEditorProps = Partial<
   Handlers<LunarEditorController, (typeof lunarEvents)[number]> & {
     className?: string;
   };
-export const codeEvents = [] as const;
 export type CodeEditorApi = Pick<
   CodeEditorController,
   | 'getValue'
@@ -151,15 +150,6 @@ export type CodeEditorApi = Pick<
   | 'diff'
   | 'whenReady'
 >;
-export type CodeEditorProps = Partial<
-  Pick<
-    CodeEditorController,
-    'content' | 'readonly' | 'isShowDiff' | 'format' | 'language'
-  >
-> &
-  Handlers<CodeEditorController, (typeof codeEvents)[number]> & {
-    className?: string;
-  };
 export const previewEvents = ['pageSectionClick'] as const;
 export type HtmlPreviewApi = Pick<
   HtmlPreviewController,

@@ -1,10 +1,15 @@
 import json
 from contextlib import closing
+from unittest.mock import patch
 from uuid import uuid4
 
+import httpx
+from lunar_api.storage.database import DBConnection, PostgresDatabase
+
+from tests.applications.search import create_app
 from tests.database import Repository
 from tests.search import recorded_executions
-from tests.search.fixtures import AssistantChatTestCase, REPLY
+from tests.search.fixtures import REPLY, AssistantChatTestCase
 
 
 class ChatTests(AssistantChatTestCase):
@@ -93,30 +98,108 @@ class ChatTests(AssistantChatTestCase):
         self.assertEqual(first.json()["result"], again.json()["result"])
         self.assertEqual((await self.send(cid, "另一个问题", request_id)).status_code, 409)
 
-    async def test_legacy_executions_migrate_idempotently_and_request_links_work(self):
-        old = {
-            "id": str(uuid4()),
+    async def test_legacy_history_migrates_once_before_old_links_are_read(self):
+        current_id = await self.create()
+        current_reply = await self.send(current_id, "已经关联到会话的请求")
+        self.assertEqual(current_reply.status_code, 200, current_reply.text)
+        current = current_reply.json()
+        first = {
+            "id": "legacy-search-000",
             "task": {"question": "检索以前的资料。"},
             "text": "已保存的检索总结。",
             "summary": {"conclusion": "已保存的检索总结。", "points": [], "limitations": ""},
             "sources": [{"id": "historical-source", "title": "已归档资料"}],
             "skillId": "legal-skill-v1",
         }
-        with closing(self.repository.connect()) as db, db:
-            db.execute(
-                "INSERT INTO executions VALUES (?, ?, 'public', ?)",
-                (old["id"], "2026-11-21T00:00:00.000Z", json.dumps(old)),
+        first_created = "2026-11-21T00:00:00.000Z"
+        first_chat_id = "history:" + first["id"]
+        legacy_rows = [
+            (
+                f"legacy-search-{index:03}",
+                f"2026-11-21T00:{index // 60:02}:{index % 60:02}.000Z",
+                json.dumps({**first, "id": f"legacy-search-{index:03}"}),
             )
-        for _ in range(2):
-            state = (await self.client.get("/api/legal/state")).json()
-            self.assertEqual(len(state["conversations"]), 1)
-        response = await self.client.get("/api/legal/chat/requests/" + old["id"])
+            for index in range(130)
+        ]
+        history_ids = ["history:" + identifier for identifier, _, _ in reversed(legacy_rows)]
+        conversation_ids = set(history_ids) | {current_id}
+        with closing(self.repository.connect()) as db, db:
+            # Recreate the persisted migration state of a workspace from before v2.
+            db.execute("DELETE FROM schema_migrations WHERE version=2")
+            db.executemany("INSERT INTO executions VALUES (?, ?, 'public', ?)", legacy_rows)
+            db.execute(
+                "INSERT INTO executions VALUES (?, ?, 'private', ?)",
+                ("private-legacy", first_created, "{}"),
+            )
+
+        old_database = self.repository.database
+        database = self.enterContext(
+            closing(PostgresDatabase(old_database.dsn, old_database.schema_prefix))
+        )
+        repository = Repository(database)
+        migration_record = "SELECT applied_at FROM schema_migrations WHERE version=2"
+        with closing(repository.connect()) as db:
+            applied = db.execute(migration_record).fetchone()
+            self.assertIsNotNone(applied)
+            self.assertEqual(
+                {row[0] for row in db.execute("SELECT id FROM conversations")}, conversation_ids
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM chat_turns WHERE status='complete'").fetchone()[0],
+                len(conversation_ids),
+            )
+        self.assertEqual(repository.execution(first["id"]), first)
+
+        client = await self.enterAsyncContext(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=create_app(repository, self.provider)),
+                base_url="http://127.0.0.1:4321",
+            )
+        )
+        generation = database.write_generation
+        with patch.object(
+            DBConnection,
+            "begin_write",
+            side_effect=AssertionError("History reads must be read-only"),
+        ):
+            state = await client.get("/api/legal/state")
+            response = await client.get("/api/legal/chat/requests/" + first["id"])
+            direct = await client.get("/api/legal/conversations/" + first_chat_id)
+            linked = await client.get("/api/legal/chat/requests/" + current["result"]["id"])
+            private = await client.get("/api/legal/chat/requests/private-legacy")
+        self.assertEqual(database.write_generation, generation)
+        self.assertEqual(state.status_code, 200, state.text)
+        self.assertEqual(
+            [chat["id"] for chat in state.json()["conversations"] if chat["id"] != current_id],
+            history_ids,
+        )
         self.assertEqual(response.status_code, 200, response.text)
-        messages = response.json()["messages"]
-        self.assertEqual(len(messages), 2)
-        self.assertEqual(messages[1]["content"], old["text"])
-        self.assertEqual(messages[1]["sources"], old["sources"])
-        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(direct.status_code, 200, direct.text)
+        self.assertEqual(private.status_code, 404, private.text)
+        first_chat = response.json()
+        self.assertEqual(direct.json(), first_chat)
+        self.assertEqual(first_chat["id"], first_chat_id)
+        self.assertEqual(first_chat["createdAt"], first_created)
+        self.assertEqual(first_chat["updatedAt"], first_created)
+        messages = first_chat["messages"]
+        self.assertEqual([message["role"] for message in messages], ["user", "assistant"])
+        self.assertEqual(messages[0]["content"], first["task"]["question"])
+        self.assertEqual(messages[1]["content"], first["text"])
+        self.assertEqual(messages[1]["summary"], first["summary"])
+        self.assertEqual(messages[1]["sources"], first["sources"])
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.assertEqual(linked.json(), current["conversation"])
+        self.assertEqual(len(self.provider.calls), 1)
+
+        with closing(PostgresDatabase(database.dsn, database.schema_prefix)) as restarted:
+            after_restart = Repository(restarted)
+            with closing(after_restart.connect()) as db:
+                self.assertEqual(db.execute(migration_record).fetchone(), applied)
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0],
+                    len(conversation_ids),
+                )
+            self.assertEqual(after_restart.for_request(first["id"]), first_chat)
 
     async def test_failed_reply_is_persisted_with_partial_trace(self):
         cid = await self.create()

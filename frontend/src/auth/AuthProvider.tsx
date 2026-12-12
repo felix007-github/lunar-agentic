@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { message, Modal, notification } from "antd";
 import { store } from "@/store";
-import { cancelSessionRequests, SESSION_EXPIRED_EVENT } from "@/services/authenticated-fetch.mjs";
+import { cancelSessionRequests, SESSION_EXPIRED_EVENT, sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
 import { AuthContext, type AuthState } from "./AuthContext";
 import { authApi, AuthRequestError } from "./auth-api";
 import { selectSessionCacheOwner } from "./session-cache";
 import type { AccountCredentials, AuthUser } from "./types";
 
 const anonymousRegistration = { setupRequired: false, registrationEnabled: true };
+const activityEvents = ["pointerdown", "keydown", "wheel", "input", "click"] as const;
+const renewalInterval = 60_000;
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<AuthState>({ phase: "loading", user: null, registration: null, error: "" });
@@ -15,10 +17,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const generation = useRef(0);
   const pendingMutation = useRef<Promise<unknown> | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
+  const nextRenewal = useRef(0);
 
   const setIdentity = useCallback((user: AuthUser | null) => {
     if (currentUser.current?.id !== user?.id || user === null) {
       cancelSessionRequests();
+      nextRenewal.current = 0;
       selectSessionCacheOwner(user?.id ?? null);
       store.dispatch({ type: "auth/sessionCleared" });
       Modal.destroyAll();
@@ -68,6 +72,17 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }, [expire, setIdentity]);
 
+  const mutate = useCallback(<T,>(operation: () => Promise<T>, signal?: AbortSignal) => {
+    // Keep Cookie writes in order, including across tabs when Web Locks are available.
+    const result = (pendingMutation.current ?? Promise.resolve()).catch(() => undefined).then(() =>
+      navigator.locks?.request("lunar-session-cookie", { signal }, operation) ?? operation()
+    );
+    pendingMutation.current = result;
+    return result.finally(() => {
+      if (pendingMutation.current === result) pendingMutation.current = null;
+    });
+  }, []);
+
   useEffect(() => {
     void refresh();
     const expired = () => {
@@ -108,15 +123,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, [expire, refresh, revalidate]);
 
-  function mutate<T>(operation: () => Promise<T>) {
-    // An old logout response must finish clearing its cookie before a new login
-    // writes one. Rejections leave the queue available for the next attempt.
-    const result = (pendingMutation.current ?? Promise.resolve()).catch(() => undefined).then(operation);
-    pendingMutation.current = result;
-    return result.finally(() => {
-      if (pendingMutation.current === result) pendingMutation.current = null;
-    });
-  }
+  useEffect(() => {
+    const lifetime = new AbortController();
+
+    function renewOnActivity(event: Event) {
+      if (!event.isTrusted || document.visibilityState !== "visible" || !currentUser.current || pendingMutation.current) return;
+      const observedAt = performance.now();
+      if (observedAt < nextRenewal.current) return;
+      nextRenewal.current = observedAt + renewalInterval;
+      const signal = sessionRequestSignal(AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+      void mutate(async () => {
+        if (!signal.aborted) await authApi.renew(signal);
+      }, signal).catch(error => {
+        if (!signal.aborted && error instanceof AuthRequestError && error.status === 401) void revalidate();
+      });
+    }
+
+    for (const event of activityEvents) {
+      window.addEventListener(event, renewOnActivity, { capture: true, passive: true });
+    }
+    return () => {
+      lifetime.abort();
+      for (const event of activityEvents) window.removeEventListener(event, renewOnActivity, true);
+    };
+  }, [mutate, revalidate]);
 
   async function authenticate(mode: "login" | "register", credentials: AccountCredentials) {
     const request = ++generation.current;

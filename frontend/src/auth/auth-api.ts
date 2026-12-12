@@ -56,6 +56,7 @@ export const authApi = {
   },
   login: (credentials: AccountCredentials) => request<{ user: AuthUser }>("/login", json(credentials)),
   register: (credentials: AccountCredentials) => request<{ user: AuthUser }>("/register", json(credentials)),
+  renew: (signal: AbortSignal) => request<{ user: AuthUser }>("/session/renew", { method: "POST", signal }),
   logout: () => request<void>("/logout", { method: "POST" }),
   users: (signal?: AbortSignal) => request<{ items: AuthUser[] }>("/users", { signal }, true),
   createUser: (credentials: AccountCredentials & { role: UserRole }) =>

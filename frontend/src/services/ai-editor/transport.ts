@@ -9,7 +9,6 @@ import {
   type AiConversationContext,
   type AiConversationExchange,
   type AiEditOperationType,
-  type AiEditProposal,
   type AiEditRequest,
   type AiEditRequestMode,
   type AiEditorContext,
@@ -438,32 +437,6 @@ function createTextOperations(
     operations.push("upsert_summary");
   }
   return operations.length ? operations : [selectionOperation];
-}
-
-export function createProposalTransportResponse(
-  requestId: string,
-  proposal: AiEditProposal,
-): AiEditTransportResponse {
-  return {
-    kind: "proposal",
-    protocolVersion: AI_EDIT_PROTOCOL_VERSION,
-    offsetUnit: AI_TEXT_OFFSET_UNIT,
-    requestId,
-    proposal,
-  };
-}
-
-export function createMessageTransportResponse(
-  requestId: string,
-  message: string,
-): AiEditTransportResponse {
-  return {
-    kind: "message",
-    protocolVersion: AI_EDIT_PROTOCOL_VERSION,
-    offsetUnit: AI_TEXT_OFFSET_UNIT,
-    requestId,
-    message,
-  };
 }
 
 export function parseAiEditTransportResponse(
