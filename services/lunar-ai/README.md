@@ -46,7 +46,7 @@ uv run --directory services/lunar-ai lunar-ai
 
 内部调用使用 `X-Lunar-AI-Token`，拒绝带浏览器 `Origin` 的请求。设置同一 `LUNAR_AI_TOKEN`（至少 24 个不含空白的可打印 ASCII 字符）可显式配置；本地未设置时原子生成 Git 忽略的 `data/.internal/ai-service.token`，两个服务共用。独立安装到仓库以外时应显式配置 token，或为两端设置相同的绝对路径 `LUNAR_INTERNAL_DIR`。不要把内部令牌提供给浏览器。
 
-`LUNAR_AI_CONCURRENCY` 默认 8，限制同时执行的内部请求。Search 的实际模型调用另受 `SEARCH_MODEL_CONCURRENCY` 限制，默认 2。API 的请求侧预算从同一公开配置同步初始化，两端信号量分别属于各自进程。单个长文任务内的并行摘要也受该上限约束。流式输出必须收到完成帧，提前断开不会被当作成功。取消会关闭内部 HTTP 流及上游任务。
+`LUNAR_AI_CONCURRENCY` 默认 8，限制同时执行的一般内部请求。Data Bank 检索有独立执行槽，额度为 2 与 `LUNAR_AI_CONCURRENCY` 中的较小值。Search 的实际模型调用另受 `SEARCH_MODEL_CONCURRENCY` 限制，默认 2。API 的请求侧预算从同一公开配置同步初始化，两端信号量分别属于各自进程。单个长文任务内的并行摘要也受该上限约束。流式输出必须收到完成帧，提前断开不会被当作成功。取消会关闭内部 HTTP 流及上游任务。
 
 `GET /health` 不需要令牌、不调用模型；`POST /internal/execute` 需要内部认证。服务不提供面向浏览器的业务接口。单独运行两个服务时，AI 停止不影响 API 处理登录、资料读取、已有记录和已完成请求重放；新的 AI 任务明确报错，不回退到 API 本地推理。开发启动器 `lunar-dev` 采用整组失败即退出的策略，任一受管进程退出时会回收同组其他进程。
 

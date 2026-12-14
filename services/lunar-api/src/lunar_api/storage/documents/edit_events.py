@@ -20,13 +20,13 @@ _HOLD_PULSE_SECONDS = 10
 _logger = logging.getLogger(__name__)
 
 
-def lease_topic(database, review_case_id: str) -> str:
-    return f"{database.schema_prefix}:{review_case_id}"
+def lease_topic(database, html_document_id: str) -> str:
+    return f"{database.schema_prefix}:{html_document_id}"
 
 
-def publish_lease_change(conn, review_case_id: str) -> None:
+def publish_lease_change(conn, html_document_id: str) -> None:
     # PostgreSQL emits NOTIFY only if the enclosing lease transaction commits.
-    conn.execute("SELECT pg_notify(?, ?)", (_CHANNEL, lease_topic(conn.database, review_case_id)))
+    conn.execute("SELECT pg_notify(?, ?)", (_CHANNEL, lease_topic(conn.database, html_document_id)))
 
 
 @dataclass(frozen=True)

@@ -226,6 +226,7 @@ class ChatAgent:
                 result=await answer_library_question(
                     self.library_snapshot,self.library_validate,question,complete_library,
                     remote=getattr(self.provider,'capability',None),
+                    search_terms=plan.get('searchTerms', ()),
                 )
                 calls+=result.pop('_modelCalls',0)
                 trace.append({

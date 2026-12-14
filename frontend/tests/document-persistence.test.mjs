@@ -31,10 +31,10 @@ let root, latest;
 const alice = { id: 'alice' }, bob = { id: 'bob' };
 const result = data => ({ success: true, data });
 const snapshot = (html = '<p>Saved</p>', version = 'version-1') => ({
-  review_case_id: 'case-a', html, html_version: version, html_filename: 'document.html', pdf_file_id: null,
+  review_case_id: 'case-a', html, html_version: version, html_filename: 'document.html',
 });
 function Probe({ source }) { latest = useDocument(source); return null; }
-async function render(user = alice, source = { reviewCaseId: 'case-a' }) {
+async function render(user = alice, source = { htmlDocumentId: 'case-a' }) {
   if (!root) {
     const container = document.createElement('div');
     document.body.append(container);
@@ -201,7 +201,7 @@ test('an expired-session save response cannot erase the retained draft', async (
 
 test('shared library saves use its own public identity and atomic content/version snapshot', async () => {
   const item = { id: 'public-id', title: 'Shared document', htmlVersion: 'shared-v1', files: [] };
-  await render(alice, { libraryReview: { item, content: '<p>Shared</p>' } });
+  await render(alice, { libraryDocument: { item, content: '<p>Shared</p>' } });
   let body;
   serve.put = async (_path, data) => { body = data; return result({ item: { ...item, htmlVersion: 'shared-v2' }, content: '<p>Changed</p>' }); };
   await act(async () => latest.saveTargetHtml('<p>Changed</p>'));
@@ -345,7 +345,7 @@ test('a conflict after a failed draft write does not claim the local backup succ
 });
 
 test('a shared snapshot with a version but missing canonical HTML fails closed', async () => {
-  await render(alice, { libraryReview: {
+  await render(alice, { libraryDocument: {
     item: { id: 'public-id', title: 'Missing body', htmlVersion: 'shared-v1', files: [] }, content: null,
   } });
   assert.equal(latest.document.status, 'error');

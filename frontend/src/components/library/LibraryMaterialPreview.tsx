@@ -1,4 +1,5 @@
-import { Empty } from "antd";
+import { WtIcon } from "@mache-hangar/components/react";
+import { Empty, Tooltip } from "antd";
 import { useEffect, useRef, type ReactNode } from "react";
 import { CitationPreview } from "@/components/citations/CitationPreview";
 import { UiButton } from "@/components/common/UiButton";
@@ -38,7 +39,6 @@ export function LibraryMaterialPreview({
   const assistantMessage = hasHtml && !item.canEdit
     ? item.canOpenPrivateWorkspace ? "您的账号暂无文档修改权限。" : sharedPermissionMessage
     : "当前资料为只读原文，暂不支持 AI 编辑。";
-  const pdf = isPdf ? item : item.files?.find(file => file.fileType === "application/pdf");
   const title = item.title || item.filename || "人工审核";
   const source = item.sources?.find(entry => entry.sourceId === item.sourceId) ?? item.sources?.[0];
 
@@ -53,11 +53,22 @@ export function LibraryMaterialPreview({
     resizerProps={resizerProps}
     workspaceHeader={<EditorHeader title={title} canSave={false} saving={false}
       editPresence={editPresence}
-      pdfUrl={pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined}
       onClose={onClose} onSave={noop}
-      actions={<UiButton plain onPress={() => {
+      actions={<>
+        {isPdf && <Tooltip title="Open PDF in a new tab" placement="left"
+          trigger={["hover", "focus"]} getPopupContainer={trigger => trigger.ownerDocument.body}>
+          <span className="library-material-review__pdf-action">
+            <UiButton aria-label="Open PDF in a new tab" plain size="medium"
+              onPress={() => window.open(libraryApi.pdfPreviewUrl(item.id), "_blank", "noopener,noreferrer")}
+              style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}>
+              <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
+            </UiButton>
+          </span>
+        </Tooltip>}
+        <UiButton plain onPress={() => {
           void downloadLibraryItem(item).catch(failure => notify.error(failure instanceof Error ? failure.message : "下载失败，请重试。"));
-        }}>下载资料</UiButton>} />}
+        }}>下载资料</UiButton>
+      </>} />}
     assistant={<AssistantPanel ariaLabel="AI document assistant" className="document-assistant"
       chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={assistantMessage} />} />}
     editor={<section ref={editorColumnRef} className="document-page__editor library-material-review" aria-label="资料原文（只读）">

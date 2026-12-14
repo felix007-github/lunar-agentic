@@ -11,9 +11,8 @@ from tests.database import Store
 
 def document_store(tmp_path):
     store = Store(tmp_path)
-    pdf, _ = store.save_file("doc.pdf", "application/pdf", b"%PDF-1.4 test")
     html, _ = store.save_file("doc.html", "text/html", b"<html><body>Alpha</body></html>")
-    case = store.create_review_case(pdf["id"], html["id"])
+    case = store.create_html_document(html["id"])
     return store, case["id"]
 
 

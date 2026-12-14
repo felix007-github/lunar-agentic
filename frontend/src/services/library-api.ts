@@ -11,10 +11,7 @@ export const libraryApi = {
     baseURL: API_BASE_URL, params, paramsSerializer: { indexes: null }, signal,
   }),
   item: (id: string, signal?: AbortSignal) => serve.get<LibraryItemContent>(itemPath(id), { baseURL: API_BASE_URL, signal }),
-  openHtmlReview: (id: string, signal?: AbortSignal) => serve.post<{ itemId: string }>(
-    itemPath(id) + "/review", undefined, { baseURL: API_BASE_URL, signal },
-  ),
-  saveReviewHtml: (id: string, html: string, expectedVersion: string, signal?: AbortSignal, leaseId?: string) => serve.put<LibraryItemContent>(
+  saveHtml: (id: string, html: string, expectedVersion: string, signal?: AbortSignal, leaseId?: string) => serve.put<LibraryItemContent>(
     itemPath(id) + "/html", { html, expected_version: expectedVersion, lease_id: leaseId }, { baseURL: API_BASE_URL, signal },
   ),
   rename: (id: string, title: string, signal?: AbortSignal) => serve.request<{ item: LibraryItem }>({
@@ -30,7 +27,6 @@ export const libraryApi = {
   },
   import: (signal?: AbortSignal) => serve.post<LibraryImport>("/library/import", {}, { baseURL: API_BASE_URL, signal }),
   delete: (id: string, signal?: AbortSignal) => serve.delete<void>(itemPath(id), { baseURL: API_BASE_URL, signal }),
-  deleteReview: (id: string, signal?: AbortSignal) => serve.delete<void>("/library/reviews/" + encodeURIComponent(id), { baseURL: API_BASE_URL, signal }),
 };
 
 export async function downloadLibraryItem(item: Pick<LibraryItem, "id" | "filename">) {

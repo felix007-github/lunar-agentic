@@ -10,7 +10,7 @@ from tests.library.test_data_bank_contract_chat import register, upload
 
 QUESTION = "综合资料库，生产变更需要哪些审批和回滚准备？"
 APPROVAL = "生产变更必须由技术负责人复核并由值班经理批准。"
-ROLLBACK = "生产变更前应准备回滚脚本并完成预演。"
+ROLLBACK = "Prepare and rehearse a rollback script before deploying any production change."
 
 
 class LibraryModel:
@@ -23,7 +23,9 @@ class LibraryModel:
         payload = json.loads(messages[-1]["content"])
         if "message" in payload:
             assert payload["dataBankMaterials"] is True
-            return json.dumps({"mode": "library_qa"})
+            return json.dumps(
+                {"mode": "library_qa", "searchTerms": ["rollback script", "service restoration"]}
+            )
         assert payload["question"] == QUESTION
         assert "私有附件的秘密99999" not in str(payload)
         citations = []
@@ -31,7 +33,8 @@ class LibraryModel:
             hit = next(hit for hit in payload["evidence"] if quote in hit["text"])
             citations.append({"chunkId": hit["chunkId"], "quote": quote})
         return json.dumps(
-            {"answer": APPROVAL + ROLLBACK, "citations": citations}, ensure_ascii=False
+            {"answer": APPROVAL + "还应在发布前准备并演练回滚脚本。", "citations": citations},
+            ensure_ascii=False,
         )
 
 
@@ -49,8 +52,13 @@ def test_authenticated_cross_document_qa_preserves_sources_history_and_sse(tmp_p
             client, owner, "生产变更要求", "business", f"<h2>审批</h2><p>{APPROVAL}</p>"
         )
         rollback = upload(
-            client, reader, "生产回滚流程", "report", f"<h2>准备</h2><p>{ROLLBACK}</p>"
+            client,
+            reader,
+            "Service Restoration Playbook",
+            "report",
+            f"<h2>Preparation</h2><p>{ROLLBACK}</p>",
         )
+        upload(client, owner, "仓储登记", "business", "<p>物流货物按库位分区码放。</p>")
         catalog = app.state.shared_library
         root_owner = next(
             user
@@ -66,30 +74,41 @@ def test_authenticated_cross_document_qa_preserves_sources_history_and_sse(tmp_p
         for stream in (False, True):
             conversation = client.post("/api/legal/conversations", json={}, headers=reader).json()
             headers = {**reader, **({"Accept": "text/event-stream"} if stream else {})}
-            response = client.post(
-                "/api/legal/chat",
-                headers=headers,
-                json={
-                    "conversationId": conversation["id"],
-                    "requestId": str(uuid4()),
-                    "message": QUESTION,
-                },
-            )
+            request_id = str(uuid4())
+            payload = {
+                "conversationId": conversation["id"],
+                "requestId": request_id,
+                "message": QUESTION,
+            }
+            response = client.post("/api/legal/chat", headers=headers, json=payload)
             assert response.status_code == 200, response.text
             if stream:
                 packets = response.text.replace("\r\n", "\n").split("\n\n")
                 packet = next(packet for packet in packets if packet.startswith("event: done\n"))
-                value = json.loads(packet.split("data: ", 1)[1])
-            else:
-                value = response.json()
+                assert json.loads(packet.split("data: ", 1)[1]) == {
+                    "conversationId": conversation["id"],
+                    "requestId": request_id,
+                    "cached": False,
+                }
+                response = client.post("/api/legal/chat", headers=reader, json=payload)
+                assert response.status_code == 200, response.text
+            value = response.json()
+            assert value["cached"] is stream
             result = value["result"]
             assert result["kind"] == "library_document"
             assert result["retrieval"]["mode"] == "lexical"
-            assert {source["itemId"] for source in result["sources"]} == {approval, rollback}
-            assert all(source.get("location") for source in result["sources"])
+            assert result["retrieval"]["documentCount"] == 2
             assert result["trace"][-1]["kind"] == "library_qa"
-            saved = client.get(
-                f"/api/legal/conversations/{conversation['id']}", headers=reader
-            ).json()
-            assert saved["messages"][-1]["sources"] == result["sources"]
-            assert saved["messages"][-1]["kind"] == "library_document"
+            saved = client.get(f"/api/legal/chat/requests/{request_id}", headers=reader)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["id"] == conversation["id"]
+            answer = saved.json()["messages"][-1]
+            assert answer["kind"] == "library_document"
+            assert answer["requestId"] == request_id
+            assert {
+                source["itemId"]: source["location"]["quote"] for source in answer["sources"]
+            } == {
+                approval: APPROVAL,
+                rollback: ROLLBACK,
+            }
+            assert answer["sources"] == result["sources"]

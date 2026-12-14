@@ -17,11 +17,11 @@ from lunar_api.api.documents.dependencies import (
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.citation_html import CSP
 from lunar_api.repositories.documents.store import ALLOWED_TYPES
-from lunar_api.schemas.documents.reviews import (
-    ReviewCaseEditLease,
-    ReviewCaseEditLeaseRequest,
-    ReviewCaseEditLeaseToken,
-    ReviewCaseHtmlUpdate,
+from lunar_api.schemas.documents.html import (
+    HtmlDocumentEditLease,
+    HtmlDocumentEditLeaseRequest,
+    HtmlDocumentEditLeaseToken,
+    HtmlDocumentUpdate,
 )
 from lunar_api.services.library import DocumentType, DocumentTypeFilter, IntakeSourceFilter
 
@@ -110,14 +110,9 @@ def rename(identifier: str, body: RenameItem, request: Request):
     return {"item": library(request).rename(identifier, body.title)}
 
 
-@router.post("/items/{identifier}/review")
-def open_html_review(identifier: str, request: Request):
-    return library(request).open_html_review(identifier)
-
-
 @router.put("/items/{identifier}/html")
-def update_review_html(identifier: str, body: ReviewCaseHtmlUpdate, request: Request):
-    return library(request).update_review_html(
+def update_html(identifier: str, body: HtmlDocumentUpdate, request: Request):
+    return library(request).update_html(
         identifier,
         body.html,
         expected_version=body.expected_version,
@@ -126,10 +121,10 @@ def update_review_html(identifier: str, body: ReviewCaseHtmlUpdate, request: Req
     )
 
 
-@router.post("/items/{identifier}/edit-lease", response_model=ReviewCaseEditLease)
-def review_edit_lease(
+@router.post("/items/{identifier}/edit-lease", response_model=HtmlDocumentEditLease)
+def html_edit_lease(
     identifier: str,
-    body: ReviewCaseEditLeaseRequest,
+    body: HtmlDocumentEditLeaseRequest,
     request: Request,
     actor: Annotated[dict, Depends(require_document_actor)],
     renew_only: bool = False,
@@ -140,14 +135,14 @@ def review_edit_lease(
 
 
 @router.get("/items/{identifier}/edit-lease/events", dependencies=[Depends(require_document_actor)])
-def review_edit_lease_events(identifier: str, request: Request):
-    return edit_lease_stream(request, library(request).review_edit_watch(identifier))
+def html_edit_lease_events(identifier: str, request: Request):
+    return edit_lease_stream(request, library(request).html_edit_watch(identifier))
 
 
 @router.post("/items/{identifier}/edit-lease/hold")
-def hold_review_edit_lease(
+def hold_html_edit_lease(
     identifier: str,
-    body: ReviewCaseEditLeaseToken,
+    body: HtmlDocumentEditLeaseToken,
     request: Request,
     actor: Annotated[dict, Depends(require_document_actor)],
 ):
@@ -160,9 +155,9 @@ def hold_review_edit_lease(
 
 
 @router.post("/items/{identifier}/edit-lease/release", status_code=204)
-def release_review_edit_lease(
+def release_html_edit_lease(
     identifier: str,
-    body: ReviewCaseEditLeaseToken,
+    body: HtmlDocumentEditLeaseToken,
     request: Request,
     actor: Annotated[dict, Depends(require_document_actor)],
 ) -> Response:
@@ -189,10 +184,4 @@ def download(identifier: str, request: Request, inline: bool = False):
 @router.delete("/items/{identifier}", status_code=204)
 def delete(identifier: str, request: Request):
     library(request).delete(identifier)
-    return Response(status_code=204)
-
-
-@router.delete("/reviews/{identifier}", status_code=204)
-def delete_review(identifier: str, request: Request):
-    library(request).delete_review(identifier)
     return Response(status_code=204)

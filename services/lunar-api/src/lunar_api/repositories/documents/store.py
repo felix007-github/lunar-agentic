@@ -11,7 +11,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -19,6 +19,7 @@ from pathlib import Path
 from psycopg import sql
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.repositories.studio.runs import delete_document_runs
 from lunar_api.storage.database import (
     DBConnection,
     DBRow,
@@ -39,7 +40,6 @@ ALLOWED_TYPES: dict[str, str] = {
     ".htm": "text/html",
 }
 
-PDF_CONTENT_TYPE = "application/pdf"
 HTML_CONTENT_TYPE = "text/html"
 UPLOAD_RETENTION = timedelta(hours=24)
 EDIT_LEASE_SECONDS = 45
@@ -82,7 +82,6 @@ CREATE TABLE IF NOT EXISTS library_files (
 );
 CREATE TABLE IF NOT EXISTS review_cases (
     id           TEXT PRIMARY KEY,          -- uuid4 hex
-    pdf_file_id  TEXT REFERENCES files(id),
     html_file_id TEXT NOT NULL REFERENCES files(id),
     html_version TEXT NOT NULL,
     original_html_file_id TEXT REFERENCES files(id),
@@ -102,7 +101,6 @@ ALTER TABLE library_files
     ADD COLUMN IF NOT EXISTS intake_source TEXT,
     ADD COLUMN IF NOT EXISTS display_name TEXT;
 ALTER TABLE review_cases
-    ALTER COLUMN pdf_file_id DROP NOT NULL,
     ADD COLUMN IF NOT EXISTS original_html_file_id TEXT REFERENCES files(id),
     ADD COLUMN IF NOT EXISTS preserve_html_pin BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS html_version TEXT NOT NULL DEFAULT '',
@@ -113,7 +111,6 @@ ALTER TABLE review_cases
     ADD COLUMN IF NOT EXISTS display_name TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS review_cases_original_html
     ON review_cases(original_html_file_id) WHERE original_html_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS review_cases_pdf_file_idx ON review_cases(pdf_file_id);
 CREATE INDEX IF NOT EXISTS review_cases_html_file_idx ON review_cases(html_file_id);
 CREATE TABLE IF NOT EXISTS review_html_aliases (
     original_file_id TEXT PRIMARY KEY,
@@ -215,13 +212,100 @@ def _rename_file_type_column(conn: DBConnection) -> None:
 register("documents", 9, _rename_file_type_column)
 
 
+def _remove_review_pdf_links(conn: DBConnection) -> None:
+    if "pdf_file_id" not in table_columns(conn, "review_cases"):
+        return
+    # Keep historical PDFs independently available before dropping their only reference.
+    conn.execute(
+        "INSERT INTO library_files (file_id, added_at) "
+        "SELECT id, created_at FROM files WHERE id IN (SELECT pdf_file_id FROM review_cases) "
+        "ON CONFLICT(file_id) DO NOTHING"
+    )
+    conn.execute(
+        "UPDATE files SET pending_upload_at=NULL WHERE pending_upload_at IS NOT NULL "
+        "AND id IN (SELECT pdf_file_id FROM review_cases)"
+    )
+    conn.execute("ALTER TABLE review_cases DROP COLUMN pdf_file_id")
+
+
+register("documents", 10, _remove_review_pdf_links)
+
+
+def _current_schema(statement: str) -> str:
+    return (
+        statement.replace("review_cases", "html_documents")
+        .replace("review_html_aliases", "html_document_file_aliases")
+        .replace("review_edit_leases", "html_document_edit_leases")
+        .replace("review_case_id", "document_id")
+        .replace("chat_messages_case_sequence", "chat_messages_document_sequence")
+        .replace(
+            "original_file_id TEXT PRIMARY KEY,\n"
+            "    document_id TEXT NOT NULL REFERENCES html_documents(id) ON DELETE CASCADE",
+            "original_file_id TEXT PRIMARY KEY,\n    document_id TEXT NOT NULL",
+        )
+        .replace("    preserve_html_pin BOOLEAN NOT NULL DEFAULT FALSE,\n", "")
+        .replace(
+            "    ADD COLUMN IF NOT EXISTS preserve_html_pin BOOLEAN NOT NULL DEFAULT FALSE,\n", ""
+        )
+    )
+
+
+_PUBLISH_RETAINED_HTML = """
+INSERT INTO html_documents (
+    id, html_file_id, html_version, created_at, update_at, last_modified_at,
+    last_modified_by, uploader_id, uploader_name, document_type, intake_source, display_name
+)
+SELECT replace(gen_random_uuid()::text, '-', ''), f.id,
+    replace(gen_random_uuid()::text, '-', ''), f.created_at, f.created_at, f.last_modified_at,
+    f.last_modified_by, l.uploader_id, l.uploader_name, l.document_type, l.intake_source,
+    COALESCE(l.display_name, f.filename)
+FROM library_files l JOIN files f ON f.id = l.file_id
+WHERE f.file_type = 'text/html'
+  AND NOT EXISTS (
+      SELECT 1 FROM html_documents d WHERE d.html_file_id = f.id OR d.original_html_file_id = f.id
+  )
+"""
+
+_DELETED_DOCUMENTS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS deleted_html_documents (id TEXT PRIMARY KEY);"
+)
+
+register(
+    "documents",
+    11,
+    """
+    ALTER TABLE review_cases RENAME TO html_documents;
+    ALTER TABLE review_html_aliases RENAME TO html_document_file_aliases;
+    ALTER TABLE review_edit_leases RENAME TO html_document_edit_leases;
+    ALTER TABLE html_document_file_aliases RENAME COLUMN review_case_id TO document_id;
+    ALTER TABLE html_document_edit_leases RENAME COLUMN review_case_id TO document_id;
+    ALTER TABLE chat_messages RENAME COLUMN review_case_id TO document_id;
+    ALTER TABLE html_document_file_aliases
+        DROP CONSTRAINT IF EXISTS review_html_aliases_review_case_id_fkey;
+    ALTER TABLE html_documents DROP COLUMN preserve_html_pin;
+    ALTER INDEX IF EXISTS review_cases_original_html RENAME TO html_documents_original_html;
+    ALTER INDEX IF EXISTS review_cases_html_file_idx RENAME TO html_documents_html_file_idx;
+    ALTER INDEX IF EXISTS chat_messages_case_sequence RENAME TO chat_messages_document_sequence;
+    """
+    + _DELETED_DOCUMENTS_SCHEMA
+    + _PUBLISH_RETAINED_HTML
+    + """;
+    INSERT INTO html_document_file_aliases(original_file_id, document_id)
+        SELECT html_file_id, min(id) FROM html_documents
+        GROUP BY html_file_id HAVING count(*) = 1
+        ON CONFLICT(original_file_id) DO NOTHING;
+    """,
+)
+
+
 _REQUIRED_TABLES = (
     "files",
-    "review_cases",
+    "html_documents",
     "library_files",
     "chat_messages",
-    "review_html_aliases",
-    "review_edit_leases",
+    "html_document_file_aliases",
+    "html_document_edit_leases",
+    "deleted_html_documents",
 )
 
 
@@ -234,21 +318,19 @@ def _documents_schema_needs_repair(conn: DBConnection) -> bool:
     return not (
         set(required) <= table_columns(conn, "library_files")
         and {*last_modified, "file_type"} <= table_columns(conn, "files")
-        and {*required, *last_modified, "html_version", "preserve_html_pin"}
-        <= table_columns(conn, "review_cases")
+        and {*required, *last_modified, "html_version"} <= table_columns(conn, "html_documents")
     )
 
 
 _LIBRARY_FILE_SELECT = """
 SELECT files.*, library_files.uploader_id, library_files.uploader_name,
     library_files.document_type, library_files.intake_source, library_files.display_name,
-    (SELECT id FROM review_cases
-     WHERE pdf_file_id = files.id OR html_file_id = files.id OR original_html_file_id = files.id
-     ORDER BY created_at, id LIMIT 1) AS review_case_id,
+    (SELECT id FROM html_documents
+     WHERE html_file_id = files.id OR original_html_file_id = files.id
+     ORDER BY created_at, id LIMIT 1) AS document_id,
     COALESCE(
-        (SELECT MAX(update_at) FROM review_cases
-         WHERE pdf_file_id = files.id OR html_file_id = files.id
-            OR original_html_file_id = files.id),
+        (SELECT MAX(update_at) FROM html_documents
+         WHERE html_file_id = files.id OR original_html_file_id = files.id),
         files.created_at
     ) AS update_at,
     library_files.file_id IS NOT NULL AS retained
@@ -260,8 +342,8 @@ class FileNotFoundInStore(KeyError):
     """Raised when a file id is unknown."""
 
 
-class ReviewCaseNotFound(KeyError):
-    """Raised when a review-case id is unknown."""
+class HtmlDocumentNotFound(KeyError):
+    """Raised when an HTML document ID is unknown."""
 
 
 class InvalidHtml(ValueError):
@@ -276,7 +358,7 @@ class DocumentSaveConflict(ServiceError):
 
 
 class DocumentEditLeaseConflict(ServiceError):
-    """The editor does not hold the live lease for this review case."""
+    """The editor does not hold the live lease for this document."""
 
     def __init__(self):
         super().__init__(423, "编辑权限已失效或此文档正在编辑中。请重新获取编辑权限。")
@@ -349,9 +431,10 @@ class Store:
             # A legacy or manually altered schema is repaired on startup;
             # normal startups only run these cheap existence checks.
             if _documents_schema_needs_repair(conn):
-                conn.executescript(_SCHEMA)
-                conn.executescript(_EDIT_LEASE_SCHEMA)
-                conn.executescript(_LAST_MODIFIED_SCHEMA)
+                conn.executescript(_current_schema(_SCHEMA))
+                conn.executescript(_current_schema(_EDIT_LEASE_SCHEMA))
+                conn.executescript(_current_schema(_LAST_MODIFIED_SCHEMA))
+                conn.executescript(_DELETED_DOCUMENTS_SCHEMA)
                 _rename_file_type_column(conn)
             _restrict_library_file_fk(conn)
 
@@ -379,20 +462,8 @@ class Store:
             )
             if retain:
                 self._retain_file(conn, row["id"], library_metadata=library_metadata)
-                # A deliberate upload is independent from a review's mutable
-                # latest copy, including a same-hash reupload used by many cases.
-                conn.execute(
-                    "UPDATE review_cases SET preserve_html_pin=TRUE WHERE html_file_id=?",
-                    (row["id"],),
-                )
-                conn.execute(
-                    "DELETE FROM review_html_aliases WHERE original_file_id=?", (row["id"],)
-                )
-                conn.execute(
-                    "UPDATE review_cases SET original_html_file_id=NULL "
-                    "WHERE original_html_file_id=? AND html_file_id<>?",
-                    (row["id"], row["id"]),
-                )
+                if file_type == HTML_CONTENT_TYPE:
+                    self._publish_html_document(conn, row, library_metadata, modifier_username)
                 row = self._get_file(conn, row["id"])
             return row, deduplicated
 
@@ -424,25 +495,26 @@ class Store:
                     INSERT INTO library_files (file_id, added_at, intake_source)
                     SELECT id, ?, 'existing_sync' FROM files
                     WHERE NOT EXISTS (
-                        SELECT 1 FROM review_cases
+                        SELECT 1 FROM html_documents
                         WHERE html_file_id = files.id AND original_html_file_id <> files.id
                     )
                     ON CONFLICT(file_id) DO NOTHING RETURNING file_id
-                ), marked_cases AS (
-                    UPDATE review_cases AS review SET intake_source = 'existing_sync'
-                    FROM added AS pdf, added AS html
-                    WHERE review.intake_source IS NULL
-                      AND review.pdf_file_id = pdf.file_id AND review.html_file_id = html.file_id
+                ), marked_documents AS (
+                    UPDATE html_documents AS document SET intake_source = 'existing_sync'
+                    FROM added AS html
+                    WHERE document.intake_source IS NULL
+                      AND document.html_file_id = html.file_id
                 )
                 SELECT COUNT(*) FROM added
                 """,
                 (_now(),),
             ).fetchone()[0]
+            conn.execute(_PUBLISH_RETAINED_HTML)
             conn.execute("UPDATE files SET pending_upload_at = NULL")
         return added
 
     def list_files(self) -> list[dict]:
-        """List all current-user files, with stable review links and retention state."""
+        """List current-user content blobs and their retention state."""
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 _LIBRARY_FILE_SELECT + "ORDER BY update_at DESC,files.id"
@@ -450,7 +522,7 @@ class Store:
         return [dict(row) for row in rows]
 
     def get_library_file(self, file_id: str) -> dict:
-        """Read one current-user file with its library metadata and review link."""
+        """Read one current-user content blob with its library metadata."""
         with closing(self._connect()) as conn:
             row = conn.execute(_LIBRARY_FILE_SELECT + "WHERE files.id = ?", (file_id,)).fetchone()
         if row is None:
@@ -467,11 +539,11 @@ class Store:
             except FileNotFoundInStore:
                 raise ServiceError(404, "资料文件不存在。") from None
             if conn.execute(
-                "SELECT 1 FROM review_cases "
-                "WHERE pdf_file_id=? OR html_file_id=? OR original_html_file_id=? LIMIT 1",
-                (file_id, file_id, file_id),
+                "SELECT 1 FROM html_documents "
+                "WHERE html_file_id=? OR original_html_file_id=? LIMIT 1",
+                (file_id, file_id),
             ).fetchone():
-                raise ServiceError(409, "文件仍用于审阅案例，请从对应资料分组重命名。")
+                raise ServiceError(409, "请在对应的 HTML 资料上重命名。")
             metadata = conn.execute(
                 "SELECT display_name FROM library_files WHERE file_id=?", (file_id,)
             ).fetchone()
@@ -488,18 +560,18 @@ class Store:
                 )
 
     def delete_library_file(self, file_id: str) -> None:
-        """Delete an unpaired resource explicitly, preserving every live review reference."""
+        """Delete a standalone file, protecting content used by HTML documents."""
         with self._write_connection() as conn:
             try:
                 self._get_file(conn, file_id)
             except FileNotFoundInStore:
                 raise ServiceError(404, "资料文件不存在。") from None
             if conn.execute(
-                "SELECT 1 FROM review_cases "
-                "WHERE pdf_file_id=? OR html_file_id=? OR original_html_file_id=? LIMIT 1",
-                (file_id, file_id, file_id),
+                "SELECT 1 FROM html_documents "
+                "WHERE html_file_id=? OR original_html_file_id=? LIMIT 1",
+                (file_id, file_id),
             ).fetchone():
-                raise ServiceError(409, "文件仍用于审阅案例，请先删除相关案例。")
+                raise ServiceError(409, "请在对应的 HTML 资料上删除。")
             conn.execute("DELETE FROM library_files WHERE file_id=?", (file_id,))
             conn.execute("DELETE FROM files WHERE id=?", (file_id,))
         self._remove_file_contents([file_id])
@@ -562,171 +634,197 @@ class Store:
         self.get_file(file_id)
         return self.files_dir / file_id
 
-    # --- review cases ----------------------------------------------------
+    # --- HTML documents -------------------------------------------------
 
-    def create_review_case(
+    def save_html_document(
         self,
-        pdf_file_id: str,
-        html_file_id: str,
+        filename: str,
+        data: bytes,
         *,
-        reuse_existing: bool = False,
         library_metadata: dict | None = None,
         modifier_username: str | None = None,
     ) -> dict:
-        """Pair an existing PDF file with an existing HTML file.
+        """Upload a Data Bank document with an identity independent of its current bytes."""
+        with self._write_connection() as conn:
+            file, _ = self._save_file(
+                conn, filename, HTML_CONTENT_TYPE, data, modifier_username=modifier_username
+            )
+            self._retain_file(conn, file["id"], library_metadata=library_metadata)
+            return self._publish_html_document(conn, file, library_metadata, modifier_username)
 
-        Raises FileNotFoundInStore if either id is unknown, ValueError if the
-        content types don't match their expected role.
-        """
+    def _publish_html_document(
+        self,
+        conn: DBConnection,
+        file: dict,
+        library_metadata: dict | None,
+        modifier_username: str | None,
+    ) -> dict:
+        matches = conn.execute(
+            "SELECT id, intake_source FROM html_documents WHERE html_file_id=? "
+            "ORDER BY created_at,id",
+            (file["id"],),
+        ).fetchall()
+        # Repeated uploads reuse one result. Shared content among several existing
+        # documents is not enough to select one of them as the upload target.
+        if len(matches) == 1:
+            return self._get_html_document(conn, matches[0]["id"])
+        same_channel = [
+            row
+            for row in matches
+            if row["intake_source"] == (library_metadata or {}).get("intake_source")
+        ]
+        if len(same_channel) == 1:
+            return self._get_html_document(conn, same_channel[0]["id"])
+        return self._insert_html_document(
+            conn, file, library_metadata=library_metadata, modifier_username=modifier_username
+        )
+
+    def create_html_document(
+        self,
+        html_file_id: str,
+        *,
+        library_metadata: dict | None = None,
+        modifier_username: str | None = None,
+    ) -> dict:
+        """Create an independently editable document from existing HTML bytes."""
+        with self._write_connection() as conn:
+            file = self._get_file(conn, html_file_id)
+            if file["file_type"] != HTML_CONTENT_TYPE:
+                raise ValueError(f"{html_file_id} is not an HTML (got {file['file_type']})")
+            return self._insert_html_document(
+                conn, file, library_metadata=library_metadata, modifier_username=modifier_username
+            )
+
+    def _insert_html_document(
+        self,
+        conn: DBConnection,
+        file: dict,
+        *,
+        library_metadata: dict | None,
+        modifier_username: str | None,
+        inherit_file_details: bool = False,
+    ) -> dict:
         now = _now()
         row = {
             "id": uuid.uuid4().hex,
-            "pdf_file_id": pdf_file_id,
-            "html_file_id": html_file_id,
+            "html_file_id": file["id"],
             "html_version": uuid.uuid4().hex,
-            "original_html_file_id": None,
-            "preserve_html_pin": False,
-            "created_at": now,
-            "update_at": now,
-            "last_modified_at": now,
-            "last_modified_by": modifier_username,
+            "created_at": file["created_at"] if inherit_file_details else now,
+            "update_at": file["created_at"] if inherit_file_details else now,
+            "last_modified_at": (file["last_modified_at"] or file["created_at"])
+            if inherit_file_details
+            else now,
+            "last_modified_by": file["last_modified_by"]
+            if inherit_file_details
+            else modifier_username,
             **_library_metadata(library_metadata),
-            "display_name": None,
+            "display_name": (library_metadata or {}).get("display_name"),
         }
-        with self._write_connection() as conn:
-            pdf = self._get_file(conn, pdf_file_id)
-            html = self._get_file(conn, html_file_id)
-            if pdf["file_type"] != PDF_CONTENT_TYPE:
-                raise ValueError(f"{pdf_file_id} is not a PDF (got {pdf['file_type']})")
-            if html["file_type"] != HTML_CONTENT_TYPE:
-                raise ValueError(f"{html_file_id} is not an HTML (got {html['file_type']})")
-            conn.execute(
-                "UPDATE files SET pending_upload_at = NULL WHERE id IN (?, ?)",
-                (pdf_file_id, html_file_id),
-            )
-            if reuse_existing:
-                existing = conn.execute(
-                    "SELECT * FROM review_cases WHERE pdf_file_id=? AND html_file_id=? "
-                    "ORDER BY created_at,id LIMIT 1",
-                    (pdf_file_id, html_file_id),
-                ).fetchone()
-                if existing is not None:
-                    return dict(existing)
-            row["preserve_html_pin"] = bool(
-                conn.execute(
-                    "SELECT 1 FROM review_cases WHERE html_file_id=? AND preserve_html_pin",
-                    (html_file_id,),
-                ).fetchone()
-            )
-            conn.execute(
-                "INSERT INTO review_cases "
-                "(id, pdf_file_id, html_file_id, html_version, preserve_html_pin, "
-                "created_at, update_at, last_modified_at, last_modified_by, "
-                "uploader_id, uploader_name, document_type, intake_source, display_name) "
-                "VALUES (:id, :pdf_file_id, :html_file_id, :html_version, :preserve_html_pin, "
-                ":created_at, :update_at, :last_modified_at, :last_modified_by, "
-                ":uploader_id, :uploader_name, :document_type, :intake_source, :display_name)",
-                row,
-            )
-        return row
+        conn.execute(
+            "INSERT INTO html_documents "
+            "(id, html_file_id, html_version, created_at, update_at, last_modified_at, "
+            "last_modified_by, uploader_id, uploader_name, document_type, intake_source, "
+            "display_name) VALUES (:id, :html_file_id, :html_version, :created_at, :update_at, "
+            ":last_modified_at, :last_modified_by, :uploader_id, :uploader_name, :document_type, "
+            ":intake_source, :display_name)",
+            row,
+        )
+        conn.execute("UPDATE files SET pending_upload_at=NULL WHERE id=?", (file["id"],))
+        return self._get_html_document(conn, row["id"])
 
-    def open_html_review(self, html_file_id: str) -> dict:
-        """Open the same review for an original standalone HTML file across saves."""
+    def legacy_html_aliases(self) -> dict[str, str]:
+        """Read the legacy file IDs, including tombstones for deleted targets."""
+        with closing(self._connect()) as conn:
+            return {
+                row[0]: row[1]
+                for row in conn.execute(
+                    "SELECT original_file_id,document_id FROM html_document_file_aliases"
+                )
+            }
+
+    def ensure_legacy_html_document(self, file_id: str) -> dict | None:
+        """Promote an issued legacy file link once, during the Data Bank migration."""
         with self._write_connection() as conn:
+            alias = conn.execute(
+                "SELECT document_id FROM html_document_file_aliases WHERE original_file_id=?",
+                (file_id,),
+            ).fetchone()
+            if alias is not None:
+                try:
+                    return self._get_html_document(conn, alias[0])
+                except HtmlDocumentNotFound:
+                    return None
+            file = conn.execute(_LIBRARY_FILE_SELECT + "WHERE files.id=?", (file_id,)).fetchone()
+            if file is None or file["file_type"] != HTML_CONTENT_TYPE:
+                return None
             existing = conn.execute(
-                "SELECT review_case_id AS id FROM review_html_aliases WHERE original_file_id=?",
-                (html_file_id,),
-            ).fetchone()
-            if existing is not None:
-                return self._get_review_case(conn, existing["id"])
-
-            html = self._get_file(conn, html_file_id)
-            if html["file_type"] != HTML_CONTENT_TYPE:
-                raise ValueError("Only standalone HTML can be opened without a PDF.")
-            if conn.execute(
-                "SELECT 1 FROM review_cases WHERE html_file_id=? LIMIT 1", (html_file_id,)
-            ).fetchone():
-                raise ServiceError(409, "此 HTML 已关联审阅案例，请从对应资料打开。")
-
-            self._retain_file(conn, html_file_id)
-            metadata = conn.execute(
-                "SELECT * FROM library_files WHERE file_id=?", (html_file_id,)
-            ).fetchone()
-            case_id, now = uuid.uuid4().hex, _now()
+                "SELECT id FROM html_documents WHERE html_file_id=? OR original_html_file_id=? "
+                "LIMIT 2",
+                (file_id, file_id),
+            ).fetchall()
+            if len(existing) == 1:
+                document = self._get_html_document(conn, existing[0]["id"])
+            else:
+                metadata = dict(file)
+                self._retain_file(conn, file_id, library_metadata=metadata)
+                document = self._insert_html_document(
+                    conn,
+                    metadata,
+                    library_metadata=metadata,
+                    modifier_username=None,
+                    inherit_file_details=True,
+                )
             conn.execute(
-                """
-                INSERT INTO review_cases (
-                    id, html_file_id, html_version, original_html_file_id, created_at, update_at,
-                    last_modified_at, last_modified_by,
-                    uploader_id, uploader_name, document_type, intake_source, display_name
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    case_id,
-                    html_file_id,
-                    uuid.uuid4().hex,
-                    html_file_id,
-                    now,
-                    now,
-                    html["last_modified_at"] or html["created_at"],
-                    html["last_modified_by"],
-                    *(metadata[field] for field in _LIBRARY_METADATA_FIELDS),
-                    metadata["display_name"] or html["filename"],
-                ),
+                "INSERT INTO html_document_file_aliases(original_file_id,document_id) VALUES(?,?)",
+                (file_id, document["id"]),
             )
-            conn.execute(
-                "INSERT INTO review_html_aliases(original_file_id,review_case_id) VALUES(?,?)",
-                (html_file_id, case_id),
-            )
-            return self._get_review_case(conn, case_id)
+            return document
 
-    def prune_review_originals(self, review_case_ids: list[str]) -> dict:
+    def prune_html_originals(self, document_ids: list[str]) -> dict:
         """Release explicitly selected superseded originals without editing the document."""
         originals = []
         with self._write_connection() as conn:
-            for case_id in dict.fromkeys(review_case_ids):
-                case = self._get_review_case(conn, case_id)
-                original = case["original_html_file_id"]
-                if original is None or original == case["html_file_id"]:
+            for document_id in dict.fromkeys(document_ids):
+                document = self._get_html_document(conn, document_id)
+                original = document["original_html_file_id"]
+                if original is None or original == document["html_file_id"]:
                     continue
                 conn.execute(
-                    "INSERT INTO review_html_aliases(original_file_id,review_case_id) VALUES(?,?) "
-                    "ON CONFLICT(original_file_id) DO NOTHING",
-                    (original, case_id),
+                    "INSERT INTO html_document_file_aliases(original_file_id,document_id) "
+                    "VALUES(?,?) ON CONFLICT(original_file_id) DO NOTHING",
+                    (original, document_id),
                 )
                 conn.execute(
-                    "UPDATE review_cases SET original_html_file_id=NULL WHERE id=?", (case_id,)
+                    "UPDATE html_documents SET original_html_file_id=NULL WHERE id=?",
+                    (document_id,),
                 )
                 originals.append(original)
-            removed_ids = self._release_superseded_html(conn, originals)
+            removed_ids = self._release_unreferenced_html(conn, originals)
         removed_contents = self._remove_file_contents(removed_ids)
         return {"removed_file_ids": removed_ids, "removed_contents": len(removed_contents)}
 
-    def missing_html_alias(self, file_id: str) -> str | None:
-        """Resolve an old public resource after its obsolete blob was reclaimed."""
+    def find_html_document_alias(self, file_id: str) -> str | None:
+        """Resolve a historical content ID independently of the current blob."""
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT review_case_id FROM review_html_aliases WHERE original_file_id=? "
-                "AND NOT EXISTS(SELECT 1 FROM files WHERE id=?)",
-                (file_id, file_id),
+                "SELECT document_id FROM html_document_file_aliases WHERE original_file_id=?",
+                (file_id,),
             ).fetchone()
         return row[0] if row else None
 
-    def get_review_case(self, review_case_id: str) -> dict:
+    def get_html_document(self, document_id: str) -> dict:
         with closing(self._connect()) as conn:
-            return self._get_review_case(conn, review_case_id)
+            return self._get_html_document(conn, document_id)
 
     @staticmethod
-    def _get_review_case(conn: DBConnection, review_case_id: str) -> dict:
+    def _get_html_document(conn: DBConnection, document_id: str) -> dict:
         row = conn.execute(
             """
                 SELECT
                     rc.id,
-                    rc.pdf_file_id,
                     rc.html_file_id,
                     rc.html_version,
                     rc.original_html_file_id,
-                    rc.preserve_html_pin,
                     rc.created_at,
                     rc.update_at,
                     rc.last_modified_at,
@@ -736,95 +834,87 @@ class Store:
                     rc.document_type,
                     rc.intake_source,
                     rc.display_name,
-                    pdf.filename AS pdf_filename,
                     html.filename AS html_filename
-                FROM review_cases rc
-                LEFT JOIN files pdf ON pdf.id = rc.pdf_file_id
+                FROM html_documents rc
                 JOIN files html ON html.id = rc.html_file_id
                 WHERE rc.id = ?
                 """,
-            (review_case_id,),
+            (document_id,),
         ).fetchone()
         if row is None:
-            raise ReviewCaseNotFound(review_case_id)
+            raise HtmlDocumentNotFound(document_id)
         return dict(row)
 
-    def get_review_case_document(self, review_case_id: str) -> dict:
+    def get_html_document_snapshot(self, document_id: str) -> dict:
         """Read canonical HTML and its version in the same save-lock snapshot."""
         with self._write_connection() as conn:
-            return self._review_case_document(conn, review_case_id)
+            return self._html_document_snapshot(conn, document_id)
 
-    def _review_case_document(self, conn: DBConnection, review_case_id: str) -> dict:
-        row = self._get_review_case(conn, review_case_id)
-        row["html"] = (
-            (self.files_dir / row["html_file_id"]).read_bytes().decode("utf-8", errors="replace")
+    def _html_document_snapshot(self, conn: DBConnection, document_id: str) -> dict:
+        row = self._get_html_document(conn, document_id)
+        row["html_bytes"] = (self.files_dir / row["html_file_id"]).read_bytes()
+        row["html"] = row["html_bytes"].decode("utf-8", errors="replace")
+        row["html_file"] = dict(
+            conn.execute(
+                _LIBRARY_FILE_SELECT + "WHERE files.id=?", (row["html_file_id"],)
+            ).fetchone()
         )
-        row["files"] = [
-            dict(conn.execute(_LIBRARY_FILE_SELECT + "WHERE files.id=?", (file_id,)).fetchone())
-            for file_id in (row["pdf_file_id"], row["html_file_id"])
-            if file_id
-        ]
         return row
 
-    def rename_review_case(
-        self, review_case_id: str, title: str, *, modifier_username: str | None = None
+    def rename_html_document(
+        self, document_id: str, title: str, *, modifier_username: str | None = None
     ) -> None:
-        """Name only this review group, leaving shared source files untouched."""
+        """Name this reviewed document independently of any other use of the file."""
         with self._write_connection() as conn:
             try:
-                current = self._get_review_case(conn, review_case_id)
-            except ReviewCaseNotFound:
-                raise ServiceError(404, "审阅案例不存在。") from None
-            default_title = (
-                current["pdf_filename"].rsplit(".", 1)[0]
-                if current["pdf_filename"] is not None
-                else current["html_filename"]
-            )
-            name_changed = title != (current["display_name"] or default_title)
+                current = self._get_html_document(conn, document_id)
+            except HtmlDocumentNotFound:
+                raise ServiceError(404, "HTML 资料不存在。") from None
+            name_changed = title != (current["display_name"] or current["html_filename"])
             conn.execute(
-                "UPDATE review_cases SET display_name=?,last_modified_at=?,last_modified_by=? "
+                "UPDATE html_documents SET display_name=?,last_modified_at=?,last_modified_by=? "
                 "WHERE id=?",
                 (
                     title,
                     _now() if name_changed else current["last_modified_at"],
                     modifier_username if name_changed else current["last_modified_by"],
-                    review_case_id,
+                    document_id,
                 ),
             )
 
     @staticmethod
-    def _live_edit_lease(conn: DBConnection, review_case_id: str):
+    def _live_edit_lease(conn: DBConnection, document_id: str):
         return conn.execute(
-            "SELECT actor_id, lease_id, display_name FROM review_edit_leases "
-            "WHERE review_case_id=? AND expires_at > clock_timestamp()",
-            (review_case_id,),
+            "SELECT actor_id, lease_id, display_name FROM html_document_edit_leases "
+            "WHERE document_id=? AND expires_at > clock_timestamp()",
+            (document_id,),
         ).fetchone()
 
-    def edit_lease_remaining_seconds(self, review_case_id: str) -> float | None:
+    def edit_lease_remaining_seconds(self, document_id: str) -> float | None:
         """Read lease time against the database clock without taking the write lock."""
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT EXTRACT(EPOCH FROM expires_at - clock_timestamp()) FROM review_edit_leases "
-                "WHERE review_case_id=?",
-                (review_case_id,),
+                "SELECT EXTRACT(EPOCH FROM expires_at - clock_timestamp()) "
+                "FROM html_document_edit_leases WHERE document_id=?",
+                (document_id,),
             ).fetchone()
         return float(row[0]) if row is not None and row[0] > 0 else None
 
-    def review_edit_watch(self, review_case_id: str) -> EditLeaseWatch:
+    def html_edit_watch(self, document_id: str) -> EditLeaseWatch:
         with closing(self._connect()) as conn:
             if (
-                conn.execute("SELECT 1 FROM review_cases WHERE id=?", (review_case_id,)).fetchone()
+                conn.execute("SELECT 1 FROM html_documents WHERE id=?", (document_id,)).fetchone()
                 is None
             ):
-                raise ReviewCaseNotFound(review_case_id)
+                raise HtmlDocumentNotFound(document_id)
         return EditLeaseWatch(
-            lease_topic(self.database, review_case_id),
-            partial(self.edit_lease_remaining_seconds, review_case_id),
+            lease_topic(self.database, document_id),
+            partial(self.edit_lease_remaining_seconds, document_id),
         )
 
     def edit_lease(
         self,
-        review_case_id: str,
+        document_id: str,
         *,
         actor_id: str,
         lease_id: str,
@@ -835,11 +925,11 @@ class Store:
         """Observe or renew a lease with the current save version from one transaction."""
         with self._write_connection() as conn:
             current = conn.execute(
-                "SELECT html_version FROM review_cases WHERE id=?", (review_case_id,)
+                "SELECT html_version FROM html_documents WHERE id=?", (document_id,)
             ).fetchone()
             if current is None:
-                raise ReviewCaseNotFound(review_case_id)
-            lease = self._live_edit_lease(conn, review_case_id)
+                raise HtmlDocumentNotFound(document_id)
+            lease = self._live_edit_lease(conn, document_id)
             acquired = acquire and (
                 not renew_only
                 if lease is None
@@ -848,37 +938,37 @@ class Store:
             if acquired:
                 conn.execute(
                     """
-                    INSERT INTO review_edit_leases(
-                        review_case_id, actor_id, lease_id, display_name, expires_at
+                    INSERT INTO html_document_edit_leases(
+                        document_id, actor_id, lease_id, display_name, expires_at
                     )
                     VALUES (?, ?, ?, ?, clock_timestamp() + ? * interval '1 second')
-                    ON CONFLICT(review_case_id) DO UPDATE SET actor_id=excluded.actor_id,
+                    ON CONFLICT(document_id) DO UPDATE SET actor_id=excluded.actor_id,
                         lease_id=excluded.lease_id, display_name=excluded.display_name,
                         expires_at=excluded.expires_at
                     """,
-                    (review_case_id, actor_id, lease_id, display_name, EDIT_LEASE_SECONDS),
+                    (document_id, actor_id, lease_id, display_name, EDIT_LEASE_SECONDS),
                 )
                 if lease is None:
-                    publish_lease_change(conn, review_case_id)
+                    publish_lease_change(conn, document_id)
                 editor = {"displayName": display_name}
             else:
                 editor = None if lease is None else {"displayName": lease["display_name"]}
             return {"acquired": acquired, "editor": editor, "version": current["html_version"]}
 
-    def release_edit_lease(self, review_case_id: str, *, actor_id: str, lease_id: str) -> None:
+    def release_edit_lease(self, document_id: str, *, actor_id: str, lease_id: str) -> None:
         with self._write_connection() as conn:
             removed = conn.execute(
-                "DELETE FROM review_edit_leases "
-                "WHERE review_case_id=? AND actor_id=? AND lease_id=? "
+                "DELETE FROM html_document_edit_leases "
+                "WHERE document_id=? AND actor_id=? AND lease_id=? "
                 "RETURNING expires_at > clock_timestamp()",
-                (review_case_id, actor_id, lease_id),
+                (document_id, actor_id, lease_id),
             ).fetchone()
             if removed is not None and removed[0]:
-                publish_lease_change(conn, review_case_id)
+                publish_lease_change(conn, document_id)
 
-    def update_review_case_html(
+    def update_html_document(
         self,
-        review_case_id: str,
+        document_id: str,
         html: str,
         *,
         expected_version: str,
@@ -888,8 +978,8 @@ class Store:
     ) -> dict:
         """Check the lease and saved version before writing any file or metadata."""
         with self._write_connection() as conn:
-            current = self._get_review_case(conn, review_case_id)
-            lease = self._live_edit_lease(conn, review_case_id)
+            current = self._get_html_document(conn, document_id)
+            lease = self._live_edit_lease(conn, document_id)
             if lease is None:
                 if lease_id is not None:
                     raise DocumentEditLeaseConflict()
@@ -910,23 +1000,6 @@ class Store:
                 last_modified_by = current["last_modified_by"]
             else:
                 last_modified_at, last_modified_by = now, modifier_username
-            target_pin = conn.execute(
-                "SELECT 1 FROM library_files WHERE file_id=?", (html_row["id"],)
-            ).fetchone()
-            target_cases = conn.execute(
-                "SELECT preserve_html_pin FROM review_cases WHERE html_file_id=? AND id<>?",
-                (html_row["id"], review_case_id),
-            ).fetchall()
-            preserve_pin = (
-                current["preserve_html_pin"]
-                if same_content
-                else bool(target_pin) and (not target_cases or any(row[0] for row in target_cases))
-            )
-            if not same_content and not preserve_pin:
-                conn.execute(
-                    "UPDATE files SET last_modified_at=?,last_modified_by=? WHERE id=?",
-                    (now, modifier_username, html_row["id"]),
-                )
             if conn.execute(
                 "SELECT 1 FROM library_files WHERE file_id=?", (current["html_file_id"],)
             ).fetchone():
@@ -936,14 +1009,14 @@ class Store:
             original_id = current["original_html_file_id"]
             if original_id:
                 conn.execute(
-                    "INSERT INTO review_html_aliases(original_file_id,review_case_id) VALUES(?,?) "
-                    "ON CONFLICT(original_file_id) DO NOTHING",
-                    (original_id, review_case_id),
+                    "INSERT INTO html_document_file_aliases(original_file_id,document_id) "
+                    "VALUES(?,?) ON CONFLICT(original_file_id) DO NOTHING",
+                    (original_id, document_id),
                 )
             conn.execute(
                 """
-                UPDATE review_cases
-                SET html_file_id = ?, html_version = ?, preserve_html_pin = ?,
+                UPDATE html_documents
+                SET html_file_id = ?, html_version = ?,
                     original_html_file_id = NULL, update_at = ?,
                     last_modified_at = ?, last_modified_by = ?
                 WHERE id = ?
@@ -951,63 +1024,59 @@ class Store:
                 (
                     html_row["id"],
                     uuid.uuid4().hex,
-                    preserve_pin,
                     now,
                     last_modified_at,
                     last_modified_by,
-                    review_case_id,
+                    document_id,
                 ),
             )
-            removed_ids = []
             obsolete = {current["html_file_id"], original_id} - {None, html_row["id"]}
-            removable = obsolete - (
-                {current["html_file_id"]} if current["preserve_html_pin"] else set()
-            )
-            removed_ids = self._release_superseded_html(conn, list(removable))
-            updated = self._review_case_document(conn, review_case_id)
+            removed_ids = self._release_unreferenced_html(conn, list(obsolete))
+            updated = self._html_document_snapshot(conn, document_id)
         self._remove_file_contents(removed_ids)
         return updated
 
     @staticmethod
-    def _release_superseded_html(conn: DBConnection, file_ids: list[str]) -> list[str]:
+    def _release_unreferenced_html(
+        conn: DBConnection, file_ids: list[str], *, protect_pending: bool = True
+    ) -> list[str]:
         for file_id in set(file_ids):
             if not conn.execute(
-                "SELECT 1 FROM review_cases WHERE html_file_id=? OR original_html_file_id=?",
+                "SELECT 1 FROM html_documents WHERE html_file_id=? OR original_html_file_id=?",
                 (file_id, file_id),
             ).fetchone():
                 conn.execute("DELETE FROM library_files WHERE file_id=?", (file_id,))
-        return Store._remove_unreferenced_rows(conn, file_ids)
+        return Store._remove_unreferenced_rows(conn, file_ids, protect_pending=protect_pending)
 
-    def delete_review_case(self, review_case_id: str, *, retain_files: bool = False) -> None:
-        """Delete a case, optionally retaining its current files in Data Bank."""
+    def delete_html_document(self, document_id: str) -> None:
+        """Delete the document, its chat and lease, and any unreferenced content."""
         with self._write_connection() as conn:
-            current = self._get_review_case(conn, review_case_id)
-            file_ids = [current["html_file_id"]]
-            if current["pdf_file_id"] is not None:
-                file_ids.append(current["pdf_file_id"])
-            if retain_files:
-                # Data Bank can show a legacy unpinned review. Keep its source
-                # files before releasing the review references in this commit.
-                for file_id in file_ids:
-                    self._retain_file(conn, file_id, library_metadata=current)
-            conn.execute("DELETE FROM review_cases WHERE id = ?", (review_case_id,))
-            removed_ids = self._remove_unreferenced_rows(conn, file_ids)
+            current = self._get_html_document(conn, document_id)
+            html_ids = [current["html_file_id"]]
+            if original_id := current["original_html_file_id"]:
+                html_ids.append(original_id)
+            delete_document_runs(conn, document_id)
+            conn.execute("INSERT INTO deleted_html_documents(id) VALUES(?)", (document_id,))
+            conn.execute("DELETE FROM html_documents WHERE id=?", (document_id,))
+            removed_ids = self._release_unreferenced_html(conn, html_ids, protect_pending=False)
         self._remove_file_contents(removed_ids)
 
     @staticmethod
-    def _remove_unreferenced_rows(conn: DBConnection, file_ids: list[str]) -> list[str]:
+    def _remove_unreferenced_rows(
+        conn: DBConnection, file_ids: list[str], *, protect_pending: bool = True
+    ) -> list[str]:
         removed_ids = []
         now = datetime.now(UTC)
         for file_id in set(file_ids):
             row = conn.execute(
                 "SELECT * FROM files WHERE id = ? AND NOT EXISTS "
-                "(SELECT 1 FROM review_cases "
-                "WHERE pdf_file_id = files.id OR html_file_id = files.id "
+                "(SELECT 1 FROM html_documents "
+                "WHERE html_file_id = files.id "
                 "OR original_html_file_id = files.id) "
                 "AND NOT EXISTS (SELECT 1 FROM library_files WHERE file_id=files.id)",
                 (file_id,),
             ).fetchone()
-            if row is not None and not _has_pending_upload(row, now):
+            if row is not None and (not protect_pending or not _has_pending_upload(row, now)):
                 conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
                 removed_ids.append(file_id)
         return removed_ids
@@ -1059,8 +1128,8 @@ class Store:
         with self._write_connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM files WHERE NOT EXISTS "
-                "(SELECT 1 FROM review_cases "
-                "WHERE pdf_file_id = files.id OR html_file_id = files.id "
+                "(SELECT 1 FROM html_documents "
+                "WHERE html_file_id = files.id "
                 "OR original_html_file_id = files.id) "
                 "AND NOT EXISTS (SELECT 1 FROM library_files WHERE file_id=files.id)"
             ).fetchall()
@@ -1108,22 +1177,20 @@ class Store:
             "candidates": list(candidates.values()),
         }
 
-    def list_review_cases(self, page: int = 1, size: int = 10) -> tuple[list[dict], int]:
-        """Return review cases newest-first with file names for display."""
+    def list_html_documents(self, page: int = 1, size: int = 10) -> tuple[list[dict], int]:
+        """Return HTML documents newest-first with file names for display."""
         page = max(page, 1)
-        size = min(max(size, 1), 100)
+        size = max(size, 1)
         offset = (page - 1) * size
         with closing(self._connect()) as conn:
-            total = conn.execute("SELECT COUNT(*) FROM review_cases").fetchone()[0]
+            total = conn.execute("SELECT COUNT(*) FROM html_documents").fetchone()[0]
             rows = conn.execute(
                 """
                 SELECT
                     rc.id,
-                    rc.pdf_file_id,
                     rc.html_file_id,
                     rc.html_version,
                     rc.original_html_file_id,
-                    rc.preserve_html_pin,
                     rc.created_at,
                     rc.update_at,
                     rc.last_modified_at,
@@ -1133,10 +1200,8 @@ class Store:
                     rc.document_type,
                     rc.intake_source,
                     rc.display_name,
-                    pdf.filename AS pdf_filename,
                     html.filename AS html_filename
-                FROM review_cases rc
-                LEFT JOIN files pdf ON pdf.id = rc.pdf_file_id
+                FROM html_documents rc
                 JOIN files html ON html.id = rc.html_file_id
                 ORDER BY rc.created_at DESC
                 LIMIT ? OFFSET ?
@@ -1146,18 +1211,16 @@ class Store:
         return [dict(row) for row in rows], int(total)
 
     def list_chat_messages(
-        self, review_case_id: str, limit: int = 100, before: int | None = None
+        self, document_id: str, limit: int = 100, before: int | None = None
     ) -> tuple[list[dict], bool]:
-        self.get_review_case(review_case_id)
+        self.get_html_document(document_id)
         with closing(self._connect()) as conn:
             cursor_filter = " AND sequence < ?" if before is not None else ""
             parameters = (
-                (review_case_id, before, limit + 1)
-                if before is not None
-                else (review_case_id, limit + 1)
+                (document_id, before, limit + 1) if before is not None else (document_id, limit + 1)
             )
             rows = conn.execute(
-                "SELECT * FROM chat_messages WHERE review_case_id = ? "
+                "SELECT * FROM chat_messages WHERE document_id = ? "
                 + cursor_filter
                 + " ORDER BY sequence DESC LIMIT ?",
                 parameters,
@@ -1166,32 +1229,41 @@ class Store:
 
     def save_chat_message(
         self,
-        review_case_id: str,
+        document_id: str,
         message_id: str,
         *,
         role: str,
         content: str,
         status: str,
         metadata_json: dict,
+        connection: DBConnection | None = None,
     ) -> dict:
-        with closing(self._connect()) as conn, conn:
+        if connection is not None and connection.database is not self.database:
+            raise ValueError("Chat writes must use the document database.")
+        schema = self.database.schema_name("documents")
+        with ExitStack() as stack:
+            conn = connection
+            if conn is None:
+                conn = stack.enter_context(closing(self._connect()))
+                stack.enter_context(conn)
             if (
                 conn.execute(
-                    "SELECT 1 FROM review_cases WHERE id = ?", (review_case_id,)
+                    f"SELECT 1 FROM {schema}.html_documents WHERE id = ? FOR KEY SHARE",
+                    (document_id,),
                 ).fetchone()
                 is None
             ):
-                raise ReviewCaseNotFound(review_case_id)
+                raise HtmlDocumentNotFound(document_id)
             conn.execute(
-                "INSERT INTO chat_messages "
-                "(id, review_case_id, role, content, status, metadata_json, created_at) "
+                f"INSERT INTO {schema}.chat_messages "
+                "(id, document_id, role, content, status, metadata_json, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(review_case_id, id) DO UPDATE SET "
+                "ON CONFLICT(document_id, id) DO UPDATE SET "
                 "content = excluded.content, status = excluded.status, "
                 "metadata_json = excluded.metadata_json",
                 (
                     message_id,
-                    review_case_id,
+                    document_id,
                     role,
                     content,
                     status,
@@ -1200,22 +1272,23 @@ class Store:
                 ),
             )
             row = conn.execute(
-                "SELECT * FROM chat_messages WHERE review_case_id = ? AND id = ?",
-                (review_case_id, message_id),
+                f"SELECT * FROM {schema}.chat_messages WHERE document_id = ? AND id = ?",
+                (document_id, message_id),
             ).fetchone()
         return self._chat_message(row)
 
-    def get_chat_message(self, review_case_id: str, message_id: str) -> dict | None:
-        self.get_review_case(review_case_id)
+    def get_chat_message(self, document_id: str, message_id: str) -> dict | None:
+        self.get_html_document(document_id)
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT * FROM chat_messages WHERE review_case_id = ? AND id = ?",
-                (review_case_id, message_id),
+                "SELECT * FROM chat_messages WHERE document_id = ? AND id = ?",
+                (document_id, message_id),
             ).fetchone()
         return self._chat_message(row) if row is not None else None
 
     @staticmethod
     def _chat_message(row: DBRow) -> dict:
         result = dict(row)
+        result["review_case_id"] = result.pop("document_id")
         result["metadata_json"] = json.loads(result["metadata_json"])
         return result

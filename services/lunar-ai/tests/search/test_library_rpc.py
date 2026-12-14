@@ -2,10 +2,12 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from lunar_ai.app import create_app
 from lunar_ai.client import AIClient
 from lunar_ai.config import Settings
+from lunar_ai.services.search import library_retrieval
 
 TOKEN = "data-bank-test-internal-token"
 DOCUMENTS = [
@@ -142,6 +144,79 @@ def test_search_pin_covers_effective_data_bank_embedding_configuration(tmp_path)
     assert TOKEN not in json.dumps(identity)
 
 
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        pytest.param("A" * 127 + "😀", DOCUMENTS[0]["blocks"][0]["text"], id="astral-title"),
+        pytest.param(
+            DOCUMENTS[0]["title"],
+            "Request approval." + " " * 3600 + "Annual vacation allowance is fifteen days.",
+            id="whitespace-split",
+        ),
+    ],
+)
+def test_retrieval_preserves_offsets_for_documents_at_split_boundaries(tmp_path, title, text):
+    async def scenario():
+        app = create_app(settings(tmp_path, STUDIO_RETRIEVAL_PROVIDER="none"))
+        documents = [{**DOCUMENTS[0], "title": title, "blocks": [{"id": "b000001", "text": text}]}]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+            client = AIClient("http://ai.test", TOKEN, client=http)
+            result = await client.call(
+                "search.library_retrieve",
+                {"scope": "shared", "documents": documents, "query": "vacation"},
+            )
+        assert result["hits"]
+        for hit in result["hits"]:
+            assert hit["title"] == title
+            assert hit["text"].strip()
+            assert hit["text"] == text[hit["startOffset"] : hit["endOffset"]]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "stream"])
+def test_slow_and_queued_retrieval_leaves_other_rpc_slots_available(tmp_path, stream):
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        class BlockingRetrieval:
+            calls = 0
+
+            async def retrieve(self, scope, documents, query, limit):
+                self.calls += 1
+                started.set()
+                await release.wait()
+                return {"hits": []}
+
+        engine = BlockingRetrieval()
+        app = create_app(settings(tmp_path, LUNAR_AI_CONCURRENCY="1"))
+        app.state.context.data_bank_retrieval = engine
+        payload = {"scope": "shared", "documents": DOCUMENTS, "query": "vacation"}
+        operation = "search.library_retrieve"
+
+        async def retrieve(client):
+            if stream:
+                return [frame async for frame in client.stream(operation, payload)]
+            return await client.call(operation, payload)
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+            client = AIClient("http://ai.test", TOKEN, client=http)
+            jobs = [asyncio.create_task(retrieve(client))]
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                jobs.append(asyncio.create_task(retrieve(client)))
+                identity = await asyncio.wait_for(client.identity("studio"), 2)
+                assert identity["role"] == "studio"
+                assert engine.calls == 1
+                assert all(not job.done() for job in jobs)
+            finally:
+                release.set()
+                await asyncio.gather(*jobs)
+        assert engine.calls == 2
+
+    asyncio.run(scenario())
+
+
 def test_invalid_retrieval_payload_is_rejected_before_streaming(tmp_path):
     async def scenario():
         app = create_app(settings(tmp_path))
@@ -164,5 +239,49 @@ def test_invalid_retrieval_payload_is_rejected_before_streaming(tmp_path):
             )
         assert response.status_code == 422
         assert response.headers["content-type"] == "application/json"
+        assert response.json()["error"]["code"] == "invalid-library-retrieval"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("overflow", ["documents", "text", "block"])
+def test_snapshot_capacity_has_its_own_actionable_rpc_error(tmp_path, monkeypatch, overflow):
+    if overflow == "documents":
+        documents = [
+            {**DOCUMENTS[0], "itemId": str(index)}
+            for index in range(library_retrieval.MAX_DOCUMENTS + 1)
+        ]
+    elif overflow == "text":
+        documents = DOCUMENTS
+        monkeypatch.setattr(
+            library_retrieval, "MAX_TEXT", len(documents[0]["blocks"][0]["text"]) - 1
+        )
+    else:
+        text = "x" * (library_retrieval.MAX_BLOCK_TEXT + 1)
+        documents = [
+            {
+                **DOCUMENTS[0],
+                "blocks": [{"id": "oversized", "text": text}],
+            }
+        ]
+
+    async def scenario():
+        app = create_app(settings(tmp_path))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://ai.test"
+        ) as http:
+            response = await http.post(
+                "/internal/execute",
+                headers={"X-Lunar-AI-Token": TOKEN},
+                json={
+                    "operation": "search.library_retrieve",
+                    "payload": {"scope": "shared", "query": "question", "documents": documents},
+                    "stream": True,
+                },
+            )
+        assert response.status_code == 413
+        error = response.json()["error"]
+        assert error["code"] == "library-snapshot-too-large"
+        assert "请指定资料 ID 或完整名称" in error["message"]
 
     asyncio.run(scenario())

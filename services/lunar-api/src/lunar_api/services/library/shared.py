@@ -66,9 +66,9 @@ class SharedLibraryCatalog:
         self._require_open()
         return self.contract_index.search_related(term)
 
-    def retrieval_snapshot(self, question: str = "") -> dict:
+    def retrieval_snapshot(self, question: str = "", *, search_terms=()) -> dict:
         self._require_open()
-        return self.contract_index.snapshot(question)
+        return self.contract_index.snapshot(question, search_terms=search_terms)
 
     def validate_retrieval_snapshot(self, documents) -> None:
         self._require_open()
@@ -98,6 +98,7 @@ class SharedLibraryCatalog:
                     "SELECT to_regclass(?)", (prefix + "_documents.files",)
                 ).fetchone()[0]
             if exists is None:
+                self.ids.rekey_html_aliases(owner["id"], {})
                 continue
             owned = prefix != self.database.schema_prefix
             database = (
@@ -106,9 +107,30 @@ class SharedLibraryCatalog:
             try:
                 database.validate_file_root(scoped.paths["documents"])
                 apply_migrations(database, "documents")
+                documents = Store(scoped.paths["documents"], database=database, initialize=False)
+                self._migrate_file_links(owner["id"], documents)
             finally:
                 if owned:
                     database.close()
+
+    def _migrate_file_links(self, owner_id, documents):
+        published = self.ids.unmigrated_file_ids(owner_id)
+        if published is None:
+            return
+        if not published:
+            self.ids.rekey_html_aliases(owner_id, {})
+            return
+        aliases = documents.legacy_html_aliases()
+        unmapped = published - aliases.keys()
+        if unmapped:
+            for file in documents.list_files():
+                file_id = file["id"]
+                if file["file_type"] == "text/html" and file_id in unmapped:
+                    if document := documents.ensure_legacy_html_document(file_id):
+                        aliases[file_id] = document["id"]
+        self.ids.rekey_html_aliases(
+            owner_id, {key: aliases[key] for key in published & aliases.keys()}
+        )
 
     def _owners(self, identifier=None):
         with self._lock:
@@ -216,6 +238,20 @@ class SharedLibraryCatalog:
             raise _not_found()
         return library
 
+    def resolve_identity(self, identifier):
+        target = self.ids.resolve(identifier)
+        if target is None:
+            return None
+        owner_id, local_id = target
+        if local_id.startswith(("file:", "review:")):
+            try:
+                local_id = self._owner_library(owner_id).canonical_identifier(local_id)
+            except ServiceError as exc:
+                if exc.status != 404:
+                    raise
+                return None
+        return owner_id, local_id
+
     def close(self):
         with self._lock:
             if self._closed:
@@ -250,7 +286,6 @@ class SharedLibraryView:
         local_ids = defaultdict(set)
         for owner_id, item in entries:
             local_ids[owner_id].add(item["id"])
-            local_ids[owner_id].update(file["id"] for file in item.get("files", []))
         identifiers = {
             owner_id: self.catalog.ids.ids_for(owner_id, ids) for owner_id, ids in local_ids.items()
         }
@@ -263,36 +298,21 @@ class SharedLibraryView:
         result = {
             key: value
             for key, value in item.items()
-            if key not in {"source", "sourceId", "reviewCaseId", "files"}
+            if key not in {"source", "sourceId", "htmlDocumentId", "htmlFileId"}
         }
         local_id = item["id"]
         own = owner_id == self.owner_id
         manage = self._manage(owner_id)
-        is_file = local_id.startswith("file:")
-        linked_file = is_file and bool(item.get("reviewCaseId"))
-        editable_html = item["fileType"] in ("text/html", "application/vnd.lunar.review")
-        can_edit = editable_html and can_edit_documents(self.user)
+        html_document = local_id.startswith("html:")
         result.update(
             id=identifiers[local_id],
-            canRename=manage and not linked_file,
+            canRename=manage,
             canDelete=bool(item["canDelete"]) and manage,
-            canDeleteReview=manage and local_id.startswith("review:"),
-            canEdit=can_edit,
-            canOpenPrivateWorkspace=own and editable_html,
-            requiresReview=can_edit and is_file,
+            canEdit=html_document and can_edit_documents(self.user),
+            canOpenPrivateWorkspace=own and html_document,
         )
         if item["source"] == "reference":
             result["sourceId"] = item["sourceId"]
-        if "files" in item:
-            result["files"] = [
-                {
-                    "id": identifiers[file["id"]],
-                    "filename": file["filename"],
-                    "fileType": file["fileType"],
-                    "size": file["size"],
-                }
-                for file in item["files"]
-            ]
         return result
 
     def _route(self, identifier):
@@ -342,8 +362,8 @@ class SharedLibraryView:
         owner_id, local_id, library = self._route(identifier)
         detail = library.detail(local_id)
         item = self._publish(owner_id, detail["item"])
-        if item["canOpenPrivateWorkspace"] and (case_id := detail["item"].get("reviewCaseId")):
-            item["reviewCaseId"] = case_id
+        if item["canOpenPrivateWorkspace"]:
+            item["htmlDocumentId"] = detail["item"]["htmlDocumentId"]
         return {**detail, "item": item}
 
     def _html_editor(self, identifier):
@@ -352,16 +372,9 @@ class SharedLibraryView:
             raise ServiceError(403, "您的账号暂无文档修改权限。")
         return owner_id, local_id, library
 
-    def open_html_review(self, identifier):
-        owner_id, local_id, library = self._html_editor(identifier)
-        result = library.open_html_review(local_id)
-        self.catalog.invalidate(owner_id)
-        local_review_id = result["itemId"]
-        return {"itemId": self.catalog.ids.ids_for(owner_id, [local_review_id])[local_review_id]}
-
-    def review_edit_watch(self, identifier):
+    def html_edit_watch(self, identifier):
         _, local_id, library = self._route(identifier)
-        return library.review_edit_watch(local_id)
+        return library.html_edit_watch(local_id)
 
     def edit_lease(self, identifier, *, actor, lease_id, acquire, renew_only=False):
         resolver = self._html_editor if acquire else self._route
@@ -374,11 +387,9 @@ class SharedLibraryView:
         _, local_id, library = self._route(identifier)
         library.release_edit_lease(local_id, actor=self.user, lease_id=lease_id)
 
-    def update_review_html(
-        self, identifier, html, *, expected_version, lease_id=None, actor_id=None
-    ):
+    def update_html(self, identifier, html, *, expected_version, lease_id=None, actor_id=None):
         owner_id, local_id, library = self._html_editor(identifier)
-        result = library.update_review_html(
+        result = library.update_html(
             local_id,
             html,
             expected_version=expected_version,
@@ -395,10 +406,12 @@ class SharedLibraryView:
         item, content = library.resolve(local_id, for_download=for_download)
         return self._publish(owner_id, item), content
 
-    def _writable(self, identifier):
+    def _writable(self, identifier, *, require_content=True):
         owner_id, local_id, library = self._route(identifier)
-        library.detail(local_id)
-        if not self._manage(owner_id):
+        can_manage = self._manage(owner_id)
+        if require_content or not can_manage:
+            library.detail(local_id)
+        if not can_manage:
             raise ServiceError(403, "仅资料所有者或管理员可以管理此资料。")
         return owner_id, local_id, library
 
@@ -410,15 +423,8 @@ class SharedLibraryView:
         return item
 
     def delete(self, identifier):
-        owner_id, local_id, library = self._writable(identifier)
+        owner_id, local_id, library = self._writable(identifier, require_content=False)
         library.delete(local_id)
-        self.catalog.invalidate(owner_id)
-
-    def delete_review(self, identifier):
-        owner_id, local_id, library = self._writable(identifier)
-        if not local_id.startswith("review:"):
-            raise _not_found()
-        library.delete_review(local_id.split(":", 1)[1])
         self.catalog.invalidate(owner_id)
 
     def upload(self, uploads, document_type, *, uploader=None):

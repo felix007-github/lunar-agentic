@@ -27,7 +27,7 @@ export function documentEditLeaseUrl(id: string, shared: boolean) {
   const identifier = encodeURIComponent(id);
   return shared
     ? `${API_BASE_URL}/library/items/${identifier}/edit-lease`
-    : `${baseURL}/review-cases/${identifier}/edit-lease`;
+    : `${baseURL}/html-documents/${identifier}/edit-lease`;
 }
 
 export async function checkDocumentEditLease(

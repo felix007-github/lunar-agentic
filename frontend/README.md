@@ -17,18 +17,18 @@ pnpm --dir frontend dev
 | 路由 | 模块 | 用途 |
 | --- | --- | --- |
 | `/login` | Auth | 登录与自行注册，`mode=register` 切换注册表单 |
-| `/files-center` | Studio | 文件与审阅案例 |
+| `/files-center` | Studio | Data Bank 资料列表 |
 | `/human-loop/:id` | Studio | 编辑器、审阅与 AI 助手 |
 | `/assistant` | Assistant | Data Bank 检索与原文问答、HTML 附件预览和问答 |
 | `/users` | Auth | 浏览用户列表及管理员账号操作 |
 
 登录确认后，根路由进入 `/files-center`。业务页面均经过 `RequireAuth`，未登录会转到 `/login`；登录后可返回经过同源路径校验的原页面。Data Bank、Assistant 和 Users 共用 `App` 的侧栏布局，Human Loop 使用并列的全屏布局。未知路径返回资料库。DEX 位于独立实验项目。
 
-Data Bank 对所有登录用户共享展示 Documents 文件和既有非演示检索快照，支持单文件入库、已有文档同步、人工审核和下载。新增上传保存在上传者工作区，既有文件和元数据留在原处，预览显示正文与来源信息。会话 HTML 附件保存在私有对话中。资料所有者和管理员可通过同一个 Human Loop 编辑和保存独立 HTML 与配对文档中的 HTML，其他用户可只读查看。资料所有者的聊天为私有，删除审阅案例后保留资料文件。规则见[资料库说明](../docs/DATA_BANK.md)。
+Data Bank 对所有登录用户共享展示 Documents 文件和既有非演示检索快照，支持单文件入库、已有文档同步、人工审核和下载。新增上传保存在上传者工作区。PDF 可通过自己的资料行打开和下载。HTML 在 Human Loop 中使用同一个资料 ID 打开和编辑，编辑锁和保存版本归属该资料。资料所有者可查看自己的历史聊天。文本预览显示正文与来源信息，会话 HTML 附件保存在私有对话中。规则见[资料库说明](../docs/DATA_BANK.md)。
 
-Data Bank 上传前需选择文档类型：法律法规、判例文书、合同协议、研究报告、业务文档或其他，同批及配对文件共用所选类型。列表将 File Type（文件格式）、Document Type（文档类型）和 Uploader（上传者）分列，上传者由后端认证会话确定。历史资料分别显示“原始文档”和“未分类”，前端不以当前登录用户或文件名补填历史信息。上传请求发送必填 `document_type`，条目读取 `documentType` 和 `uploaderName`，枚举约定见[资料库说明](../docs/DATA_BANK.md#上传与导入)。
+Data Bank 上传前需选择文档类型，同批文件共用所选类型。可选法律法规、判例文书、合同协议、研究报告、业务文档和其他。列表将 File Type（文件格式）、Document Type（文档类型）和 Uploader（上传者）分列，上传者由后端认证会话确定。历史资料分别显示“原始文档”和“未分类”。上传请求发送必填 `document_type`，条目读取 `documentType` 和 `uploaderName`，枚举约定见[资料库说明](../docs/DATA_BANK.md#上传与导入)。
 
-列表的「更多操作」菜单按 `canRename`、`canDelete`、`canDeleteReview` 展示重命名和删除，仅归属用户或当前管理员可管理，原业务引用保护继续生效。重命名保留原内容、格式、类型与上传者；刷新、名称筛选及下载使用新名称，重复上传或导入不会覆盖用户命名。「资料名称」「文档类型」「入库来源」组合筛选、计数和分页在聚合所有资料后统一计算。共享 ID 作为完整字符串使用，不自行解析为私有接口的资源 ID。名称与授权约定见[资料重命名](../docs/DATA_BANK.md#资料重命名)。
+列表的「更多操作」菜单按 `canRename` 和 `canDelete` 展示重命名和删除，仅归属用户或当前管理员可管理。PDF 按资料 ID 删除。删除 HTML 时，该资料的编辑状态和聊天一并删除。重命名保留原内容、格式、类型与上传者；刷新、名称筛选及下载使用新名称，重复上传或导入不会覆盖用户命名。「资料名称」「文档类型」「入库来源」组合筛选、计数和分页在聚合所有资料后统一计算。共享 ID 作为完整字符串使用，不自行解析为私有接口的资源 ID。名称与授权约定见[资料重命名](../docs/DATA_BANK.md#资料重命名)。
 
 Lunar API 在默认 8000 端口承载权限、资料、编辑器与会话附件。Assistant 在 Lunar API 中检索用户有权读取的 Data Bank 资料，原文问答使用授权资料或附件的正文快照。Lunar AI 默认使用 8100 端口承载模型能力。浏览器通过统一的 `/api` 入口访问 Lunar API，生产部署需要配置该入口与 SPA 页面回退。启动方式见[服务说明](../docs/development/services.md)。
 
@@ -104,11 +104,11 @@ pnpm test:browser --list
 
 所有入口都可加 `--list` 预览选中的命令。单测模块为 `studio`、`search`，浏览器模块为 `studio`、`search`、`citations`、`navigation`，也可使用列表中的单个用例名称。编辑器参数直接传给 Jest，例如 `pnpm test editor --runTestsByPath src/editor/__tests__/ai/protocol.spec.ts`。
 
-集合统一在 [scripts/test.mjs](scripts/test.mjs) 管理。应用单测自动发现 `tests/` 根目录与 `tests/search/` 中的 `.test.mjs`；应用单测文件串行执行，避免同时初始化多个 Vite 实例，搜索单测保留共享进程策略。编辑器 Jest 初始化位于 `tests/editor-setup.cjs`。浏览器脚本位于 `tests/browser/`，搜索浏览器测试自动发现其 `search/` 子目录中的 `.browser.mjs`，共享辅助文件位于 `tests/browser/fixtures/`。浏览器测试顺序执行，任一组失败即停止并返回失败状态。Vite 开发插件单独位于 `config/vite-plugins.ts`，由 `vite.config.ts` 引入。
+集合统一在 [scripts/test.mjs](scripts/test.mjs) 管理。应用单测自动发现 `tests/` 根目录与 `tests/search/` 中的 `.test.mjs`；应用单测文件串行执行，避免同时初始化多个 Vite 实例，搜索单测保留共享进程策略。编辑器 Jest 初始化位于 `tests/editor-setup.cjs`。浏览器脚本位于 `tests/browser/`，搜索浏览器测试自动发现其 `search/` 子目录中的 `.browser.mjs`，共享辅助文件位于 `tests/browser/fixtures/`。浏览器测试顺序执行，任一组失败即停止并返回失败状态。开发服务器的就绪探针插件定义在 [Vite 配置](vite.config.ts)中。
 
 `pnpm test:browser studio` 运行表格、AI 编辑、SSE、节点定位和任务状态回归。`studio-tables` 验证单元格空白处点击与完整表格。`studio-runs` 覆盖 RunStore、文档聊天存储和人工接受／拒绝。`app-navigation` 覆盖公共侧栏、移动端菜单、Escape 焦点返回及站内导航。
 
-`pnpm test:browser data-bank` 验证资料来源列表、安全预览、实际下载、独立上传、手动同步提示及资料和审阅案例的分别删除；它也属于 `navigation` 浏览器集合，使用受控账号和资料，不访问真实工作区。
+`pnpm test:browser data-bank` 验证资料来源列表、安全预览、实际下载、独立上传、手动同步提示及资料删除；它也属于 `navigation` 浏览器集合，使用受控账号和资料，不访问真实工作区。
 
 `pnpm test:unit studio` 同时包含登录 Provider、请求取消、迟到响应、账号缓存及文件列表归属回归。`pnpm test:browser citations` 使用真实 Cookie 验证 HTML 附件上传、预览、重启后追问、私有文件导出及跨用户资源隔离。
 

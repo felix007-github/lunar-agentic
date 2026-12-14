@@ -73,7 +73,7 @@ repos:
     name: platform launcher · tests
     entry: uv run --locked python -m unittest discover -s scripts/tests -q
     language: system
-    files: ^scripts/(?:(?:dev|postgres|sync_public_contracts|evaluate_rag)\.py|tests/)
+    files: ^scripts/(?:(?:clean|dev|postgres|sync_public_contracts|evaluate_rag)\.py|tests/)
     pass_filenames: false
   - id: data-bank-rag-evaluation
     name: data bank - offline retrieval evaluation

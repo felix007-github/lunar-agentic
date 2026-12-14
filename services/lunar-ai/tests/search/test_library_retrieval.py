@@ -203,6 +203,44 @@ def test_concurrent_eviction_waits_for_inflight_snapshot_search():
     asyncio.run(scenario())
 
 
+def test_cached_snapshot_allows_concurrent_vector_searches():
+    async def scenario():
+        searching, concurrent, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        class BlockingSearch(Vectors):
+            active = 0
+            block = False
+
+            async def search(self, storage_id, value, limit):
+                if self.block:
+                    self.active += 1
+                    searching.set()
+                    if self.active == 2:
+                        concurrent.set()
+                    try:
+                        await release.wait()
+                    finally:
+                        self.active -= 1
+                return await super().search(storage_id, value, limit)
+
+        vectors = BlockingSearch()
+        engine = DataBankRetrieval(Embeddings(), vectors)
+        initial = await engine.retrieve("shared", [document()], "vacation")
+        vectors.block = True
+        jobs = [asyncio.create_task(engine.retrieve("shared", [document()], "vacation"))]
+        try:
+            await asyncio.wait_for(searching.wait(), 2)
+            jobs.append(asyncio.create_task(engine.retrieve("shared", [document()], "vacation")))
+            await asyncio.wait_for(concurrent.wait(), 2)
+        finally:
+            release.set()
+            results = await asyncio.gather(*jobs)
+        assert results == [initial, initial]
+        assert vectors.stages == [initial["indexId"]]
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("mutation", ["duplicate-document", "duplicate-block", "unknown-field"])
 def test_invalid_snapshot_is_rejected_before_embedding(mutation):
     async def scenario():

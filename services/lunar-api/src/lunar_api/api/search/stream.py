@@ -47,7 +47,14 @@ async def chat_response(
                     attachment_id=attachment_id,
                     clarification_request_id=clarification_request_id,
                 )
-                await emit("done", result)
+                await emit(
+                    "done",
+                    {
+                        "conversationId": chat_id,
+                        "requestId": request_id,
+                        "cached": result["cached"],
+                    },
+                )
             except ServiceError as error:
                 if asyncio.current_task().cancelling():
                     raise asyncio.CancelledError() from error

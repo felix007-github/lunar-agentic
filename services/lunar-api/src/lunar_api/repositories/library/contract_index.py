@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import threading
+import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
@@ -31,6 +32,11 @@ ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS modified_at TEXT NOT NU
 """
 _MAX_CANDIDATES = 8
 _MAX_RELATED = 40
+_MAX_QA_CANDIDATES = 24
+_MAX_QA_BYTES = 8 * 1024 * 1024
+_MAX_QA_TERMS = 48
+_MAX_QA_RECOVERY_CANDIDATES = 3
+_MAX_QA_RECOVERY_BYTES = 2 * 1024 * 1024
 _INDEX_VERSION = "ascii-v2:"
 _PUBLIC_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _LABELED_ID = re.compile(
@@ -42,14 +48,38 @@ _TITLE_LABEL = re.compile(
     r"(?:合同名称|资料名称|文档名称|合同标题|资料标题|标题)\s*(?:[:：]|[为是](?!什么|哪|否|何))|名为"
 )
 _QUOTE = re.compile(r'[“"「]([^”"」\n]+)[”"」]')
+_FILE_TITLE_SUFFIXES = (".html", ".htm", ".pdf")
+_HAN = r"\u3400-\u9fff\U00020000-\U000323af"
+_QUERY_WORDS = re.compile(rf"[{_HAN}]+|[a-z0-9]+")
+_QUERY_FILLER = re.compile(
+    r"综合资料库|从资料库|资料库|请问|请帮我|帮我|告诉我|有哪些|哪些|"
+    r"是什么|什么|需要|怎么|如何|有关|相关|关于|以及|是否|\bdata bank\b"
+)
+_QUERY_STOP_WORDS = frozenset(
+    "an and are at by can do does for from how in is of on or the to what when which with".split()
+)
+_PAYMENT_SPOKEN = re.compile(
+    r"打钱|打款|给钱|付钱|(?:把钱|把款)(?:打给|转给)|"
+    r"(?:钱|款)\s*(?:要|该|得)?\s*"
+    r"(?:分(?:几|多少|[一二三四五六七八九十两0-9]+)(?:次|笔|期)|怎么|何时|啥时候|什么时候)\s*"
+    r"(?:打款|转账|[打付转](?=$|[，。！？?!、；;\s呢吗呀吧]))"
+)
+_DELIVERY_SPOKEN = re.compile(r"交活|(?:干|做)完活|活(?:干|做)完|完工以后")
+_PAYMENT_EVIDENCE = ("付款", "支付", "尾款", "预付款", "分期结算")
+_DELIVERY_EVIDENCE = ("交付", "验收")
 
 
 def _normalized(value: str) -> str:
     return normalize_company(value)
 
 
-def _title_key(value: str) -> str:
-    return re.sub(r"\.(?:html?|pdf)$", "", _normalized(value))
+def _title_stem(name: str) -> str:
+    return name.rsplit(".", 1)[0] if name.endswith(_FILE_TITLE_SUFFIXES) else name
+
+
+def _title_keys(value: str) -> tuple[str, str]:
+    name = _normalized(value)
+    return name, _title_stem(name)
 
 
 def _search_key(value: str) -> str:
@@ -59,9 +89,61 @@ def _search_key(value: str) -> str:
     return "".join(f"u{ord(character):x}" for character in value) + "u"
 
 
+def _question_terms(question: str, search_terms=()) -> dict[str, int]:
+    """Keep short Chinese phrases as well as individual English terms."""
+    text = unicodedata.normalize("NFKC", question[:640]).casefold()
+    weights: dict[str, int] = {}
+    for word in _QUERY_WORDS.findall(_QUERY_FILLER.sub(" ", text)):
+        if len(word) < 2 or word in _QUERY_STOP_WORDS:
+            continue
+        if word.isascii():
+            weights[word] = 4
+            continue
+        if len(word) <= 10:
+            weights[word] = max(weights.get(word, 0), min(8, len(word)))
+        for length in (2, 3):
+            for start in range(len(word) - length + 1):
+                term = word[start : start + length]
+                weights[term] = max(weights.get(term, 0), length)
+    additions = dict.fromkeys(filter(None, map(_normalized, search_terms)), 6)
+    primary = dict(
+        sorted(weights.items(), key=lambda item: -item[1])[: _MAX_QA_TERMS - len(additions)]
+    )
+    primary.update(additions)
+    return primary
+
+
+def _colloquial_recovery(question: str) -> tuple[dict[str, int], tuple[str, ...]]:
+    """Use explicit colloquial cues to look for a small set of formal terms."""
+    text = unicodedata.normalize("NFKC", question[:640])
+    delivery = bool(_DELIVERY_SPOKEN.search(text))
+    if _PAYMENT_SPOKEN.search(text):
+        terms = dict.fromkeys(_PAYMENT_EVIDENCE, 6)
+        terms.update(dict.fromkeys(("分期", "结算"), 2))
+        if delivery:
+            terms.update(dict.fromkeys(_DELIVERY_EVIDENCE, 3))
+        return terms, _PAYMENT_EVIDENCE
+    if delivery:
+        return dict.fromkeys(_DELIVERY_EVIDENCE, 6), _DELIVERY_EVIDENCE
+    return {}, ()
+
+
+def _take_qa_rows(rows, limit: int, byte_budget: int) -> dict[tuple[str, str], int]:
+    selected = {}
+    for owner, item, size in rows:
+        if (owner, item) in selected or size > byte_budget:
+            continue
+        selected[owner, item] = size
+        byte_budget -= size
+        if len(selected) == limit:
+            break
+    return selected
+
+
 def _html_revision(item: dict) -> str | None:
-    files = item.get("files", (item,))
-    return next((file["sourceId"] for file in files if file["fileType"] == "text/html"), None)
+    if item["fileType"] == "text/html":
+        return item.get("htmlFileId") or item["sourceId"]
+    return None
 
 
 @dataclass(frozen=True)
@@ -84,7 +166,6 @@ class _Source:
     @property
     def metadata(self):
         names = [self.item["title"], self.item["filename"]]
-        names.extend(file["filename"] for file in self.item.get("files", ()))
         return (
             _search_key("\n".join(_normalized(name) for name in names)),
             self.is_contract,
@@ -172,18 +253,18 @@ class ContractIndex:
             for identifier in identifiers:
                 if re.fullmatch(r"[0-9a-f]{12}", identifier) is None:
                     return "id", set()
-                target = self.catalog.ids.resolve(identifier)
+                target = self.catalog.resolve_identity(identifier)
                 if target not in sources:
                     return "id", set()
                 targets.add(target)
             return "id", targets
 
         keys = {
-            key: {_title_key(source.item["title"]), _title_key(source.item["filename"])}
+            key: set(_title_keys(source.item["title"]) + _title_keys(source.item["filename"]))
             for key, source in sources.items()
         }
         known_titles = set().union(*keys.values()) if keys else set()
-        titles = {_title_key(title) for title in _QUOTED_TITLE.findall(question)}
+        titles = {_normalized(title) for title in _QUOTED_TITLE.findall(question)}
         marked = _TITLE_LABEL.search(question)
         if marked:
             quoted = _QUOTE.search(question, marked.end())
@@ -193,25 +274,35 @@ class ContractIndex:
                 ):
                     marked = None
                 else:
-                    titles.add(_title_key(quoted.group(1)))
+                    titles.add(_normalized(quoted.group(1)))
         titles.update(
             title
             for match in _QUOTE.finditer(question)
-            if (title := _title_key(match.group(1))) in known_titles
+            if (title := _normalized(match.group(1))) in known_titles
+            or _title_stem(title) in known_titles
         )
         if titles:
             if not titles <= known_titles:
                 return "title", set()
             return "title", {key for key, names in keys.items() if names & titles}
         normalized_question = _normalized(question)
-        mentioned = {name for name in known_titles if len(name) > 4 and name in normalized_question}
+        # Keep the requested format even when only another format shares the stem.
+        candidate_titles = known_titles | {
+            name + suffix
+            for name in known_titles
+            if name and _title_stem(name) == name
+            for suffix in _FILE_TITLE_SUFFIXES
+        }
+        mentioned = {
+            name for name in candidate_titles if len(name) > 4 and name in normalized_question
+        }
         longest = {
             name
             for name in mentioned
             if not any(name != other and name in other for other in mentioned)
         }
         matched = {key for key, names in keys.items() if names & longest}
-        if matched:
+        if longest:
             return "title", matched
         # Quotes around a clause/company do not select a document. A marked
         # but unknown title does: never substitute an unrelated contract.
@@ -423,8 +514,78 @@ class ContractIndex:
         total = rows[0][3] - (len(rows) - len(items)) if rows else 0
         return {"items": items, "total": total}
 
-    def snapshot(self, question: str = "") -> dict:
-        """Read all current, shared library text without the legacy hit limits.
+    def _rank_qa_rows(self, db, terms, limit, *, required=()):
+        if not terms:
+            return []
+        patterns = [f"%{_search_key(term)}%" for term in terms]
+        eligible = [f"%{_search_key(term)}%" for term in required] if required else patterns
+        # The encoded empty body is "u". Keep title-only matches behind readable evidence.
+        return db.execute(
+            """
+            WITH ranked AS MATERIALIZED (
+                SELECT owner_id, local_id, modified_at, body <> 'u' AS readable,
+                       (SELECT sum(term.weight * (
+                            CASE WHEN names LIKE term.pattern THEN 2 ELSE 0 END +
+                            CASE WHEN body LIKE term.pattern THEN 1 ELSE 0 END))
+                        FROM unnest(?::text[], ?::int[]) AS term(pattern, weight)) AS score
+                FROM data_bank_contracts
+                WHERE body LIKE ANY(?::text[]) OR (?::boolean AND names LIKE ANY(?::text[]))
+                ORDER BY readable DESC, score DESC, modified_at DESC, owner_id, local_id
+                LIMIT ?
+            )
+            SELECT ranked.owner_id, ranked.local_id, octet_length(indexed.blocks::text)
+            FROM ranked JOIN data_bank_contracts AS indexed USING (owner_id, local_id)
+            ORDER BY ranked.readable DESC, ranked.score DESC, ranked.modified_at DESC,
+                     ranked.owner_id, ranked.local_id
+            """,
+            (patterns, list(terms.values()), eligible, not required, eligible, limit),
+        ).fetchall()
+
+    def _qa_candidates(self, db, question, search_terms, recovery):
+        primary = self._rank_qa_rows(
+            db, _question_terms(question, search_terms), _MAX_QA_CANDIDATES * 2
+        )
+        selected = _take_qa_rows(primary, _MAX_QA_CANDIDATES, _MAX_QA_BYTES)
+        recovery_terms, required = recovery
+        if not recovery_terms:
+            return list(selected)
+
+        # Read only qualifying metadata in the second pass. Reserve a few slots
+        # for new evidence, then fill the rest from the original ranked list.
+        limit = min(_MAX_QA_RECOVERY_CANDIDATES, _MAX_QA_CANDIDATES)
+        recovered = self._rank_qa_rows(db, recovery_terms, limit * 2, required=required)
+        supplemental = _take_qa_rows(
+            (row for row in recovered if row[:2] not in selected),
+            limit,
+            min(_MAX_QA_RECOVERY_BYTES, _MAX_QA_BYTES),
+        )
+        if not supplemental:
+            return list(selected)
+        merged = [(owner, item, size) for (owner, item), size in supplemental.items()]
+        merged.extend(primary)
+        return list(_take_qa_rows(merged, _MAX_QA_CANDIDATES, _MAX_QA_BYTES))
+
+    def _snapshot_rows(self, db, keys):
+        if keys is None:
+            return db.execute(
+                "SELECT owner_id,local_id,revision,blocks FROM data_bank_contracts "
+                "ORDER BY owner_id,local_id"
+            ).fetchall()
+        if not keys:
+            return []
+        owners, items = map(list, zip(*keys, strict=True))
+        return db.execute(
+            """
+            SELECT indexed.owner_id, indexed.local_id, indexed.revision, indexed.blocks
+            FROM unnest(?::text[], ?::text[]) WITH ORDINALITY AS selected(owner_id, local_id, rank)
+            JOIN data_bank_contracts AS indexed USING (owner_id, local_id)
+            ORDER BY selected.rank
+            """,
+            (owners, items),
+        ).fetchall()
+
+    def snapshot(self, question: str = "", *, search_terms=()) -> dict:
+        """Read authorized text for exact selections or ranked query candidates.
 
         Only library-pinned resources enter this snapshot. Private conversation
         attachments and editor history are never candidates for this snapshot.
@@ -433,16 +594,17 @@ class ContractIndex:
         with self._transaction() as db:
             sources = self._sources()
             selection = self._selected_sources(question, sources)
+            prefiltered = selection is None and bool(question.strip())
+            recovery = _colloquial_recovery(question) if prefiltered else ({}, ())
             self._refresh(db, sources, include_related=True)
-            rows = db.execute(
-                "SELECT owner_id,local_id,revision,blocks FROM data_bank_contracts "
-                "ORDER BY owner_id,local_id"
-            ).fetchall()
-        selected = selection[1] if selection is not None else None
+            keys = sorted(selection[1]) if selection is not None else None
+            if prefiltered:
+                keys = self._qa_candidates(db, question, search_terms, recovery)
+            rows = self._snapshot_rows(db, keys)
         documents, unreadable = [], []
         for owner_id, local_id, revision, blocks in rows:
             key = owner_id, local_id
-            if key not in sources or (selected is not None and key not in selected):
+            if key not in sources:
                 continue
             source = sources[key]
             library = self.catalog._library_for(source.owner)
@@ -467,11 +629,20 @@ class ContractIndex:
                 documents.append({**metadata, "blocks": blocks})
             else:
                 unreadable.append({**metadata, "fileType": current["fileType"]})
+        scope = self._scope()
+        if keys is not None:
+            # Keep different shortlists in separate bounded AI cache slots.
+            # Repeated questions over the same set reuse the corpus; revision
+            # changes are still part of the AI's snapshot identity.
+            candidate_ids = sorted(document["itemId"] for document in documents)
+            scope = hashlib.sha256(json.dumps([scope, candidate_ids]).encode()).hexdigest()
         return {
-            "scope": self._scope(),
+            "scope": scope,
             "documents": documents,
             "unreadable": unreadable,
             "selection": selection[0] if selection is not None else None,
+            "prefiltered": prefiltered,
+            "recovery_terms": list(recovery[0]),
         }
 
     def _scope(self):
@@ -487,19 +658,17 @@ class ContractIndex:
         library = self.catalog._library_for(source.owner)
         if library is None:
             return False
-        files = source.item.get("files", (source.item,))
-        for file in files:
-            try:
-                if library.documents.get_library_file(file["sourceId"])["retained"]:
-                    return True
-            except FileNotFoundInStore:
-                continue
-        return False
+        try:
+            return library.documents.get_library_file(source.html_id or source.item["sourceId"])[
+                "retained"
+            ]
+        except FileNotFoundInStore:
+            return False
 
     def validate_snapshot(self, documents) -> None:
         """Recheck the account registry and uncached current library metadata."""
         for document in documents:
-            key = self.catalog.ids.resolve(document["itemId"])
+            key = self.catalog.resolve_identity(document["itemId"])
             if key is None:
                 raise ServiceError(409, "引用资料已变化或删除，请重新提问。")
             owner_id, local_id = key

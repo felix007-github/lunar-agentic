@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export function mockedEditLease(request) {
   const pathname = new URL(request.url()).pathname;
-  const match = /^\/api\/(review-cases|library\/items)\/([^/]+)\/edit-lease(?:\/(release|events|hold))?$/.exec(pathname);
+  const match = /^\/api\/(html-documents|library\/items)\/([^/]+)\/edit-lease(?:\/(release|events|hold))?$/.exec(pathname);
   if (!match) return null;
 
   const [, resource, encodedId, action] = match;

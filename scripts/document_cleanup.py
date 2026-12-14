@@ -48,9 +48,13 @@ def _require_existing_postgres(database: PostgresDatabase, parser: argparse.Argu
     )
     try:
         with closing(database.existing_connection("documents")) as connection:
-            for table in ("files", "review_cases", "chat_messages"):
+            for table in ("files", "chat_messages"):
                 if not table_columns(connection, table):
                     parser.error(message)
+            if not table_columns(connection, "html_documents") and not table_columns(
+                connection, "review_cases"
+            ):
+                parser.error(message)
     except ValueError:
         parser.error(message)
 

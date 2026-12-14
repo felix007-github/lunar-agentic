@@ -15,7 +15,7 @@
 | `--api-port` | 8000 |
 | `--ai-port` | 8100 |
 
-启动器统一管理这些监听端口、公开地址与允许来源，优先于本次子进程中已有的端口设置。API 绑定 `127.0.0.1`，使用 `services/lunar-api/.venv` 和工作目录，通过 `python -B -m lunar_api --no-reload` 启动。修改后端代码后需重启开发启动器，前端保留 Vite HMR。各模块共享同一个 `/api` 入口。文件与案例使用 `/api/files`、`/api/review-cases`，文档 AI 使用 `/api/ai-editor`，Assistant 使用 `/api/legal`，HTML 附件使用 `/api/citations`。
+启动器统一管理这些监听端口、公开地址与允许来源，优先于本次子进程中已有的端口设置。API 绑定 `127.0.0.1`，使用 `services/lunar-api/.venv` 和工作目录，通过 `python -B -m lunar_api --no-reload` 启动。修改后端代码后需重启开发启动器，前端保留 Vite HMR。各模块共享同一个 `/api` 入口。文件与 HTML 资料使用 `/api/files`、`/api/html-documents`，文档 AI 使用 `/api/ai-editor`，Assistant 使用 `/api/legal`，HTML 附件使用 `/api/citations`。
 
 公开配置为 `LUNAR_API_PORT`／`PORT`、`LUNAR_FRONTEND_PORT`／`FRONTEND_PORT`、`LUNAR_AI_URL`。前端默认使用相对地址 `VITE_API_URL=/api`，由 Vite 转发到 API 端口。启动器同步原有 Core/AI endpoint 覆盖项以兼容现有前端配置，不输出环境变量表，也不合并或重写本地 `.env`；数据库检查复用 API 的配置解析，不回显连接信息。
 
@@ -78,12 +78,14 @@ Data Bank 检索回归使用 `uv run --locked scripts/evaluate_rag.py`，参数�
 ```powershell
 uv run lunar-clean                         # 预览 caches + build
 uv run lunar-clean --apply                 # 删除 caches + build
-uv run lunar-clean --deps --apply          # 加 node_modules 和 .venv
+uv run lunar-clean --caches --apply        # 只删除缓存
+uv run lunar-clean --build --apply         # 只删除构建产物
+uv run lunar-clean --deps --apply          # 只删除 node_modules 和 .venv
 uv run lunar-clean --all --apply           # deps + caches + build
 uv run lunar-clean --global --apply --yes  # 另清 pnpm store、uv cache 和浏览器下载
 ```
 
-删除依赖前先停止平台；脚本检测到 8000/8100/5100 有监听时会拒绝 `--deps`，`--force` 可跳过。等价的直接入口是 `uv run --no-sync scripts/clean.py`。
+删除依赖前先停止平台。脚本检测到 8000/8100/5100 有监听时会拒绝 `--deps`，可用 `--force` 覆盖。部分删除失败时会继续处理其他目标，最终返回非零退出码。等价的直接入口是 `uv run --no-sync scripts/clean.py`。
 
 ## 本地 Qdrant（无 Docker）
 

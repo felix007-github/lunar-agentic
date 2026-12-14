@@ -1,6 +1,4 @@
-import { WtIcon } from "@mache-hangar/components/react";
 import { CloseOutlined } from "@ant-design/icons";
-import { Tooltip } from "antd";
 import type { ReactNode } from "react";
 import { UiButton } from "../common/UiButton";
 import "./styles.scss";
@@ -9,7 +7,6 @@ type EditorHeaderProps = Readonly<{
   canSave: boolean;
   onClose: () => void;
   onSave: () => void;
-  pdfUrl?: string;
   saving: boolean;
   title: string;
   actions?: ReactNode;
@@ -21,7 +18,6 @@ export function EditorHeader({
   canSave,
   onClose,
   onSave,
-  pdfUrl,
   saving,
   title,
   actions,
@@ -46,29 +42,6 @@ export function EditorHeader({
           {editPresence}
           {saveStatus}
           <div className="document-page__header-actions">
-            {(!actions || pdfUrl) && (
-              <Tooltip
-                title="Open source PDF in a new tab"
-                placement="left"
-                trigger={["hover", "focus"]}
-                getPopupContainer={trigger => trigger.ownerDocument.body}
-              >
-                <span className="document-page__pdf-action">
-                  <UiButton
-                    disabled={!pdfUrl}
-                    aria-label="Open source PDF in a new tab"
-                    onPress={() => {
-                      if (pdfUrl) window.open(pdfUrl, "_blank", "noopener,noreferrer");
-                    }}
-                    plain
-                    size="medium"
-                    style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}
-                  >
-                    <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
-                  </UiButton>
-                </span>
-              </Tooltip>
-            )}
             {actions ?? (
               <UiButton
                 disabled={!canSave || saving}

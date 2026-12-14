@@ -26,7 +26,7 @@ const routes = [
   ['/files-center', '.files-center-container'], ['/assistant', '.assistant-page'], ['/users', '.user-management-page'],
 ];
 const navigationAccount = { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', documentPermission: 'edit', active: true, createdAt: '2026-12-10T00:00:00Z' } };
-const reviewCase = { review_case_id: 'navigation-case', pdf_file_id: 'navigation-pdf', html_file_id: 'navigation-html', pdf_filename: 'navigation.pdf', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
+const reviewCase = { review_case_id: 'navigation-case', html_file_id: 'navigation-html', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
 const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}${Array.from({ length: 50 }, (_, index) => `\n<p>Visible fixture passage ${index + 1}. Keyboard navigation must keep this document readable below its controls.</p>`).join('')}</body></html>`;
 Object.assign(reviewCase, { html: sourceHtml, html_version: '0'.repeat(32) });
 let browser, page;
@@ -64,7 +64,7 @@ try {
         ['/api/auth/status', { setupRequired: false, registrationEnabled: true }],
         ['/api/auth/users', { items: [] }],
         ['/api/library', { items: [], total: 0, page: 1, size: 10, counts: { file: 0, reference: 0 } }],
-        ['/api/review-cases/navigation-case', reviewCase],
+        ['/api/html-documents/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
         ['/api/legal/state', { configured: false, conversations: [] }],
         ['/api/legal/ai-status', { status: 'unconfigured' }],
@@ -290,7 +290,7 @@ try {
       const assistant = assistantHeader.closest('.assistant-panel');
       const assistantBounds = assistant.getBoundingClientRect();
       const assistantTop = assistantBounds.top;
-      const pdf = controls.querySelector('[aria-label="Open source PDF in a new tab"]');
+      const pdfAction = controls.querySelector('[aria-label*="PDF"]');
       const save = [...controls.querySelectorAll('wt-button')].find(button => button.textContent.trim() === 'Save');
       const box = element => { const value = element.getBoundingClientRect(); return { left: value.left, right: value.right, top: value.top, bottom: value.bottom, width: value.width, height: value.height }; };
       const bounds = box(close);
@@ -303,7 +303,7 @@ try {
         textButtons: [...header.querySelectorAll('button, wt-button')].filter(button => button.textContent.trim() === 'Close').length,
         reachable: document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest('button') === close,
         titleText: title.textContent, truncated: title.scrollWidth > title.clientWidth, ellipsis: getComputedStyle(title).textOverflow,
-        pdf: Boolean(pdf), save: Boolean(save), pdfBox: pdf && box(pdf), saveBox: save && box(save),
+        pdfAction: Boolean(pdfAction), save: Boolean(save), saveBox: save && box(save),
       };
     });
     headerGeometries.push(geometry);
@@ -322,9 +322,9 @@ try {
     assert.ok(geometry.title.right <= geometry.controls.left + 1);
     assert.equal(geometry.titleText, reviewCase.html_filename); assert.equal(geometry.truncated, true);
     assert.equal(geometry.ellipsis, 'ellipsis');
-    assert.equal(geometry.pdf, true); assert.equal(geometry.save, true);
-    assert.ok(geometry.pdfBox.left >= geometry.controls.left - 1 && geometry.pdfBox.right <= geometry.saveBox.left + 1);
-    assert.ok(geometry.saveBox.right <= geometry.header.right + 1, 'PDF and Save must fit on the right at desktop and mobile widths');
+    assert.equal(geometry.pdfAction, false, 'An HTML workspace should only offer actions for its own document');
+    assert.equal(geometry.save, true);
+    assert.ok(geometry.saveBox.right <= geometry.header.right + 1, 'Save must fit on the right at desktop and mobile widths');
   }
   async function documentChrome(target = page) {
     const geometry = await target.$eval('.document-page__workspace', workspace => {

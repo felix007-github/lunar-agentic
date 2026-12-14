@@ -8,7 +8,9 @@ Examples::
 
     uv run --no-sync scripts/clean.py                 # preview caches/build
     uv run --no-sync scripts/clean.py --apply         # delete caches/build
-    uv run --no-sync scripts/clean.py --deps --apply  # + node_modules and .venv
+    uv run --no-sync scripts/clean.py --caches --apply # delete caches
+    uv run --no-sync scripts/clean.py --build --apply  # delete build outputs
+    uv run --no-sync scripts/clean.py --deps --apply   # delete node_modules and .venv
     uv run --no-sync scripts/clean.py --all --apply   # deps + caches + build
     uv run --no-sync scripts/clean.py --global --apply --yes
 """
@@ -152,31 +154,43 @@ def _collect(options: argparse.Namespace) -> list[tuple[str, Path]]:
     if options.deps or options.all:
         for path in _scan_dir_names(DEPENDENCY_DIRS, prune=set()):
             selected.append(("deps", path))
-    if options.caches or options.build or options.all:
+    if options.caches or options.all:
         for path in _scan_dir_names(CACHE_DIRS, prune=DEPENDENCY_DIRS):
             selected.append(("cache", path))
         for path in _scan_files(CACHE_SUFFIXES, prune=DEPENDENCY_DIRS | CACHE_DIRS):
             selected.append(("cache", path))
+    if options.build or options.all:
         for path in _scan_dir_names(
             BUILD_DIRS, prune=DEPENDENCY_DIRS | {"docs", "contracts"}
         ):
             selected.append(("build", path))
         for path in _scan_files(BUILD_SUFFIXES, prune=DEPENDENCY_DIRS):
             selected.append(("build", path))
-    return sorted(set(selected), key=lambda item: str(item[1]))
+    paths = {path for _, path in selected}
+    return sorted(
+        (item for item in selected if paths.isdisjoint(item[1].parents)),
+        key=lambda item: str(item[1]),
+    )
 
 
 def _global_candidates() -> list[Path]:
     return [path for path in GLOBAL_TARGETS if path.is_dir()]
 
 
-def _run_global() -> None:
+def _run_global() -> bool:
+    failed = False
     for command in (("pnpm", "store", "prune"), ("uv", "cache", "clean")):
         if shutil.which(command[0]) is None:
             print(f"skip: {command[0]} not found")
             continue
-        print(f"run: {' '.join(command)}")
-        subprocess.run(command, cwd=ROOT, check=False)
+        label = " ".join(command)
+        print(f"run: {label}")
+        try:
+            subprocess.run(command, cwd=ROOT, check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            failed = True
+            print(f"failed  {label}: {error}", file=sys.stderr)
+    return failed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         raise CleanError("aborted; no changes made")
 
     removed = 0
+    failed = False
     for _, path in candidates:
         try:
             size = _size(path)
@@ -268,10 +283,12 @@ def main(argv: list[str] | None = None) -> int:
             removed += size
             print(f"removed {_human(size):>10}  {path.relative_to(ROOT)}")
         except OSError as error:
+            failed = True
             print(f"failed  {path}: {error}", file=sys.stderr)
 
     if options.global_caches:
-        _run_global()
+        if _run_global():
+            failed = True
         for path in targets:
             try:
                 size = _size(path)
@@ -279,11 +296,12 @@ def main(argv: list[str] | None = None) -> int:
                 removed += size
                 print(f"removed {_human(size):>10}  {path}")
             except OSError as error:
+                failed = True
                 print(f"failed  {path}: {error}", file=sys.stderr)
 
     print()
     print(f"reclaimed: {_human(removed)}")
-    return 0
+    return int(failed)
 
 
 def run(argv: list[str] | None = None) -> int:

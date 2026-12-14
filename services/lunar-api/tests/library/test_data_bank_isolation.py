@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from contextlib import closing
 
 import pytest
 
@@ -26,10 +27,7 @@ REFERENCE = {
 
 def assert_public_item(item):
     assert re.fullmatch(r"[0-9a-f]{12}", item["id"])
-    assert {"ownerId", "localId", "source"}.isdisjoint(item)
-    for variant in item.get("files", []):
-        assert re.fullmatch(r"[0-9a-f]{12}", variant["id"])
-        assert {"ownerId", "localId", "sourceId"}.isdisjoint(variant)
+    assert {"ownerId", "localId", "source", "files"}.isdisjoint(item)
 
 
 @pytest.fixture
@@ -61,6 +59,12 @@ def seed_user_references(app, client, headers, username, rows):
     seed_snapshots(library, rows, intake_source="search_import", modifier=username)
 
 
+def html_detail(client, headers, item):
+    detail = client.get(f"/api/library/items/{item['id']}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    return detail.json()["item"]
+
+
 def test_shared_pdf_opens_inline_only_for_an_authenticated_request(environment):
     _app, client, (owner, member) = environment
     pdf = b"%PDF-1.4\n%%EOF"
@@ -74,8 +78,8 @@ def test_shared_pdf_opens_inline_only_for_an_authenticated_request(environment):
         headers=owner,
     )
     assert uploaded.status_code == 201, uploaded.text
-    group = uploaded.json()["items"][0]
-    pdf_item = next(file for file in group["files"] if file["fileType"] == "application/pdf")
+    items = {item["fileType"]: item for item in uploaded.json()["items"]}
+    pdf_item, html_item = items["application/pdf"], items["text/html"]
     pdf_path = f"/api/library/items/{pdf_item['id']}/download"
     assert client.get(pdf_path, params={"inline": "true"}).status_code == 401
 
@@ -91,7 +95,7 @@ def test_shared_pdf_opens_inline_only_for_an_authenticated_request(environment):
     assert attachment.headers["content-disposition"] == "attachment; filename*=UTF-8''source.pdf"
 
     html = client.get(
-        f"/api/library/items/{group['id']}/download",
+        f"/api/library/items/{html_item['id']}/download",
         params={"inline": "true"},
         headers=navigation_headers,
     )
@@ -318,16 +322,10 @@ def test_hidden_legacy_demo_rows_do_not_receive_public_links(environment):
     assert len(stored_references(library)) == 2
 
 
-@pytest.mark.parametrize("paired", (False, True), ids=("standalone", "paired"))
-def test_admin_saves_another_users_html_without_access_to_private_chat(environment, paired):
+def test_admin_saves_another_users_html_without_access_to_private_chat(environment):
     _app, client, (admin, uploader) = environment
     original = b"<p>Shared original</p>"
     editable = [("files", ("shared.html", original, "text/html"))]
-    uploads = (
-        editable + [("files", ("source.pdf", b"%PDF-1.4 source", "application/pdf"))]
-        if paired
-        else editable
-    )
     own_copy = client.post(
         "/api/library/files",
         files=editable,
@@ -338,38 +336,21 @@ def test_admin_saves_another_users_html_without_access_to_private_chat(environme
     own_id = own_copy.json()["items"][0]["id"]
     uploaded = client.post(
         "/api/library/files",
-        files=uploads,
+        files=editable,
         data={"document_type": "law"},
         headers=uploader,
     )
     assert uploaded.status_code == 201, uploaded.text
-    shared = uploaded.json()["items"][0]
-    detail = client.get(f"/api/library/items/{shared['id']}", headers=admin).json()["item"]
+    (html_file,) = uploaded.json()["items"]
+    review_path = f"/api/library/items/{html_file['id']}"
+    detail = client.get(review_path, headers=admin).json()["item"]
     assert detail["canEdit"] is True and detail["canOpenPrivateWorkspace"] is False
-    assert detail["requiresReview"] is not paired
-    assert "reviewCaseId" not in detail
-
-    open_path = f"/api/library/items/{shared['id']}/review"
-    assert client.post(open_path, headers={"Origin": ORIGIN}).status_code == 401
-    opened = client.post(open_path, headers=admin)
-    assert opened.status_code == 200, opened.text
-    review = opened.json()
-    assert set(review) == {"itemId"}
-    review_path = f"/api/library/items/{review['itemId']}"
+    assert {"requiresReview", "htmlDocumentId"}.isdisjoint(detail)
     owned_review = client.get(review_path, headers=uploader).json()["item"]
     assert_public_item(owned_review)
-    case_id = owned_review["reviewCaseId"]
+    document_id = owned_review["htmlDocumentId"]
     assert owned_review["canOpenPrivateWorkspace"] is True
-    if paired:
-        assert review["itemId"] == shared["id"]
-        html_file = next(file for file in shared["files"] if file["fileType"] == "text/html")
-        assert (
-            client.post(f"/api/library/items/{html_file['id']}/review", headers=admin).json()
-            == review
-        )
-    assert client.post(open_path, headers=uploader).status_code == 403
-
-    private_path = f"/api/review-cases/{case_id}"
+    private_path = f"/api/html-documents/{document_id}"
     chat_path = f"{private_path}/chat-messages"
     saved_message = client.put(
         f"{chat_path}/message",
@@ -405,18 +386,11 @@ def test_admin_saves_another_users_html_without_access_to_private_chat(environme
     assert saved.status_code == 200, saved.text
     saved_item = saved.json()["item"]
     assert_public_item(saved_item)
-    assert saved_item["id"] == review["itemId"]
+    assert saved_item["id"] == html_file["id"]
     assert saved_item["canOpenPrivateWorkspace"] is False
-    assert "reviewCaseId" not in saved_item
+    assert "htmlDocumentId" not in saved_item
     assert saved.json()["content"] == edited
     assert saved_item["htmlVersion"] != owned_review["htmlVersion"]
-    if not paired:
-        original_resource = f"/api/library/items/{shared['id']}"
-        redirected = client.get(original_resource, headers=admin).json()
-        assert redirected["item"]["id"] == review["itemId"]
-        assert redirected["content"] == edited
-        assert client.get(original_resource + "/download", headers=admin).content == edited.encode()
-        assert client.post(original_resource + "/review", headers=admin).json() == review
     readonly_save = client.put(
         review_path + "/html",
         json={"html": "<p>Stale owner draft</p>", "expected_version": owned_review["htmlVersion"]},
@@ -458,18 +432,28 @@ def test_last_modifier_follows_shared_and_private_writes_without_changing_upload
 
     unchanged_rename = client.patch(path, json={"title": "After rename"}, headers=member)
     assert unchanged_rename.json()["item"] == renamed | {"canOpenPrivateWorkspace": True}
-    opened = client.post(path + "/review", headers=member)
-    assert opened.status_code == 200, opened.text
-    review_id = opened.json()["itemId"]
-    review_path = f"/api/library/items/{review_id}"
+    review_path = path
     review = client.get(review_path, headers=member).json()["item"]
     assert review["lastModifiedBy"] == renamed["lastModifiedBy"]
     assert review["lastModifiedAt"] == renamed["lastModifiedAt"]
 
-    private_path = f"/api/review-cases/{review['reviewCaseId']}/html"
+    private_path = f"/api/html-documents/{review['htmlDocumentId']}"
+    lease = {"lease_id": "a" * 32}
+    acquired = client.post(private_path + "/edit-lease", json=lease, headers=member)
+    assert acquired.status_code == 200 and acquired.json()["acquired"]
+    conflict = client.put(
+        review_path + "/html",
+        json={"html": "<p>Blocked by owner lease</p>", "expected_version": review["htmlVersion"]},
+        headers=admin,
+    )
+    assert conflict.status_code == 423
     unchanged_save = client.put(
-        private_path,
-        json={"html": "<p>Original member upload</p>", "expected_version": review["htmlVersion"]},
+        private_path + "/html",
+        json={
+            "html": "<p>Original member upload</p>",
+            "expected_version": review["htmlVersion"],
+            **lease,
+        },
         headers=member,
     )
     assert unchanged_save.status_code == 200, unchanged_save.text
@@ -478,14 +462,19 @@ def test_last_modifier_follows_shared_and_private_writes_without_changing_upload
     assert unchanged_review["lastModifiedAt"] == review["lastModifiedAt"]
 
     private_save = client.put(
-        private_path,
+        private_path + "/html",
         json={
             "html": "<p>Member edited privately</p>",
             "expected_version": unchanged_save.json()["html_version"],
+            **lease,
         },
         headers=member,
     )
     assert private_save.status_code == 200, private_save.text
+    assert (
+        client.post(review_path + "/edit-lease/release", json=lease, headers=member).status_code
+        == 204
+    )
     private_item = client.get(review_path, headers=admin).json()["item"]
     assert private_item["lastModifiedBy"] == "member"
     shared_save = client.put(
@@ -505,16 +494,12 @@ def test_last_modifier_follows_shared_and_private_writes_without_changing_upload
     assert listed["lastModifiedBy"] == "owner"
     assert listed["lastModifiedAt"] == saved["lastModifiedAt"]
 
-    deleted = client.delete(f"/api/library/reviews/{review_id}", headers=member)
+    deleted = client.delete(review_path, headers=member)
     assert deleted.status_code == 204
-    (retained,) = client.get("/api/library", headers=member).json()["items"]
-    assert retained["lastModifiedBy"] == "owner"
-    assert retained["lastModifiedAt"] == saved["lastModifiedAt"]
+    assert client.get("/api/library", headers=member).json()["items"] == []
 
 
-def test_shared_pairs_keep_private_workspaces_and_files_survive_review_deletion(
-    environment,
-):
+def test_deleting_reviewed_html_leaves_the_independent_pdf(environment):
     _app, client, (owner, member) = environment
     uploaded = client.post(
         "/api/library/files",
@@ -528,26 +513,26 @@ def test_shared_pairs_keep_private_workspaces_and_files_survive_review_deletion(
     assert uploaded.status_code == 201, uploaded.text
     value = uploaded.json()
     assert "reviewCaseId" not in value
-    assert len(value["items"]) == 1
-    group = value["items"][0]
+    assert len(value["items"]) == 2
+    by_type = {item["fileType"]: item for item in value["items"]}
+    pdf, html = by_type["application/pdf"], by_type["text/html"]
+    group = html_detail(client, owner, html)
     assert_public_item(group)
-    assert "reviewCaseId" not in group
-    owner_detail = client.get(f"/api/library/items/{group['id']}", headers=owner).json()["item"]
-    case_id = owner_detail["reviewCaseId"]
+    case_id = group["htmlDocumentId"]
     assert group["canOpenPrivateWorkspace"] is True
+    assert group["fileType"] == "text/html"
+    assert group["canDelete"] is True
     assert client.get("/api/library", headers=owner).json()["counts"] == {
-        "file": 1,
+        "file": 2,
         "reference": 0,
     }
     shared = client.get("/api/library", headers=member).json()
-    assert shared["total"] == 1
-    assert shared["items"][0]["canOpenPrivateWorkspace"] is False
-    assert shared["items"][0]["canEdit"] is False
-    assert "reviewCaseId" not in shared["items"][0]
-    assert client.get(f"/api/review-cases/{case_id}", headers=member).status_code == 404
-    assert (
-        client.post(f"/api/library/items/{group['id']}/review", headers=member).status_code == 403
-    )
+    assert shared["total"] == 2
+    assert {item["fileType"] for item in shared["items"]} == {"text/html", "application/pdf"}
+    for item in shared["items"]:
+        assert item["canOpenPrivateWorkspace"] is False and item["canEdit"] is False
+        assert "htmlDocumentId" not in item and "files" not in item
+    assert client.get(f"/api/html-documents/{case_id}", headers=member).status_code == 404
     assert (
         client.put(
             f"/api/library/items/{group['id']}/html",
@@ -556,63 +541,206 @@ def test_shared_pairs_keep_private_workspaces_and_files_survive_review_deletion(
         ).status_code
         == 403
     )
-    assert len(group["files"]) == 2
-    for item in [group, *group["files"]]:
-        assert client.delete(f"/api/library/items/{item['id']}", headers=owner).status_code == 409
-        assert client.delete(f"/api/library/items/{item['id']}", headers=member).status_code == 403
+    for item in (group, pdf):
+        path = f"/api/library/items/{item['id']}"
+        assert client.delete(path, headers=member).status_code == 403
         for suffix in ("", "/download"):
-            route = f"/api/library/items/{item['id']}{suffix}"
-            assert client.get(route, headers=owner).status_code == 200
-            assert client.get(route, headers=member).status_code == 200
-    assert client.delete(f"/api/library/reviews/{group['id']}", headers=member).status_code == 403
-    assert client.delete(f"/api/library/reviews/{case_id}", headers=member).status_code == 404
-    assert client.delete(f"/api/library/reviews/{case_id}", headers=owner).status_code == 404
-    assert client.delete(f"/api/library/reviews/{group['id']}", headers=owner).status_code == 204
-    assert client.get(f"/api/review-cases/{case_id}", headers=owner).status_code == 404
+            assert client.get(path + suffix, headers=owner).status_code == 200
+            assert client.get(path + suffix, headers=member).status_code == 200
+    assert client.delete(f"/api/library/reviews/{group['id']}", headers=owner).status_code == 404
+    assert client.delete(f"/api/library/items/{group['id']}", headers=owner).status_code == 204
+    assert client.get(f"/api/html-documents/{case_id}", headers=owner).status_code == 404
     assert client.get(f"/api/library/items/{group['id']}", headers=owner).status_code == 404
     standalone = client.get("/api/library", headers=owner).json()
-    assert standalone["total"] == 2 and standalone["counts"] == {"file": 2, "reference": 0}
-    assert {item["id"] for item in standalone["items"]} == {item["id"] for item in group["files"]}
-    assert client.get("/api/library", headers=member).json()["total"] == 2
-    for item in group["files"]:
-        current = client.get(f"/api/library/items/{item['id']}", headers=owner)
-        assert current.status_code == 200
-        assert current.json()["item"]["canDelete"] is True
-        assert "reviewCaseId" not in current.json()["item"]
-        assert client.delete(f"/api/library/items/{item['id']}", headers=owner).status_code == 204
+    assert standalone["total"] == 1 and standalone["counts"] == {"file": 1, "reference": 0}
+    assert [item["id"] for item in standalone["items"]] == [pdf["id"]]
+    assert client.get("/api/library", headers=member).json()["total"] == 1
+    pdf_path = f"/api/library/items/{pdf['id']}"
+    assert (
+        client.get(pdf_path + "/download", headers=member).content == b"%PDF-1.4 data bank source"
+    )
+    assert client.delete(pdf_path, headers=owner).status_code == 204
     assert client.get("/api/library", headers=owner).json()["total"] == 0
 
 
-def test_data_bank_review_deletion_retains_legacy_files_and_checks_the_current_user(environment):
-    app, client, (owner, member) = environment
+def test_admin_deletes_a_pdf_independently_of_owner_reviews(environment):
+    _app, client, (admin, owner) = environment
+    pdf_bytes = b"%PDF-1.4 same PDF uploaded by two accounts"
+    pdf_upload = ("files", ("source.pdf", pdf_bytes, "application/pdf"))
+    admin_upload = client.post(
+        "/api/library/files", files=[pdf_upload], data={"document_type": "law"}, headers=admin
+    )
+    assert admin_upload.status_code == 201, admin_upload.text
+    (admin_pdf,) = admin_upload.json()["items"]
+    uploaded = client.post(
+        "/api/library/files",
+        files=[
+            pdf_upload,
+            ("files", ("first.html", b"<p>First review</p>", "text/html")),
+            ("files", ("second.html", b"<p>Second review</p>", "text/html")),
+        ],
+        data={"document_type": "law"},
+        headers=owner,
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    items = uploaded.json()["items"]
+    pdf = next(item for item in items if item["fileType"] == "application/pdf")
+    assert pdf["id"] != admin_pdf["id"]
+    pdf_path = f"/api/library/items/{pdf['id']}"
+    reviews = []
+    for html in (item for item in items if item["fileType"] == "text/html"):
+        review = html_detail(client, owner, html)
+        review_path = f"/api/library/items/{review['id']}"
+        edited = f"<p>Saved {html['filename']}</p>"
+        updated = client.put(
+            review_path + "/html",
+            json={"html": edited, "expected_version": review["htmlVersion"]},
+            headers=admin,
+        )
+        assert updated.status_code == 200, updated.text
+        review = client.get(review_path, headers=owner).json()["item"]
+        private_path = f"/api/html-documents/{review['htmlDocumentId']}"
+        case = client.get(private_path, headers=owner).json()
+        assert {"pdf_file_id", "pdf_filename"}.isdisjoint(case)
+        assert case["html"] == edited
+        saved = client.put(
+            private_path + "/chat-messages/message",
+            json={"role": "user", "content": "Private review note", "status": "complete"},
+            headers=owner,
+        )
+        assert saved.status_code == 200, saved.text
+        reviews.append((review, case, private_path, saved.json()))
+
+    for actor in (admin, owner):
+        listing = client.get("/api/library", params={"id": pdf["id"]}, headers=actor).json()
+        assert listing["items"][0]["canDelete"] is True
+    assert client.delete(pdf_path, headers=admin).status_code == 204
+    assert client.delete(pdf_path, headers=admin).status_code == 404
+    assert client.get(pdf_path + "/download", headers=owner).status_code == 404
+    assert client.get(f"/api/library/items/{admin_pdf['id']}/download", headers=owner).content == (
+        pdf_bytes
+    )
+    for actor in (admin, owner):
+        listing = client.get("/api/library", headers=actor).json()["items"]
+        assert {item["id"] for item in listing} == {
+            admin_pdf["id"],
+            *(review["id"] for review, *_ in reviews),
+        }
+    for review, case, private_path, saved in reviews:
+        assert client.get(private_path, headers=owner).json() == case
+        shared = client.get(f"/api/library/items/{review['id']}", headers=owner).json()
+        assert shared["content"] == case["html"]
+        assert shared["item"] == review
+        chat_path = private_path + "/chat-messages"
+        assert client.get(chat_path, headers=owner).json()["items"] == [saved]
+        assert client.get(chat_path, headers=admin).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "shared_html,missing_html,pending_upload",
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+    ],
+    ids=["one-review", "shared-html", "missing-blob", "pending-same-content-upload"],
+)
+def test_admin_deletes_reviewed_html_and_its_chat_while_keeping_independent_pdf(
+    environment, shared_html, missing_html, pending_upload
+):
+    app, client, (admin, owner) = environment
     assert client.get("/api/library", headers=owner).status_code == 200
-    identifier = app.state.auth.repository.by_username("owner")["id"]
-    store = app.state.tenants._applications[identifier].state.documents.store
-    pdf, _ = store.save_file("legacy.pdf", "application/pdf", b"%PDF-1.4 legacy retained source")
-    html, _ = store.save_file("legacy.html", "text/html", b"<p>Legacy preserved from Data Bank</p>")
-    review = store.create_review_case(pdf["id"], html["id"])
-    group = client.get("/api/library", headers=owner).json()["items"][0]
-    assert_public_item(group)
-    assert "reviewCaseId" not in group
-    detail = client.get(f"/api/library/items/{group['id']}", headers=owner).json()["item"]
-    assert detail["reviewCaseId"] == review["id"]
-    assert {item["filename"] for item in group["files"]} == {"legacy.pdf", "legacy.html"}
-    legacy_path = f"/api/library/reviews/shared:{identifier}:review:{review['id']}"
-    assert client.delete(legacy_path, headers=owner).status_code == 404
-    assert client.get(f"/api/review-cases/{review['id']}", headers=owner).status_code == 200
-    public_path = f"/api/library/reviews/{group['id']}"
-    assert client.delete(public_path, headers=member).status_code == 403
-    assert client.delete(public_path, headers=owner).status_code == 204
-    assert client.get(f"/api/review-cases/{review['id']}", headers=owner).status_code == 404
-    assert client.get("/api/library", headers=owner).json()["total"] == 2
-    assert all(row["retained"] for row in store.list_files())
-    for local in (pdf, html):
-        legacy_path = f"/api/library/items/file:{local['id']}/download"
-        assert client.get(legacy_path, headers=owner).status_code == 404
-    expected = {
-        "legacy.pdf": b"%PDF-1.4 legacy retained source",
-        "legacy.html": b"<p>Legacy preserved from Data Bank</p>",
-    }
-    for item in group["files"]:
-        download = client.get(f"/api/library/items/{item['id']}/download", headers=owner)
-        assert download.status_code == 200 and download.content == expected[item["filename"]]
+    owner_id = app.state.auth.repository.by_username("member")["id"]
+    store = app.state.tenants._applications[owner_id].state.documents.store
+    pdf_bytes, html_bytes = b"%PDF-1.4 kept after HTML deletion", b"<p>Reviewed HTML</p>"
+    pdf, _ = store.save_file("legacy.pdf", "application/pdf", pdf_bytes, retain=True)
+    html, _ = store.save_file("legacy.html", "text/html", html_bytes)
+    cases = [store.create_html_document(html["id"])]
+    if shared_html:
+        cases.append(store.create_html_document(html["id"]))
+    pdf_metadata = store.get_library_file(pdf["id"])
+    html_path = store.file_path(html["id"])
+    pdf_path = store.file_path(pdf["id"])
+
+    rows = client.get("/api/library", headers=owner).json()["items"]
+    assert {row["fileType"] for row in rows} == {"text/html", "application/pdf"}
+    pdf_row = next(row for row in rows if row["fileType"] == "application/pdf")
+    review_items = {}
+    for row in rows:
+        if row["fileType"] == "text/html":
+            assert row["canDelete"] is True
+            path = f"/api/library/items/{row['id']}"
+            detail = client.get(path, headers=owner).json()["item"]
+            review_items[detail["htmlDocumentId"]] = detail
+            assert client.get(path, headers=admin).json()["item"]["canDelete"] is True
+    assert set(review_items) == {case["id"] for case in cases}
+    for case in cases:
+        stored = client.put(
+            f"/api/html-documents/{case['id']}/chat-messages/note",
+            json={
+                "role": "user",
+                "content": f"Private note for {case['id']}",
+                "status": "complete",
+            },
+            headers=owner,
+        )
+        assert stored.status_code == 200, stored.text
+
+    if missing_html:
+        html_path.unlink()
+    if pending_upload:
+        reuploaded, deduplicated = store.save_file("same-content.html", "text/html", html_bytes)
+        assert deduplicated and reuploaded["id"] == html["id"]
+        assert store.get_library_file(html["id"])["pending_upload_at"] is not None
+
+    raw_local_id = "file:" + html["id"]
+    raw_html_id = app.state.shared_library.ids.ids_for(owner_id, [raw_local_id])[raw_local_id]
+    for index, case in enumerate(cases):
+        case_id = case["id"]
+        item = review_items[case_id]
+        assert client.delete(f"/api/library/items/{raw_html_id}", headers=admin).status_code == 404
+        public_path = f"/api/library/items/{item['id']}"
+        assert client.delete(public_path, headers=admin).status_code == 204
+        assert client.delete(public_path, headers=admin).status_code == 404
+        assert client.get(public_path, headers=owner).status_code == 404
+        assert client.get(f"{public_path}/download", headers=owner).status_code == 404
+        assert (
+            client.get("/api/library", params={"id": item["id"]}, headers=owner).json()["items"]
+            == []
+        )
+        assert client.get(f"/api/html-documents/{case_id}", headers=owner).status_code == 404
+        assert (
+            client.get(f"/api/html-documents/{case_id}/chat-messages", headers=owner).status_code
+            == 404
+        )
+        with closing(store._connect()) as connection:
+            assert (
+                connection.execute(
+                    "SELECT COUNT(*) FROM chat_messages WHERE document_id=?", (case_id,)
+                ).fetchone()[0]
+                == 0
+            )
+
+        remaining = cases[index + 1 :]
+        for other in remaining:
+            other_path = f"/api/html-documents/{other['id']}"
+            assert (
+                client.get(other_path, headers=owner).json()["html_version"]
+                == other["html_version"]
+            )
+            notes = client.get(other_path + "/chat-messages", headers=owner).json()["items"]
+            assert len(notes) == 1 and notes[0]["content"] == f"Private note for {other['id']}"
+            assert html_path.read_bytes() == html_bytes
+        assert html_path.is_file() == bool(remaining)
+        listing = client.get("/api/library", headers=owner).json()["items"]
+        assert {row["id"] for row in listing} == {
+            pdf_row["id"],
+            *(review_items[other["id"]]["id"] for other in remaining),
+        }
+        assert (
+            client.get(f"/api/library/items/{pdf_row['id']}/download", headers=owner).content
+            == pdf_bytes
+        )
+        assert pdf_path.read_bytes() == pdf_bytes
+        assert store.get_library_file(pdf["id"]) == pdf_metadata

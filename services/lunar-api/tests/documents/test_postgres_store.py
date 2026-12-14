@@ -15,13 +15,16 @@ import pytest
 
 from lunar_api.common.studio.errors import ServiceError
 from lunar_api.repositories.documents.store import FileNotFoundInStore
+from lunar_api.repositories.library.ids import LibraryIdStore
 from lunar_api.repositories.studio.chat import LocalChatStore
+from lunar_api.repositories.studio.runs import RunStore
+from lunar_api.services.auth.service import AuthService
 from lunar_api.storage.database import PostgresDatabase, table_columns
 from tests.database import Store, TestClient
 from tests.document_cleanup_command import document_cleanup as cleanup_files
 from tests.factories import documents_app as create_app
 
-from .test_review_cases import _upload_pair
+from .test_review_cases import _upload_documents
 
 
 @pytest.fixture
@@ -51,10 +54,8 @@ def postgres_database():
 
 def test_postgres_documents_and_chat_survive_restart(postgres_database, tmp_path):
     with TestClient(create_app(str(tmp_path), database=postgres_database)) as client:
-        pdf_id, html_id = _upload_pair(client)
-        created = client.post(
-            "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-        )
+        _, html_id = _upload_documents(client)
+        created = client.post("/api/review-cases", json={"html_file_id": html_id})
         assert created.status_code == 201
         case_id = created.json()["review_case_id"]
         messages = f"/api/review-cases/{case_id}/chat-messages"
@@ -106,11 +107,11 @@ def test_postgres_documents_and_chat_survive_restart(postgres_database, tmp_path
 
 def test_postgres_delete_cascades_chat_but_preserves_shared_files(postgres_database, tmp_path):
     with TestClient(create_app(str(tmp_path), database=postgres_database)) as client:
-        pdf_id, html_id = _upload_pair(client)
+        pdf_id, html_id = _upload_documents(client)
         cases = [
-            client.post(
-                "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-            ).json()["review_case_id"]
+            client.post("/api/review-cases", json={"html_file_id": html_id}).json()[
+                "review_case_id"
+            ]
             for _ in range(2)
         ]
         for case_id in cases:
@@ -121,19 +122,41 @@ def test_postgres_delete_cascades_chat_but_preserves_shared_files(postgres_datab
                 ).status_code
                 == 200
             )
-        assert client.delete(f"/api/review-cases/{cases[0]}").status_code == 204
-        assert client.get(f"/api/files/{pdf_id}/download").status_code == 200
+        runs = RunStore(postgres_database)
+        first_run, second_run = [
+            runs.begin_turn(document, "stored-turn", "Private instruction") for document in cases
+        ]
+        with runs.transaction() as db:
+            db.execute(
+                "INSERT INTO run_requests VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL)",
+                ("first-request", first_run, "digest", "private prompt", "edit", "completed", "{}"),
+            )
+        assert client.delete(f"/api/html-documents/{cases[0]}").status_code == 204
+        with pytest.raises(ServiceError) as deleted:
+            runs.get(first_run)
+        assert deleted.value.status == 404
+        with pytest.raises(ServiceError) as deleted:
+            runs.begin_turn(cases[0], "stale-turn", "Do not recreate deleted chat")
+        assert deleted.value.status == 404
+        assert runs.get(second_run)["id"] == second_run
+        with runs.transaction() as db:
+            assert (
+                db.execute("SELECT 1 FROM run_requests WHERE run_id=?", (first_run,)).fetchone()
+                is None
+            )
+        assert client.get(f"/api/files/{html_id}/download").status_code == 200
         remaining = client.get(f"/api/review-cases/{cases[1]}/chat-messages").json()["items"]
         assert len(remaining) == 1
         assert remaining[0]["content"] == cases[1]
         with closing(postgres_database.connect("documents")) as connection:
             count = connection.execute(
-                "SELECT COUNT(*) FROM chat_messages WHERE review_case_id = ?", (cases[0],)
+                "SELECT COUNT(*) FROM chat_messages WHERE document_id = ?", (cases[0],)
             ).fetchone()[0]
         assert count == 0
         assert client.delete(f"/api/review-cases/{cases[1]}").status_code == 204
-        assert client.get(f"/api/files/{pdf_id}/download").status_code == 404
-        assert not (tmp_path / "files" / pdf_id).exists()
+        assert client.get(f"/api/files/{html_id}/download").status_code == 404
+        assert not (tmp_path / "files" / html_id).exists()
+        assert client.get(f"/api/files/{pdf_id}/download").status_code == 200
 
 
 def test_postgres_rolls_back_metadata_and_leaves_legacy_database_untouched(
@@ -247,7 +270,7 @@ def test_documents_migrations_record_versions_once(postgres_database):
     with closing(postgres_database.connect("documents")) as db:
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations")]
         columns = table_columns(db, "files")
-    assert {1, 2, 3, 4, 5, 9} <= set(versions)
+    assert {1, 2, 3, 4, 5, 9, 10, 11} <= set(versions)
     assert "file_type" in columns
     assert "content_type" not in columns
     assert len(versions) == len(set(versions))
@@ -274,3 +297,144 @@ def test_documents_file_type_migration_preserves_a_legacy_upload(postgres_databa
             assert db.execute("SELECT version FROM schema_migrations WHERE version = 9").fetchone()
     finally:
         restarted_database.close()
+
+
+def test_pdf_unlink_migration_keeps_legacy_files_and_review_history(postgres_database, tmp_path):
+    store = Store(tmp_path, database=postgres_database)
+    unpinned_bytes = b"%PDF-1.4 unpinned legacy PDF"
+    pinned_bytes = b"%PDF-1.4 retained legacy PDF"
+    unpinned, _ = store.save_file("legacy.pdf", "application/pdf", unpinned_bytes)
+    pinned, _ = store.save_file(
+        "retained.pdf",
+        "application/pdf",
+        pinned_bytes,
+        retain=True,
+        library_metadata={"document_type": "report", "intake_source": "manual_upload"},
+    )
+    store.rename_library_file(pinned["id"], "Renamed PDF")
+    first = store.save_html_document("document.html", b"<p>Original</p>")
+    original_id = first["html_file_id"]
+    edited = store.update_html_document(
+        first["id"], "<p>Saved review</p>", expected_version=first["html_version"]
+    )
+    second = store.create_html_document(edited["html_file_id"])
+    third = store.create_html_document(edited["html_file_id"])
+    note = store.save_chat_message(
+        first["id"],
+        "note",
+        role="user",
+        content="Legacy review chat",
+        status="complete",
+        metadata_json={},
+    )
+    runs = RunStore(postgres_database)
+    run_id = runs.begin_turn(first["id"], "migration-turn", "Legacy review request")
+    run = runs.get(run_id)
+    owner = AuthService(postgres_database).register("owner", "Abc123").user["id"]
+    local_ids = [f"html:{first['id']}", f"file:{unpinned['id']}", f"file:{pinned['id']}"]
+    ids = LibraryIdStore(postgres_database).ids_for(owner, local_ids)
+    cases = {case["id"]: store.get_html_document(case["id"]) for case in (first, second, third)}
+    lease = store.edit_lease(
+        first["id"],
+        actor_id="original-editor",
+        lease_id="old-lease",
+        display_name="Held across the migration",
+        acquire=True,
+    )
+    assert lease["acquired"]
+    standalone = store.save_html_document("standalone.html", b"<p>Originally a file only</p>")
+    with store._write_connection() as db:
+        db.execute("DELETE FROM html_documents WHERE id=?", (standalone["id"],))
+        db.executescript(
+            """
+            ALTER TABLE html_documents RENAME TO review_cases;
+            ALTER TABLE review_cases ADD COLUMN preserve_html_pin BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE html_document_file_aliases RENAME TO review_html_aliases;
+            ALTER TABLE html_document_edit_leases RENAME TO review_edit_leases;
+            ALTER TABLE review_html_aliases RENAME COLUMN document_id TO review_case_id;
+            ALTER TABLE review_edit_leases RENAME COLUMN document_id TO review_case_id;
+            ALTER TABLE chat_messages RENAME COLUMN document_id TO review_case_id;
+            ALTER TABLE review_html_aliases ADD CONSTRAINT review_html_aliases_review_case_id_fkey
+                FOREIGN KEY (review_case_id) REFERENCES review_cases(id) ON DELETE CASCADE;
+            ALTER INDEX html_documents_original_html RENAME TO review_cases_original_html;
+            ALTER INDEX html_documents_html_file_idx RENAME TO review_cases_html_file_idx;
+            ALTER INDEX chat_messages_document_sequence RENAME TO chat_messages_case_sequence;
+            """
+        )
+        db.execute(
+            "INSERT INTO review_html_aliases(original_file_id, review_case_id) VALUES(?,?)",
+            (original_id, first["id"]),
+        )
+        pin_before = dict(
+            db.execute("SELECT * FROM library_files WHERE file_id=?", (pinned["id"],)).fetchone()
+        )
+        db.execute("ALTER TABLE review_cases ADD COLUMN pdf_file_id TEXT REFERENCES files(id)")
+        db.execute("CREATE INDEX review_cases_pdf_file_idx ON review_cases(pdf_file_id)")
+        db.execute(
+            "UPDATE review_cases SET pdf_file_id=? WHERE id IN (?,?)",
+            (unpinned["id"], first["id"], second["id"]),
+        )
+        db.execute("UPDATE review_cases SET pdf_file_id=? WHERE id=?", (pinned["id"], third["id"]))
+        db.execute("DELETE FROM schema_migrations WHERE version IN (10, 11)")
+
+    for _ in range(2):
+        restarted_database = PostgresDatabase(
+            postgres_database.dsn, postgres_database.schema_prefix
+        )
+        try:
+            restarted = Store(tmp_path, database=restarted_database)
+            assert {case_id: restarted.get_html_document(case_id) for case_id in cases} == cases
+            assert restarted.get_html_document_snapshot(first["id"])["html"] == edited["html"]
+            assert restarted.get_chat_message(first["id"], "note") == note
+            assert restarted.find_html_document_alias(original_id) == first["id"]
+            promoted_id = restarted.find_html_document_alias(standalone["html_file_id"])
+            assert (
+                restarted.get_html_document(promoted_id)["html_file_id"]
+                == standalone["html_file_id"]
+            )
+            assert restarted.edit_lease(
+                first["id"],
+                actor_id="other",
+                lease_id="other-window",
+                display_name="Other",
+                acquire=True,
+            ) == {"acquired": False, "editor": lease["editor"], "version": lease["version"]}
+            assert RunStore(restarted_database).get(run_id) == run
+            assert LibraryIdStore(restarted_database).ids_for(owner, local_ids) == ids
+            for pdf, payload in ((unpinned, unpinned_bytes), (pinned, pinned_bytes)):
+                file = restarted.get_library_file(pdf["id"])
+                assert file["retained"] is True
+                assert file["document_id"] is None
+                assert file["pending_upload_at"] is None
+                assert restarted.file_path(pdf["id"]).read_bytes() == payload
+            with closing(restarted._connect()) as db:
+                assert "pdf_file_id" not in table_columns(db, "html_documents")
+                assert not table_columns(db, "review_cases")
+                assert "document_id" in table_columns(db, "chat_messages")
+                assert not restarted.find_html_document_alias(edited["html_file_id"])
+                assert (
+                    db.execute("SELECT to_regclass('review_cases_pdf_file_idx')").fetchone()[0]
+                    is None
+                )
+                assert (
+                    db.execute(
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version=10"
+                    ).fetchone()[0]
+                    == 1
+                )
+                assert (
+                    db.execute(
+                        "SELECT added_at FROM library_files WHERE file_id=?", (unpinned["id"],)
+                    ).fetchone()[0]
+                    == unpinned["created_at"]
+                )
+                assert (
+                    dict(
+                        db.execute(
+                            "SELECT * FROM library_files WHERE file_id=?", (pinned["id"],)
+                        ).fetchone()
+                    )
+                    == pin_before
+                )
+        finally:
+            restarted_database.close()

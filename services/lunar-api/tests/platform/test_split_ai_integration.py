@@ -130,11 +130,23 @@ def test_business_permissions_persistence_and_contract_rag_over_tcp(tmp_path):
             assert response.status_code == 200, response.text
             event, data = response.text.strip().split("\n\n")[-1].splitlines()
             assert event == "event: done", response.text
-            result = json.loads(data.removeprefix("data: "))["result"]
-            assert result["kind"] == "library_contract"
-            assert result["summary"]["points"][0]["text"] == STATEMENT
-            assert {source["itemId"] for source in result["sources"]} == {item_id}
+            receipt = json.loads(data.removeprefix("data: "))
+            assert receipt == {
+                "conversationId": chat_id,
+                "requestId": payload["requestId"],
+                "cached": False,
+            }
+            request_path = f"/api/legal/chat/requests/{receipt['requestId']}"
+            saved = client.get(request_path, headers=reader)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["id"] == receipt["conversationId"]
+            answer = saved.json()["messages"][-1]
+            assert answer["status"] == "complete" and answer["requestId"] == receipt["requestId"]
+            assert answer["kind"] == "library_contract"
+            assert answer["summary"]["points"][0]["text"] == STATEMENT
+            assert {source["itemId"] for source in answer["sources"]} == {item_id}
             assert model.answers == [item_id]
+            assert client.get(request_path, headers=outsider).status_code == 404
             assert (
                 client.get(
                     f"/api/legal/conversations/{chat_id}",
@@ -146,7 +158,8 @@ def test_business_permissions_persistence_and_contract_rag_over_tcp(tmp_path):
             assert readable.status_code == 200 and STATEMENT in readable.json()["content"]
             repeated = client.post("/api/legal/chat", json=payload, headers=reader)
             assert repeated.status_code == 200, repeated.text
-            assert repeated.json()["result"]["sources"] == result["sources"]
+            assert repeated.json()["cached"] is True
+            assert repeated.json()["result"]["sources"] == answer["sources"]
             assert model.answers == [item_id], "Replay must use persisted API results."
             assert client.get("/health").json()["service"] == "lunar-api"
             assert "DATABASE_URL" not in ai.state.context.settings.values
@@ -174,7 +187,8 @@ def test_business_permissions_persistence_and_contract_rag_over_tcp(tmp_path):
             )
             offline_replay = client.post("/api/legal/chat", json=payload, headers=reader)
             assert offline_replay.status_code == 200, offline_replay.text
-            assert offline_replay.json()["result"]["sources"] == result["sources"]
+            assert offline_replay.json()["cached"] is True
+            assert offline_replay.json()["result"]["sources"] == answer["sources"]
             failed = client.post(
                 "/api/legal/chat",
                 json={**payload, "requestId": str(uuid4()), "message": "介绍一下交付条件"},

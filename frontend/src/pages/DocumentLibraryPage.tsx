@@ -15,7 +15,7 @@ import type { LibraryDocumentType, LibraryDocumentTypeFilter, LibraryIntakeSourc
 import { libraryDocumentTypeOptions } from "@/models/library-document-types";
 import { getHumanLoopPath } from "@/models/library-review";
 import { useAppDispatch, useAppSelector } from "@/hooks/useStore";
-import { fetchFileList } from "@/store/slices/documents-slice";
+import { fetchFileList, removeDeletedRow } from "@/store/slices/documents-slice";
 import { downloadLibraryItem, libraryApi } from "@/services/library-api";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
 import "@/assets/styles/pages/document-library.scss";
@@ -40,6 +40,7 @@ export default function DocumentLibraryPage() {
   const mayEdit = canEditDocuments(user);
   const lifetime = React.useRef<AbortController | null>(null);
   const uploadInFlight = React.useRef(false);
+  const [modal, modalContext] = Modal.useModal();
   const [uploadForm] = Form.useForm<{ documentType: LibraryDocumentType }>();
   const [uploading, setUploading] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
@@ -87,36 +88,47 @@ export default function DocumentLibraryPage() {
   function reload() { setRefresh(value => value + 1); }
   const closeRename = React.useCallback(() => setRenameItem(undefined), []);
 
-  const confirmDelete = React.useCallback((record: DocumentListRow, review = false) => {
-    if (review ? !record.canDeleteReview : !record.canDelete) return;
-    Modal.confirm({
-      title: review ? "删除审阅案例？" : "删除此资料？",
-      content: review
-        ? "将删除该审阅案例及其文档聊天。已入资料库的文件会保留，可从对应资料重新发起审核。"
-        : <>将从共享 Data Bank 删除“{record.title || record.filename}”。</>,
-      okText: review ? "删除审阅案例" : "删除资料",
+  const confirmDelete = React.useCallback(async (record: DocumentListRow) => {
+    if (!record.canDelete) return;
+    const htmlDocument = record.fileType === "text/html";
+    const description = <>将从共享 Data Bank 删除“{record.title || record.filename}”。
+      {htmlDocument && "该文档的聊天记录也会永久删除。"}
+    </>;
+    const confirmation = modal.confirm({
+      title: "删除此资料？",
+      content: description,
+      okText: "删除资料",
       cancelText: "取消",
       okButtonProps: { danger: true },
       async onOk() {
         const signal = sessionRequestSignal();
-        const result = review
-          ? await libraryApi.deleteReview(record.id, signal)
-          : await libraryApi.delete(record.id, signal);
-        if (signal.aborted) return;
-        if (!result.success) {
-          notify.error(result.message || "删除失败，请重试。");
-          throw new Error(result.message || "删除失败。");
+        confirmation.update({ content: description });
+        try {
+          const result = await libraryApi.delete(record.id, signal);
+          if (signal.aborted) return;
+          if (!result.success) throw new Error(result.message || "删除失败，请重试。");
+          dispatch(removeDeletedRow(record.id));
+          notify.success("资料已删除。");
+          if (tabledata.length === 1 && page > 1) setPage(page - 1);
+          else setRefresh(value => value + 1);
+        } catch (error) {
+          if (signal.aborted) return;
+          const message = error instanceof Error ? error.message : "删除失败，请重试。";
+          confirmation.update({
+            content: <>{description}<Alert type="error" role="alert" message={message} /></>,
+          });
+          throw error;
         }
-        notify.success(review ? "审阅案例已删除，资料库文件保留。" : "资料已删除。");
-        if (!review && tabledata.length === 1 && page > 1) setPage(page - 1);
-        else setRefresh(value => value + 1);
       },
     });
-  }, [page, tabledata.length]);
+    await confirmation;
+  }, [dispatch, modal, page, tabledata.length]);
 
-  const openReview = React.useCallback((record: DocumentListRow) => {
-    if (record.canEdit) setRefreshAfterReview(true);
-    window.open(getHumanLoopPath(record.id), "_blank", "noopener,noreferrer");
+  const openMaterial = React.useCallback((record: DocumentListRow) => {
+    const isPdf = record.fileType === "application/pdf";
+    if (!isPdf && record.canEdit) setRefreshAfterReview(true);
+    const url = isPdf ? libraryApi.pdfPreviewUrl(record.id) : getHumanLoopPath(record.id);
+    window.open(url, "_blank", "noopener,noreferrer");
   }, []);
 
   const columns = tableColumns({
@@ -132,10 +144,9 @@ export default function DocumentLibraryPage() {
     onDocumentTypeFilter: value => { setDocumentTypeFilter(value); setPage(1); },
     onIntakeSourceFilter: value => { setIntakeSourceFilter(value); setPage(1); },
     onDownload: record => { void downloadLibraryItem(record).catch(failure => notify.error(failure instanceof Error ? failure.message : "下载失败，请重试。")); },
-    onReview: openReview,
+    onOpen: openMaterial,
     onRename: record => { if (record.canRename === true) setRenameItem(record); },
-    onDelete: record => confirmDelete(record),
-    onDeleteReview: record => confirmDelete(record, true),
+    onDelete: record => { void confirmDelete(record); },
   });
 
   const uploadProps: UploadProps = {
@@ -210,6 +221,7 @@ export default function DocumentLibraryPage() {
   }
 
   return <ConfigProvider theme={libraryTheme}>
+    {modalContext}
     <div className="files-center-container flex">
       <div className="right-side">
         <header className="workspace-header top-header">
@@ -250,7 +262,7 @@ export default function DocumentLibraryPage() {
           <Dragger {...uploadProps} disabled={uploading}>
           <p className="ant-upload-drag-icon"><InboxOutlined /></p>
           <p className="ant-upload-text">点击或拖入 PDF、HTML 文件</p>
-          <p className="ant-upload-hint">可单独上传并编辑 HTML。同时上传一份 PDF 和一份 HTML 时，合为一条资料，审核时可查看原始 PDF。</p>
+          <p className="ant-upload-hint">支持 PDF 和 HTML。每份文件单独入库，HTML 可在人工审核中编辑。</p>
         </Dragger></Form>
       </Modal>
       {renameItem && <LibraryRenameDialog key={renameItem.id} item={renameItem} onClose={closeRename} onRenamed={() => {

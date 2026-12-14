@@ -1,12 +1,21 @@
 import asyncio
 import hashlib
 
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.studio.errors import ServiceError
+from lunar_api.repositories.studio.chat import LocalChatStore
 from lunar_api.services.studio.chat_history import (
     bounded_exchange,
     conversation_from_history,
     proposal_edit,
 )
+
+
+def finishes_turn(request, result):
+    return request.get("requestMode") != "summary-chunk" and result["kind"] in (
+        "message",
+        "proposal",
+    )
 
 
 class ChatService:
@@ -53,12 +62,10 @@ class ChatService:
         page = await self.store.list(request["documentId"])
         return {**request, "conversation": conversation_from_history(page)}
 
-    async def finish(self, request, turn, result):
-        if request.get("requestMode") == "summary-chunk" or result["kind"] not in (
-            "message",
-            "proposal",
-        ):
+    async def finish(self, request, turn, result, *, runs=None):
+        if not finishes_turn(request, result):
             return
+        request_id = request["requestId"]
         document = request["documentId"]
         async with self.lock(document, turn):
             user = await self.require_user(document, turn)
@@ -71,7 +78,7 @@ class ChatService:
             metadata = {
                 "turnId": turn,
                 "replyTo": turn + "-user",
-                "requestId": request["requestId"],
+                "requestId": request_id,
                 "exchange": exchange,
                 "exchangeTruncated": exchange["instruction"] != user["content"]
                 or exchange["response"] != response
@@ -79,17 +86,25 @@ class ChatService:
             }
             if proposal:
                 metadata["proposalId"] = proposal["proposalId"]
-            await self.store.save(
-                document,
-                turn + "-assistant",
-                {
-                    "role": "assistant",
-                    "content": response,
-                    "status": "pending" if proposal else "complete",
-                    "metadata_json": metadata,
-                },
+            messages = (
+                (
+                    turn + "-assistant",
+                    {
+                        "role": "assistant",
+                        "content": response,
+                        "status": "pending" if proposal else "complete",
+                        "metadata_json": metadata,
+                    },
+                ),
+                (turn + "-user", {**user, "status": "complete"}),
             )
-            await self.store.save(document, turn + "-user", {**user, "status": "complete"})
+            if runs is not None and isinstance(self.store, LocalChatStore):
+                await self.store.finish_with_run(document, messages, runs, request_id, result)
+            else:
+                for identity, value in messages:
+                    await self.store.save(document, identity, value)
+                if runs is not None:
+                    await run_blocking(runs.finish, request_id, result=result)
 
     async def report(self, document, turn, outcome):
         async with self.lock(document, turn):

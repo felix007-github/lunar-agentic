@@ -15,7 +15,7 @@ from lunar_api.config import Settings
 from lunar_api.storage.database import PostgresDatabase
 from tests.citations.test_api import CASE, SOURCE, seed_historical_annotation
 from tests.database import TestClient
-from tests.documents.test_review_cases import _upload_pair
+from tests.documents.test_review_cases import _upload_documents
 
 ORIGIN = {"Origin": "http://127.0.0.1:5100"}
 
@@ -93,19 +93,18 @@ def test_root_postgres_routes_documents_and_chat_survive_restart(postgres_enviro
         paths = client.get("/openapi.json").json()["paths"]
         assert {
             "/api/files",
-            "/api/review-cases",
+            "/api/html-documents",
             "/api/ai-editor/chat",
             "/api/legal/chat",
             "/api/legal/conversations",
             "/api/citations/documents",
         } <= paths.keys()
+        assert "/api/review-cases" not in paths
         assert app.state.database is app.state.documents.store.database
         assert app.state.database is app.state.search.repository.database
         assert app.state.studio.chat.store.store is app.state.documents.store
-        pdf_id, html_id = _upload_pair(client)
-        created = client.post(
-            "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-        )
+        pdf_id, html_id = _upload_documents(client)
+        created = client.post("/api/review-cases", json={"html_file_id": html_id})
         assert created.status_code == 201
         case_id = created.json()["review_case_id"]
         messages = f"/api/review-cases/{case_id}/chat-messages"

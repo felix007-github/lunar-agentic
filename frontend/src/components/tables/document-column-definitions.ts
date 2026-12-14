@@ -15,7 +15,6 @@ export function intakeSourceName(source?: LibraryIntakeSource | null) {
 }
 
 export function fileTypeName(fileType: string) {
-  if (fileType === "application/vnd.lunar.review") return "PDF / HTML";
   if (fileType === "application/pdf") return "PDF";
   if (fileType.startsWith("text/html")) return "HTML";
   return "文本";

@@ -6,7 +6,7 @@ PDF_BYTES = b"%PDF-1.4 fake pdf bytes"
 HTML_BYTES = b"<html><body>hi</body></html>"
 
 
-def _upload_pair(client: TestClient) -> tuple[str, str]:
+def _upload_documents(client: TestClient) -> tuple[str, str]:
     resp = client.post(
         "/api/files",
         files=[
@@ -21,49 +21,48 @@ def _upload_pair(client: TestClient) -> tuple[str, str]:
 
 
 def test_create_and_get(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    create = client.post("/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id})
+    _, html_id = _upload_documents(client)
+    create = client.post("/api/html-documents", json={"html_file_id": html_id})
     assert create.status_code == 201
     rc = create.json()
-    assert rc["pdf_file_id"] == pdf_id
+    assert "pdf_file_id" not in rc
     assert rc["html_file_id"] == html_id
     assert rc["update_at"] == rc["created_at"]
 
-    got = client.get(f"/api/review-cases/{rc['review_case_id']}")
+    got = client.get(f"/api/html-documents/{rc['review_case_id']}")
     assert got.status_code == 200
-    assert got.json()["pdf_file_id"] == pdf_id
+    assert "pdf_file_id" not in got.json()
     assert got.json()["html_file_id"] == html_id
     assert got.json()["update_at"] == rc["update_at"]
-    assert got.json()["pdf_filename"] == "doc.pdf"
+    assert "pdf_filename" not in got.json()
     assert got.json()["html_filename"] == "doc.html"
+    assert client.get(f"/api/review-cases/{rc['review_case_id']}").json() == got.json()
 
 
-def test_list_review_cases(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    client.post("/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id})
+def test_list_html_documents(client: TestClient) -> None:
+    _, html_id = _upload_documents(client)
+    client.post("/api/review-cases", json={"html_file_id": html_id})
 
-    resp = client.get("/api/review-cases", params={"page": 1, "size": 10})
+    resp = client.get("/api/html-documents", params={"page": 1, "size": 10})
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["total"] == 1
-    assert body["items"][0]["pdf_file_id"] == pdf_id
+    assert "pdf_file_id" not in body["items"][0]
     assert body["items"][0]["html_file_id"] == html_id
     assert body["items"][0]["update_at"] == body["items"][0]["created_at"]
-    assert body["items"][0]["pdf_filename"] == "doc.pdf"
+    assert "pdf_filename" not in body["items"][0]
     assert body["items"][0]["html_filename"] == "doc.html"
 
 
-def test_update_review_case_html(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    created = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+def test_update_html_document(client: TestClient) -> None:
+    _, html_id = _upload_documents(client)
+    created = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
     review_case_id = created["review_case_id"]
     updated_html = "<html><body><p>edited</p></body></html>"
 
     resp = client.put(
-        f"/api/review-cases/{review_case_id}/html",
+        f"/api/html-documents/{review_case_id}/html",
         json={
             "html": updated_html,
             "expected_version": created["html_version"],
@@ -73,10 +72,11 @@ def test_update_review_case_html(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["review_case_id"] == review_case_id
-    assert body["pdf_file_id"] == pdf_id
+    assert "pdf_file_id" not in body
     assert body["html_file_id"] != html_id
     assert body["html_filename"] == "doc.html"
     assert body["update_at"] != created["update_at"]
+    assert client.get(f"/api/review-cases/{review_case_id}").json() == body
 
     download = client.get(f"/api/files/{body['html_file_id']}/download")
     assert download.status_code == 200
@@ -84,23 +84,32 @@ def test_update_review_case_html(client: TestClient) -> None:
 
 
 def test_create_unknown_file_404(client: TestClient) -> None:
-    _, html_id = _upload_pair(client)
-    resp = client.post("/api/review-cases", json={"pdf_file_id": "nope", "html_file_id": html_id})
+    resp = client.post("/api/review-cases", json={"html_file_id": "nope"})
     assert resp.status_code == 404
 
 
 def test_create_type_mismatch_400(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    # swap roles: html id given as the pdf slot
-    resp = client.post("/api/review-cases", json={"pdf_file_id": html_id, "html_file_id": pdf_id})
+    pdf_id, _ = _upload_documents(client)
+    resp = client.post("/api/review-cases", json={"html_file_id": pdf_id})
     assert resp.status_code == 400
 
 
-def test_duplicate_pairing_allowed(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    body = {"pdf_file_id": pdf_id, "html_file_id": html_id}
+def test_create_rejects_the_legacy_pdf_association(client: TestClient) -> None:
+    pdf_id, html_id = _upload_documents(client)
+    response = client.post(
+        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
+    )
+    assert response.status_code == 422
+    assert client.get("/api/review-cases").json()["total"] == 0
+    assert client.get(f"/api/files/{pdf_id}/download").content == PDF_BYTES
+    assert client.get(f"/api/files/{html_id}/download").content == HTML_BYTES
+
+
+def test_html_documents_with_shared_content_get_distinct_ids(client: TestClient) -> None:
+    _, html_id = _upload_documents(client)
+    body = {"html_file_id": html_id}
     first = client.post("/api/review-cases", json=body).json()
-    second = client.post("/api/review-cases", json=body).json()
+    second = client.post("/api/html-documents", json=body).json()
     assert first["review_case_id"] != second["review_case_id"]
 
 
@@ -120,10 +129,8 @@ def test_update_review_case_html_unknown_404(client: TestClient) -> None:
 
 
 def test_update_review_case_html_rejects_unclosed_script(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    created = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+    _, html_id = _upload_documents(client)
+    created = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
 
     resp = client.put(
         f"/api/review-cases/{created['review_case_id']}/html",
@@ -138,10 +145,8 @@ def test_update_review_case_html_rejects_unclosed_script(client: TestClient) -> 
 
 
 def test_update_review_case_html_removes_review_nav_ui_div(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    created = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+    _, html_id = _upload_documents(client)
+    created = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
     updated_html = (
         "<html><body><p>safe</p>"
         '<div data-conversion-critic-review-nav-ui="true" '
@@ -167,10 +172,8 @@ def test_update_review_case_html_removes_review_nav_ui_div(client: TestClient) -
 
 
 def test_update_review_case_html_removes_style_tags(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    created = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+    _, html_id = _upload_documents(client)
+    created = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
     updated_html = (
         "<html><head><style>body { color: black; }</style>"
         '<style data-conversion-critic-review="true">'
@@ -196,28 +199,22 @@ def test_update_review_case_html_removes_style_tags(client: TestClient) -> None:
     assert b"<p>safe</p>" in download.content
 
 
-def test_delete_review_case_removes_unreferenced_files(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    created = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+def test_delete_html_document_removes_only_unreferenced_html(client: TestClient) -> None:
+    pdf_id, html_id = _upload_documents(client)
+    created = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
 
-    resp = client.delete(f"/api/review-cases/{created['review_case_id']}")
+    resp = client.delete(f"/api/html-documents/{created['review_case_id']}")
 
     assert resp.status_code == 204
     assert client.get(f"/api/review-cases/{created['review_case_id']}").status_code == 404
-    assert client.get(f"/api/files/{pdf_id}/download").status_code == 404
+    assert client.get(f"/api/files/{pdf_id}/download").status_code == 200
     assert client.get(f"/api/files/{html_id}/download").status_code == 404
 
 
 def test_delete_review_case_keeps_shared_files(client: TestClient) -> None:
-    pdf_id, html_id = _upload_pair(client)
-    first = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
-    second = client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()
+    pdf_id, html_id = _upload_documents(client)
+    first = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
+    second = client.post("/api/review-cases", json={"html_file_id": html_id}).json()
 
     resp = client.delete(f"/api/review-cases/{first['review_case_id']}")
 

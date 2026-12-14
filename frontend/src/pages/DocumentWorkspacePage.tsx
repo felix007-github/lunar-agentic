@@ -6,13 +6,12 @@ import type { HtmlEditorElement } from "@/components/editor/HtmlEditor";
 import { LibraryMaterialPreview } from "@/components/library/LibraryMaterialPreview";
 import { readContractCitationLink, resolveContractCitation, type ContractCitation } from "@/models/contract-citation";
 import {
-  getHumanLoopPath,
-  getPrivateReviewCaseId,
+  getPrivateHtmlDocumentId,
   hasReviewableHtml,
   isLibraryItemId,
 } from "@/models/library-review";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
-import { reviewCaseChatHistory } from "@/services/chat-history-api";
+import { htmlDocumentChatHistory } from "@/services/chat-history-api";
 import { documentEditLeaseUrl, DocumentEditLeaseLost, DocumentEditPermissionDenied } from "@/services/document-edit-lease";
 import { libraryApi } from "@/services/library-api";
 import type { LibraryItemContent } from "@/types/library";
@@ -28,7 +27,7 @@ import { DocumentLeaveDialog, DocumentPersistenceNotice, DocumentSaveStatus } fr
 import { EditorHeader } from "../components/editor/EditorHeader";
 import { DocumentEditPresence } from "../components/editor/DocumentEditPresence";
 import type { EditorSelectionContext } from "../types/editor-selection";
-import { useDocument, type ReviewDocumentSource } from "../hooks/editor/useDocument";
+import { useDocument, type HtmlDocumentSource } from "../hooks/editor/useDocument";
 import { EditorWorkspaceLayout } from "../layouts/EditorWorkspaceLayout";
 import { useAssistantPanelResize } from "../hooks/editor/useAssistantPanelResize";
 import { useAmendmentValidation } from "../hooks/editor/useAmendmentValidation";
@@ -42,7 +41,7 @@ export default function DocumentWorkspacePage() {
   const navigate = useNavigate();
   const { hash, state } = useLocation();
   const reference = useMemo(() => readContractCitationLink(hash), [hash]);
-  // A newly opened review can have a different ID from the file cited by Assistant.
+  // Older tabs may have been redirected from the ID cited by Assistant.
   const originalItemId: unknown = state?.contractCitationItemId;
   const citationItemId = reference && id && isLibraryItemId(id)
     ? typeof originalItemId === "string" && isLibraryItemId(originalItemId) ? originalItemId : id
@@ -67,19 +66,16 @@ export default function DocumentWorkspacePage() {
 
   if (id && isLibraryItemId(id)) {
     return <LibraryWorkspace key={id} itemId={id} onClose={closeDocument}
-      contractCitation={contractCitation} citationItemId={citationItemId} />;
+      contractCitation={contractCitation} />;
   }
-  return <ReviewCaseWorkspace key={id} source={{ reviewCaseId: id }} onClose={closeDocument} />;
+  return <HtmlDocumentWorkspace key={id} source={{ htmlDocumentId: id }} onClose={closeDocument} />;
 }
 
-function LibraryWorkspace({ itemId, onClose, contractCitation, citationItemId }: Readonly<{
+function LibraryWorkspace({ itemId, onClose, contractCitation }: Readonly<{
   itemId: string;
   onClose: () => void;
   contractCitation?: ContractCitation;
-  citationItemId?: string;
 }>) {
-  const navigate = useNavigate();
-  const { hash } = useLocation();
   const { user } = useAuth();
   const mayEdit = canEditDocuments(user);
   const [error, setError] = useState<string>();
@@ -92,55 +88,36 @@ function LibraryWorkspace({ itemId, onClose, contractCitation, citationItemId }:
     const controller = new AbortController();
     const signal = sessionRequestSignal(controller.signal);
 
-    async function openReview() {
+    async function openDocument() {
       const result = await libraryApi.item(itemId, signal);
       if (signal.aborted) return;
       if (!result.success || !result.data) throw new Error(result.message || "无法读取资料。");
 
-      const { item } = result.data;
-      if (item.requiresReview) {
-        const opened = await libraryApi.openHtmlReview(item.id, signal);
-        if (signal.aborted) return;
-        if (opened.status === 403) {
-          setDetail({ ...result.data, item: { ...item, canEdit: false, requiresReview: false } });
-          return;
-        }
-        const nextId = opened.data?.itemId;
-        if (!opened.success || !nextId || nextId === itemId) {
-          throw new Error(opened.message || "无法打开人工审核。");
-        }
-        await navigate(getHumanLoopPath(nextId) + hash, {
-          replace: true,
-          state: citationItemId ? { contractCitationItemId: citationItemId } : undefined,
-        });
-        return;
-      }
-      openedEditableItem.current = item.canEdit;
+      openedEditableItem.current = result.data.item.canEdit;
       setDetail(result.data);
       setError(undefined);
     }
 
-    void openReview().catch((failure: unknown) => {
+    void openDocument().catch((failure: unknown) => {
       if (!signal.aborted) {
-        setError(failure instanceof Error ? failure.message : "无法打开人工审核。");
+        setError(failure instanceof Error ? failure.message : "无法打开文档。");
       }
     });
     return () => controller.abort();
-  }, [citationItemId, hash, itemId, mayEdit, navigate]);
+  }, [itemId, mayEdit]);
 
   if (error) {
-    return <Alert type="error" showIcon message="无法打开人工审核" description={error}
+    return <Alert type="error" showIcon message="无法打开文档" description={error}
       action={<Link to="/files-center" replace>返回资料库</Link>} />;
   }
-  if (!detail) return <PageLoading text="正在打开人工审核…" />;
-  const privateCaseId = getPrivateReviewCaseId(detail.item);
-  if (privateCaseId) {
-    const pdf = detail.item.files?.find(file => file.fileType === "application/pdf");
-    return <ReviewCaseWorkspace source={{ reviewCaseId: privateCaseId }} onClose={onClose}
-      pdfUrl={pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined} contractCitation={contractCitation} />;
+  if (!detail) return <PageLoading text="正在打开文档…" />;
+  const privateDocumentId = getPrivateHtmlDocumentId(detail.item);
+  if (privateDocumentId) {
+    return <HtmlDocumentWorkspace source={{ htmlDocumentId: privateDocumentId }} onClose={onClose}
+      contractCitation={contractCitation} />;
   }
   if (detail.item.canEdit && hasReviewableHtml(detail.item)) {
-    return <ReviewCaseWorkspace source={{ libraryReview: detail }} onClose={onClose} contractCitation={contractCitation} />;
+    return <HtmlDocumentWorkspace source={{ libraryDocument: detail }} onClose={onClose} contractCitation={contractCitation} />;
   }
   return <LibraryReadOnlyWorkspace detail={detail} onClose={onClose} contractCitation={contractCitation} />;
 }
@@ -156,10 +133,9 @@ function LibraryReadOnlyWorkspace({ detail, onClose, contractCitation }: Readonl
     editPresence={lease.editor ? <DocumentEditPresence state="locked" editor={lease.editor} /> : undefined} />;
 }
 
-function ReviewCaseWorkspace({ source, onClose, pdfUrl, contractCitation }: Readonly<{
-  source: ReviewDocumentSource;
+function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
+  source: HtmlDocumentSource;
   onClose: () => void;
-  pdfUrl?: string;
   contractCitation?: ContractCitation;
 }>) {
   const { user, revalidate } = useAuth();
@@ -204,7 +180,7 @@ function ReviewCaseWorkspace({ source, onClose, pdfUrl, contractCitation }: Read
     version,
   } = documentState;
   useRevealContractCitation(htmlEditorRef, documentReady && editorMode === "rich" ? contractCitation : undefined, editorRevision);
-  const leaseUrl = documentReady ? documentEditLeaseUrl(documentId, Boolean(source.libraryReview)) : undefined;
+  const leaseUrl = documentReady ? documentEditLeaseUrl(documentId, Boolean(source.libraryDocument)) : undefined;
   const { state: editState, editor: editingUser, currentLeaseId, retry: retryEditLease } =
     useDocumentEditLease(leaseUrl, mayEdit, prepareToEdit, revalidate);
   const canEdit = documentReady && mayEdit && editState === "editing";
@@ -418,7 +394,7 @@ function ReviewCaseWorkspace({ source, onClose, pdfUrl, contractCitation }: Read
       ) : (
         <DocumentAssistant
           documentId={documentId}
-          historyStore={source.libraryReview ? undefined : reviewCaseChatHistory}
+          historyStore={source.libraryDocument ? undefined : htmlDocumentChatHistory}
           editorMode={modeSwitching ? "raw" : editorMode}
           editorRef={htmlEditorRef}
           onAccepted={() => void handleEditorAccepted()}
@@ -469,7 +445,6 @@ function ReviewCaseWorkspace({ source, onClose, pdfUrl, contractCitation }: Read
         <EditorHeader
           canSave={canEdit && !modeSwitching && !sourceExportBlocked && !conflict}
           saving={saving}
-          pdfUrl={pdfUrl ?? documentState.pdfUrl}
           title={documentTitle}
           editPresence={documentReady ? <DocumentEditPresence state={editState} editor={editingUser} onRetry={retryEditLease} /> : undefined}
           onClose={navigation.requestClose}

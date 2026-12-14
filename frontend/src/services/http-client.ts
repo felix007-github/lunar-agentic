@@ -81,10 +81,13 @@ class Request {
   async responseError(err: AxiosError) {
     const requestVersion = (err.config as CustomInternalAxiosRequestConfig | undefined)?.sessionVersion;
     if (err.response?.status === 401 && requestVersion === currentSessionVersion()) notifySessionExpired();
-    const res = err?.response?.data as (Partial<ResultObject<unknown>> & { detail?: unknown }) | undefined;
+    const res = err?.response?.data as (Partial<ResultObject<unknown>> & { error?: unknown; detail?: unknown }) | undefined;
     return Promise.resolve({
       success: false,
-      message: res?.message || (typeof res?.detail === "string" ? res.detail : undefined) || err.message || "Response error",
+      message: res?.message
+        || (typeof res?.error === "string" ? res.error : undefined)
+        || (typeof res?.detail === "string" ? res.detail : undefined)
+        || err.message || "Response error",
       ...(err.response && { status: err.response.status }),
     });
   }

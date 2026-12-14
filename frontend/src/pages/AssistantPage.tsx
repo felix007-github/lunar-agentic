@@ -18,6 +18,7 @@ import { streamChat } from '../services/search-stream.mjs';
 import type { AssistantAiStatus, ChatState, Conversation, Message } from '../types/search';
 
 type FilePreview = { id: string; open: boolean };
+type ChatCompletion = { conversation: Conversation } | { conversationId: string; requestId: string };
 
 const aiStatusText = {
   checking: '正在探测助手服务…',
@@ -175,33 +176,59 @@ export function AssistantPage() {
     setStatus(''); textarea.current?.focus();
   }
   async function streamReply(chat: Conversation, requestId: string, payload: unknown, instruction: string) {
-    const pending: Message = { role: 'assistant', content: '', status: 'pending', requestId };
-    const messages = [...chat.messages, { role: 'user', content: instruction, status: 'complete' }, pending];
+    const signal = lifetime.current?.signal;
+    const pending: Message = { id: 'assistant:' + requestId, role: 'assistant', content: '', status: 'pending', requestId };
+    const messages = [...chat.messages, { id: 'user:' + requestId, role: 'user', content: instruction, status: 'complete' }, pending];
+    const applyHistory = (saved: Conversation) => {
+      if (saved.id !== chat.id) return false;
+      setConversation(current => current?.id === chat.id ? saved : current);
+      const answer = saved.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
+      if (answer?.status !== 'complete') return false;
+      const { kind, sources } = answer;
+      setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document') && !sources?.length)
+        ? '可以继续补充条件或追问。' : '回答完成，可展开查看本轮引用资料。');
+      return true;
+    };
+    let acknowledged = false;
     follow.current = true;
     setConversation({ ...chat, messages });
     try {
-      const result = await streamChat(searchApi.chatEndpoint, payload, (kind: string, value: { text: string }) => {
-        if (lifetime.current?.signal.aborted) return;
+      const completion = await streamChat(searchApi.chatEndpoint, payload, (kind: string, value: { text: string }) => {
+        if (signal?.aborted) return;
         if (kind === 'stage') { setStatus(value.text); pending.stage = value.text; }
         if (kind === 'delta') { pending.content += value.text; pending.status = 'streaming'; }
         setConversation(current => current?.id === chat.id ? { ...current, messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId ? { ...pending } : message) } : current);
-      }, lifetime.current?.signal) as { conversation: Conversation; result: { kind: string; sources?: Message['sources'] } };
-      if (lifetime.current?.signal.aborted) return;
-      setConversation(result.conversation);
-      const { kind, sources } = result.result;
-      setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document') && !sources?.length)
-        ? '可以继续补充条件或追问。' : '回答完成，可展开查看本轮引用资料。');
-      try { setState(await searchApi.state(lifetime.current?.signal)); } catch { /* A list refresh cannot invalidate the saved reply. */ }
-    } catch (error) {
-      if (lifetime.current?.signal.aborted) return;
-      setStatus(errorText(error));
-      try {
-        setConversation(await searchApi.conversation(chat.id, lifetime.current?.signal));
-      } catch {
-        setConversation(current => current?.id === chat.id ? { ...current, messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId ? { ...pending, status: 'failed', content: '未取得本轮回复，请刷新会话查看实际结果。' } : message) } : current);
+      }, signal) as ChatCompletion;
+      if (signal?.aborted) return;
+      let saved: Conversation;
+      if ('conversation' in completion) {
+        saved = completion.conversation;
+      } else {
+        if (completion.conversationId !== chat.id || completion.requestId !== requestId) throw new Error('回复确认与当前请求不匹配。');
+        acknowledged = true;
+        saved = await searchApi.forRequest(requestId, signal);
       }
-      try { setState(await searchApi.state(lifetime.current?.signal)); } catch { /* Keep the last known conversation list. */ }
-    } finally { if (!lifetime.current?.signal.aborted) textarea.current?.focus(); }
+      if (signal?.aborted) return;
+      if (!applyHistory(saved)) throw new Error('无法确认本轮回复，请刷新会话查看。');
+    } catch (error) {
+      if (signal?.aborted) return;
+      const recovered = await searchApi.conversation(chat.id, signal).catch(() => undefined);
+      if (signal?.aborted) return;
+      if (recovered && applyHistory(recovered)) return;
+      const unavailable = acknowledged ? '回复已保存，暂时无法读取，请刷新会话查看。' : '未取得本轮回复，请刷新会话查看实际结果。';
+      setStatus(acknowledged ? unavailable : errorText(error));
+      if (recovered?.id !== chat.id) {
+        setConversation(current => current?.id === chat.id ? { ...current, messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId ? { ...pending, status: acknowledged ? 'complete' : 'failed', content: unavailable } : message) } : current);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        try {
+          const next = await searchApi.state(signal);
+          if (!signal?.aborted) setState(next);
+        } catch { /* Keep the last known conversation list. */ }
+        if (!signal?.aborted) textarea.current?.focus();
+      }
+    }
   }
   async function send(choice?: { message: Message; index: number }) {
     const clarificationRequestId = choice?.message.requestId;

@@ -8,9 +8,9 @@ from tests.documents.test_file_cleanup import HTML, make_case
 
 def test_stale_save_does_not_change_files_pins_or_document(client):
     store = client.app.state.documents.store
-    case_id, _, _ = make_case(store)
+    case_id, _ = make_case(store)
     store.retain_all_files()
-    endpoint = f"/api/review-cases/{case_id}"
+    endpoint = f"/api/html-documents/{case_id}"
     original = client.get(endpoint).json()
     assert original["html"] == HTML
     first = client.put(
@@ -23,7 +23,7 @@ def test_stale_save_does_not_change_files_pins_or_document(client):
     files = {path.name: path.read_bytes() for path in store.files_dir.iterdir()}
     with closing(store._connect()) as conn:
         pins = [dict(row) for row in conn.execute("SELECT * FROM library_files ORDER BY file_id")]
-        assert len(pins) == 2
+        assert len(pins) == 1
     rejected = "<p>This local draft must stay local</p>"
     conflict = client.put(
         endpoint + "/html",
@@ -41,8 +41,8 @@ def test_stale_save_does_not_change_files_pins_or_document(client):
 
 def test_content_returning_to_the_same_bytes_still_conflicts_with_old_version(client):
     store = client.app.state.documents.store
-    case_id, _, _ = make_case(store)
-    endpoint = f"/api/review-cases/{case_id}"
+    case_id, _ = make_case(store)
+    endpoint = f"/api/html-documents/{case_id}"
     initial = client.get(endpoint).json()
     changed = client.put(
         endpoint + "/html",
@@ -66,8 +66,8 @@ def test_content_returning_to_the_same_bytes_still_conflicts_with_old_version(cl
 
 def test_version_is_required_and_server_returns_sanitized_snapshot(client):
     store = client.app.state.documents.store
-    case_id, _, _ = make_case(store)
-    endpoint = f"/api/review-cases/{case_id}"
+    case_id, _ = make_case(store)
+    endpoint = f"/api/html-documents/{case_id}"
     initial = client.get(endpoint).json()
     assert client.put(endpoint + "/html", json={"html": "<p>No baseline</p>"}).status_code == 422
     assert client.get(endpoint).json() == initial

@@ -56,8 +56,8 @@ const errors = [];
 let sessionCookie = "";
 try {
   await vite.listen();
-  const ui = new URL(vite.resolvedUrls.local[0]).origin;
-  const uiPort = new URL(ui).port;
+  const uiPort = String(vite.httpServer.address().port);
+  const ui = `http://127.0.0.1:${uiPort}`;
   async function startBackend() {
     const child = spawn(python, ["-m", "tests.citations.browser_server"], {
       cwd: service,
@@ -101,12 +101,18 @@ try {
   browser = await puppeteer.launch({ headless: true, protocolTimeout: 60000 });
   const page = await browser.newPage();
   const modelRequests = [];
+  const previewRequests = [];
+  const summaryRequests = [];
   let renewalRequests = 0;
   const isRenewal = request => request.method() === "POST"
     && new URL(request.url()).pathname === "/api/auth/session/renew";
   page.on("request", request => {
     if (isRenewal(request)) renewalRequests++;
-    const path = new URL(request.url()).pathname;
+    const url = new URL(request.url());
+    const path = url.pathname;
+    if (request.method() === 'GET' && /^\/api\/citations\/documents\/[^/]+$/.test(path)) {
+      (url.searchParams.get('include_preview') === 'false' ? summaryRequests : previewRequests).push(path);
+    }
     if (request.method() === "POST" && (path === "/api/legal/chat" || path.endsWith("/analyze"))) {
       modelRequests.push(path);
     }
@@ -193,6 +199,11 @@ try {
   const upload = directory + "sample.html";
   writeFileSync(upload, source);
   const chooser = page.waitForFileChooser();
+  const metadataRequested = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return request.method() === 'GET' && /^\/api\/citations\/documents\/[^/]+$/.test(url.pathname)
+      && url.searchParams.get('include_preview') === 'false';
+  });
   await page.focus(addAttachment);
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.activeElement?.id === "upload-html");
@@ -211,6 +222,9 @@ try {
   assert.equal(new URL(page.url()).pathname, "/assistant");
   assert.ok(chatId);
   const endpoint = "/api/citations/documents/" + id;
+  await metadataRequested;
+  assert.ok(summaryRequests.includes(endpoint), "The saved attachment card requests metadata");
+  assert.deepEqual(previewRequests, [], "The card must not load the full preview until opened");
   const chat = await get("/api/legal/conversations/" + chatId);
   assert.equal(chat.messages[0].kind, "citation_upload");
   assert.match(chat.messages[0].content, /上传/);
@@ -317,6 +331,7 @@ try {
     );
   }
   await openPreview();
+  assert.deepEqual(previewRequests, [endpoint], "Opening the card loads its full preview once");
   await page.waitForSelector(previewClose + " wt-icon-clear svg", { visible: true });
   assert.equal(await page.$(".assistant-page .chat-header, .assistant-page #refresh, .assistant-page .sidebar .brand"), null);
   assert.equal(await page.$(previewPanel + " [data-download-citations]"), null);

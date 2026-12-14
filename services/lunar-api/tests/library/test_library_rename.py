@@ -9,7 +9,7 @@ from lunar_api.services.library.service import LibraryService
 from tests.library.reference_fixtures import reference, seed_snapshots
 from tests.library.test_data_bank_isolation import REFERENCE, seed_user_references
 from tests.library.test_data_bank_isolation import environment as authenticated_environment
-from tests.library.test_library import ORIGIN, upload
+from tests.library.test_library import ORIGIN, reviewed_html, upload
 from tests.library.test_library import environment as environment
 
 __all__ = ["authenticated_environment"]
@@ -46,7 +46,7 @@ def test_standalone_rename_persists_after_reload_and_keeps_original_source(envir
     assert reopened.list(title="original")["total"] == 0
     assert reopened.list(q="original.html")["items"] == [updated]
     assert upload(client, [("again.html", original, "text/html")])["items"] == [updated]
-    row = app.state.documents.store.get_file(item["sourceId"])
+    row = app.state.documents.store.get_file(item["htmlFileId"])
     assert row["filename"] == "original.html"
     downloaded = client.get("/api/library/items/" + item["id"] + "/download")
     assert downloaded.content == original
@@ -55,22 +55,24 @@ def test_standalone_rename_persists_after_reload_and_keeps_original_source(envir
     assert "script-src 'none'" in downloaded.headers["content-security-policy"]
 
 
-def test_rename_a_pair_does_not_rename_other_cases_or_its_component_files(environment):
+def test_rename_review_html_leaves_other_html_and_pdf_names_intact(environment):
     client, app = environment
-    pdf = ("shared.pdf", b"%PDF-1.4 rename source", "application/pdf")
-    first = upload(client, [pdf, ("first.html", b"<p>First case</p>", "text/html")], "law")
-    second = upload(client, [pdf, ("second.html", b"<p>Second case</p>", "text/html")], "report")
-    group, other = first["items"][0], second["items"][0]
-    renamed = rename(client, group, "法规修订核对")
-    assert_renamed(group, renamed, "法规修订核对")
+    (pdf,) = upload(client, [("separate.pdf", b"%PDF-1.4 rename source", "application/pdf")])[
+        "items"
+    ]
+    store = app.state.documents.store
+    review = reviewed_html(client, store, ("first.html", b"<p>First case</p>", "text/html"), "law")
+    other = reviewed_html(
+        client, store, ("second.html", b"<p>Second case</p>", "text/html"), "report"
+    )
+    renamed = rename(client, review, "法规修订核对")
+    assert_renamed(review, renamed, "法规修订核对")
     assert client.get("/api/library/items/" + other["id"]).json()["item"] == other
-    for variant in group["files"]:
-        route = "/api/library/items/" + variant["id"]
-        component = client.get(route).json()["item"]
-        assert component["title"] == component["filename"] == variant["filename"]
-        assert client.patch(route, json={"title": "Forbidden alias rename"}).status_code == 409
-        assert download_filename(client.get(route + "/download")) == variant["filename"]
-    downloaded = client.get("/api/library/items/" + group["id"] + "/download")
+    route = "/api/library/items/file:" + review["htmlFileId"]
+    assert client.patch(route, json={"title": "Forbidden blob rename"}).status_code == 404
+    assert client.get(route + "/download").status_code == 404
+    assert client.get("/api/library/items/" + pdf["id"]).json()["item"] == pdf
+    downloaded = client.get("/api/library/items/" + review["id"] + "/download")
     assert downloaded.content == b"<p>First case</p>"
     assert download_filename(downloaded) == "法规修订核对.html"
     assert downloaded.headers["content-type"].startswith("text/html")

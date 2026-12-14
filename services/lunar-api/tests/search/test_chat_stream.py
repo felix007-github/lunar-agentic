@@ -47,12 +47,52 @@ class StreamTests(AssistantChatTestCase):
         self.assertEqual(text, REPLY)
         kind, value = events[-1]
         self.assertEqual(kind, "done")
-        self.assertEqual(value["result"]["text"], REPLY)
-        self.assertEqual(value["conversation"]["messages"][-1]["status"], "complete")
+        self.assertEqual(
+            value, {"conversationId": cid, "requestId": payload["requestId"], "cached": False}
+        )
+        saved = await self.client.get("/api/legal/chat/requests/" + payload["requestId"])
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["messages"][-1]["content"], REPLY)
+        self.assertEqual(saved.json()["messages"][-1]["status"], "complete")
         self.assertEqual(len(self.provider.calls), 1)
         again = await self.client.post("/api/legal/chat", json=payload, headers=headers)
         self.assertIn('"cached": true', again.text)
+        json_replay = await self.client.post("/api/legal/chat", json=payload)
+        self.assertEqual(json_replay.json()["conversation"], saved.json())
+        self.assertEqual(json_replay.json()["result"]["text"], REPLY)
         self.assertEqual(len(self.provider.calls), 1)
+
+    async def test_completion_receipt_does_not_include_long_conversation(self):
+        chat = self.repository.create_conversation()
+        history = [
+            {
+                "id": f"history-{index}",
+                "role": "assistant",
+                "status": "complete",
+                "content": "旧" * 5000,
+            }
+            for index in range(410)
+        ]
+        chat["messages"] = history
+        data = json.dumps(chat, ensure_ascii=False)
+        self.assertGreater(len(data), 2_000_000)
+        with self.repository.transaction() as db:
+            db.execute("UPDATE conversations SET data=? WHERE id=?", (data, chat["id"]))
+        payload = {"conversationId": chat["id"], "requestId": str(uuid4()), "message": "你好"}
+        response = await self.client.post(
+            "/api/legal/chat", json=payload, headers={"Accept": "text/event-stream"}
+        )
+        self.assertEqual(response.status_code, 200)
+        final = response.text.strip().split("\n\n")[-1]
+        self.assertTrue(final.startswith("event: done\n"))
+        receipt = json.loads(final.split("data: ", 1)[1])
+        self.assertEqual(
+            receipt,
+            {"conversationId": chat["id"], "requestId": payload["requestId"], "cached": False},
+        )
+        saved = (await self.client.get("/api/legal/chat/requests/" + receipt["requestId"])).json()
+        self.assertEqual(saved["messages"][:-2], history)
+        self.assertEqual(saved["messages"][-1]["content"], REPLY)
 
     async def test_delta_arrives_before_model_finishes_and_disconnect_cancels(self):
         gate, closed = asyncio.Event(), asyncio.Event()

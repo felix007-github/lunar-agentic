@@ -5,11 +5,12 @@ import anyio
 
 from lunar_api.common.studio.errors import ServiceError
 from lunar_api.schemas.studio.contracts import transport_response
+from lunar_api.services.studio.chat import finishes_turn
 
 logger = logging.getLogger(__name__)
 
 
-async def run_chat(request, turn, chat, provider, emit=None):
+async def run_chat(request, turn, chat, provider, emit=None, *, finalize=None):
     prepared = saved = False
 
     async def record(status, message=None):
@@ -35,25 +36,30 @@ async def run_chat(request, turn, chat, provider, emit=None):
         if emit:
             await emit("progress", {"stage": "validating", "message": "回复已生成，正在校验结果"})
         result = transport_response(request, result)
-        if turn:
-            terminal = (
-                result["kind"] in ("message", "proposal")
-                and request.get("requestMode") != "summary-chunk"
+        if turn and finishes_turn(request, result):
+            persistence = asyncio.create_task(
+                finalize(model_request, result)
+                if finalize is not None
+                else chat.finish(model_request, turn, result)
             )
-            persistence = asyncio.create_task(chat.finish(model_request, turn, result))
             try:
                 await asyncio.shield(persistence)
             except asyncio.CancelledError:
-                # Complete both history writes even if the browser closes between them.
+                # Keep the entire validated result commit alive after a disconnect.
                 with anyio.CancelScope(shield=True):
-                    try:
-                        await persistence
-                    except Exception:
+                    while not persistence.done():
+                        try:
+                            await asyncio.shield(persistence)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    if persistence.cancelled() or persistence.exception() is not None:
                         await record("error", "聊天记录保存失败，请重新加载。")
                     else:
-                        saved = terminal
+                        saved = True
                 raise
-            saved = terminal
+            saved = True
         return result
     except asyncio.CancelledError:
         await record("stopped")

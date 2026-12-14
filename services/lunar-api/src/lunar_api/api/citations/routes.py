@@ -47,6 +47,7 @@ async def upload(
     file: Annotated[UploadFile, File()],
     conversationId: Annotated[str | None, Form()] = None,
     instruction: Annotated[str, Form(max_length=6000)] = "",
+    include_preview: bool = True,
 ):
     if conversationId:
         await request.app.state.conversations.get(conversationId)
@@ -68,7 +69,7 @@ async def upload(
         conversationId,
         instruction.strip(),
     )
-    return await run_blocking(detail, value)
+    return await run_blocking(detail if include_preview else summary, value)
 
 
 @router.post("/documents/{identifier}/conversation")
@@ -77,8 +78,9 @@ async def conversation(identifier: str, request: Request):
 
 
 @router.get("/documents/{identifier}")
-def document(identifier: str, request: Request):
-    return detail(saved_document(request, identifier))
+def document(identifier: str, request: Request, include_preview: bool = True):
+    value = saved_document(request, identifier)
+    return detail(value) if include_preview else summary(value)
 
 
 @router.get("/documents/{identifier}/export")

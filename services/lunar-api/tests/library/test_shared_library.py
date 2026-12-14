@@ -1,6 +1,9 @@
 """Shared documents use public IDs while application workloads remain owner-scoped."""
 
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,7 +19,7 @@ from lunar_api.runtime.tenancy import user_settings
 from lunar_api.services.library import shared as shared
 from lunar_api.services.library.service import LibraryService
 from lunar_api.services.library.shared import SharedLibraryCatalog
-from lunar_api.storage.database import PostgresDatabase
+from lunar_api.storage.database import PostgresConnection, PostgresDatabase
 from tests.database import Store, database_for
 from tests.library.reference_fixtures import seed_snapshots
 
@@ -44,12 +47,12 @@ def uploaded(library, user, name="source.html", *, body=HTML, kind="law"):
     return library.upload([(name, "text/html", body)], kind, uploader=user)["items"][0]
 
 
-def paired(library, user):
-    return library.upload(
-        [("paired.pdf", "application/pdf", PDF), ("paired.html", "text/html", HTML)],
-        "report",
-        uploader=user,
-    )["items"][0]
+def uploaded_pdf(library, user, name="source.pdf", *, kind="report"):
+    return library.upload([(name, "application/pdf", PDF)], kind, uploader=user)["items"][0]
+
+
+def reviewed(library, user, *, html_name="reviewed.html", body=HTML, kind="report"):
+    return uploaded(library, user, html_name, body=body, kind=kind)
 
 
 def expect_status(status, function, *args, **kwargs):
@@ -119,7 +122,7 @@ def test_same_file_hash_and_reference_id_keep_each_owners_names_metadata_and_con
     env = environment
     left = uploaded(env.owner_library, env.owner, "owner.html", kind="law")
     right = uploaded(env.member_library, env.member, "member.html", kind="contract")
-    assert left["id"] == right["id"]
+    assert left["htmlFileId"] == right["htmlFileId"] and left["id"] != right["id"]
     env.owner_library.rename(left["id"], "Owner's law")
     env.member_library.rename(right["id"], "Member's contract")
     seed_snapshots(env.owner_library, [reference("Owner reference body")])
@@ -165,11 +168,7 @@ def test_contract_index_searches_literal_parties_and_refreshes_saved_revisions(e
         body=f"<p>乙方为{counterparty}。</p>".encode(),
         kind="contract",
     )
-    group = env.member_library.upload(
-        [("paired.pdf", "application/pdf", PDF), ("paired.html", "text/html", original.encode())],
-        "contract",
-        uploader=env.member,
-    )["items"][0]
+    group = reviewed(env.member_library, env.member, body=original.encode(), kind="contract")
     item_id = public_id(env, env.member, group["id"])
     (match,) = env.catalog.search_contracts(counterparty, company)
     assert match["itemId"] == item_id
@@ -191,15 +190,15 @@ def test_contract_index_searches_literal_parties_and_refreshes_saved_revisions(e
     assert any("Bitmap Index Scan on data_bank_contracts_body_trgm" in line for (line,) in plan)
 
     revised = original.replace("拾光<br>数字工坊", "青禾数据工坊").replace("80 元", "90 元")
-    env.member_store.update_review_case_html(
-        group["reviewCaseId"], revised, expected_version=group["htmlVersion"]
+    env.member_store.update_html_document(
+        group["htmlDocumentId"], revised, expected_version=group["htmlVersion"]
     )
     assert env.catalog.search_contracts(counterparty, company) == []
     (updated,) = env.catalog.search_contracts("青禾数据工坊", company)
     assert updated["itemId"] == item_id
     assert updated["blocks"][-1]["text"] == "服务费 90 元。"
 
-    env.member_library.delete_review(group["reviewCaseId"])
+    env.member_library.delete(group["id"])
     assert all(
         hit["itemId"] != item_id for hit in env.catalog.search_contracts("青禾数据工坊", company)
     )
@@ -228,14 +227,14 @@ def test_related_search_covers_all_published_types_and_keeps_bilateral_scope(
         body=f"<h1>服务协议</h1><p>甲方为{company}，乙方为{name}。</p>".encode(),
         kind="contract",
     )
-    case = env.member_library.upload(
-        [
-            (f"{name}案例.pdf", "application/pdf", PDF),
-            ("判例正文.html", "text/html", f"<p>法院核对{company}与{alias}的交付。</p>".encode()),
-        ],
-        "case",
-        uploader=env.member,
-    )["items"][0]
+    case_pdf = uploaded_pdf(env.member_library, env.member, f"{name}案例.pdf", kind="case")
+    case = reviewed(
+        env.member_library,
+        env.member,
+        html_name="判例正文.html",
+        body=f"<p>法院核对{company}与{alias}的交付。</p>".encode(),
+        kind="case",
+    )
     pdf = env.owner_library.upload(
         [(f"{alias}报告.pdf", "application/pdf", PDF + b" title-only")],
         "report",
@@ -253,21 +252,25 @@ def test_related_search_covers_all_published_types_and_keeps_bilateral_scope(
     hits = {item["itemId"]: item for item in result["items"]}
     contract_id = public_id(env, env.owner, contract["id"])
     case_id = public_id(env, env.member, case["id"])
+    case_pdf_id = public_id(env, env.member, case_pdf["id"])
     pdf_id = public_id(env, env.owner, pdf["id"])
     reference_id = public_id(env, env.owner, ref["id"])
-    assert set(hits) == {contract_id, case_id, pdf_id, reference_id}
-    assert result["total"] == 4
+    assert set(hits) == {contract_id, case_id, case_pdf_id, pdf_id, reference_id}
+    assert result["total"] == 5
     assert hits[contract_id]["matchedBlock"] == 1
     assert hits[case_id]["documentType"] == "case"
     assert hits[case_id]["matchedTerm"] == alias
     assert {"title", "itemId", "blocks", "matchedBlock", "documentType"} == hits[pdf_id].keys()
     assert hits[pdf_id]["matchedBlock"] is None and hits[pdf_id]["blocks"] == []
+    assert hits[case_pdf_id]["matchedBlock"] is None and hits[case_pdf_id]["blocks"] == []
     assert name in hits[reference_id]["blocks"][0]["text"]
     assert env.catalog.search_related("栖原%") == {"items": [], "total": 0}
     assert [item["itemId"] for item in env.catalog.search_contracts(name, company)] == [contract_id]
 
-    env.member_store.update_review_case_html(
-        case["reviewCaseId"], "<p>澄明设计事务所的交付。</p>", expected_version=case["htmlVersion"]
+    env.member_store.update_html_document(
+        case["htmlDocumentId"],
+        "<p>澄明设计事务所的交付。</p>",
+        expected_version=case["htmlVersion"],
     )
     (updated,) = env.catalog.search_related("澄明设计事务所")["items"]
     assert updated["itemId"] == case_id
@@ -279,47 +282,36 @@ def test_related_search_covers_all_published_types_and_keeps_bilateral_scope(
     env.owner_library.delete(pdf["id"])
     monkeypatch.setattr(contract_index, "_MAX_RELATED", 1)
     limited = env.catalog.search_related(alias)
-    # The original PDF filename on the paired case remains searchable after renaming.
+    # The PDF filename matches its own independent row after renaming the HTML.
     assert limited["total"] == 3
     assert len(limited["items"]) == 1
 
 
-def test_startup_migrates_existing_foreign_documents_before_read_only_catalog_access(environment):
+def test_startup_keeps_legacy_file_public_id_for_a_foreign_html_document(environment):
     env = environment
-    group = paired(env.member_library, env.member)
-    case_id = group["reviewCaseId"]
-    with closing(env.member_database.connect("documents")) as db, db:
-        db.execute("ALTER TABLE review_cases DROP COLUMN html_version")
-        db.execute("ALTER TABLE files RENAME COLUMN file_type TO content_type")
-        for table in ("files", "review_cases", "library_references"):
-            db.raw.execute(
-                f"ALTER TABLE {table} DROP COLUMN last_modified_at, DROP COLUMN last_modified_by"
-            )
-        db.execute("DELETE FROM schema_migrations WHERE version IN (4,7,8,9)")
+    file, _ = env.member_store.save_file("legacy.html", "text/html", HTML)
+    identifier = public_id(env, env.member, "file:" + file["id"])
+    missing_html = b"<p>A file that had already been removed at migration time.</p>"
+    missing_id = public_id(env, env.member, "file:" + hashlib.sha256(missing_html).hexdigest())
     idle_paths = user_settings(env.settings, env.database, env.idle).paths
     env.catalog.migrate_existing_documents()
-    with closing(env.member_database.connect("documents")) as db:
-        row = db.execute("SELECT html_version FROM review_cases WHERE id=?", (case_id,)).fetchone()
-        assert len(row[0]) == 32
-        assert db.execute("SELECT 1 FROM schema_migrations WHERE version=4").fetchone()
-    # The owner has not opened its application since the upgrade. A different
-    # user still gets a complete, versioned snapshot through the shared library.
     view = env.catalog.for_user(env.owner, env.owner_library)
-    identifier = public_id(env, env.member, group["id"])
     detail = view.detail(identifier)
-    assert detail["item"]["htmlVersion"] == row[0]
-    assert detail["item"]["fileType"] == "application/vnd.lunar.review"
-    assert {file["fileType"] for file in detail["item"]["files"]} == {
-        "application/pdf",
-        "text/html",
-    }
-    assert detail["item"]["lastModifiedAt"] is None
-    assert detail["item"]["lastModifiedBy"] is None
+    assert detail["item"]["id"] == identifier
+    assert len(detail["item"]["htmlVersion"]) == 32
+    assert detail["item"]["fileType"] == "text/html"
+    assert {"files", "htmlFileId", "htmlDocumentId"}.isdisjoint(detail["item"])
     assert detail["content"] == HTML.decode()
-    assert "reviewCaseId" not in detail["item"]
     renamed = view.rename(identifier, "Named during foreign access")
-    assert renamed["lastModifiedAt"] > detail["item"]["updatedAt"]
+    assert renamed["id"] == identifier
     assert renamed["lastModifiedBy"] == env.owner["username"]
+    view.delete(identifier)
+    replacement = uploaded(env.member_library, env.member, "legacy.html")
+    uploaded(env.member_library, env.member, "missing.html", body=missing_html)
+    env.catalog.migrate_existing_documents()
+    expect_status(404, view.detail, identifier)
+    expect_status(404, view.detail, missing_id)
+    assert public_id(env, env.member, replacement["id"]) != identifier
     assert not any(path.exists() for path in idle_paths.values())
     with closing(env.database.existing_connection("auth")) as db:
         assert (
@@ -330,6 +322,35 @@ def test_startup_migrates_existing_foreign_documents_before_read_only_catalog_ac
         )
 
 
+def test_original_public_alias_can_still_select_the_current_html_in_rag(environment):
+    env = environment
+    item = uploaded(env.member_library, env.member, kind="contract")
+    canonical = public_id(env, env.member, item["id"])
+    alias = public_id(env, env.member, "file:" + item["htmlFileId"])
+    with closing(env.member_database.connect("documents")) as connection, connection:
+        connection.execute(
+            "INSERT INTO html_document_file_aliases(original_file_id,document_id) VALUES(?,?)",
+            (item["htmlFileId"], item["htmlDocumentId"]),
+        )
+    env.catalog.migrate_existing_documents()
+    view = env.catalog.for_user(env.owner, env.owner_library)
+    assert view.detail(alias)["item"]["id"] == canonical
+    assert view.list(item_id=alias)["items"][0]["id"] == canonical
+    env.member_store.update_html_document(
+        item["htmlDocumentId"],
+        "<p>Latest contract clause.</p>",
+        expected_version=item["htmlVersion"],
+    )
+    snapshot = env.catalog.retrieval_snapshot(f"资料 ID：{alias} 的条款")
+    (document,) = snapshot["documents"]
+    assert document["itemId"] == canonical
+    assert document["blocks"][0]["text"] == "Latest contract clause."
+    view.delete(canonical)
+    uploaded(env.member_library, env.member, kind="contract")
+    env.catalog.migrate_existing_documents()
+    expect_status(404, view.detail, alias)
+
+
 def test_legacy_identifiers_are_rejected_even_for_the_owner(environment):
     env = environment
     owner_only = uploaded(env.owner_library, env.owner)
@@ -338,91 +359,91 @@ def test_legacy_identifiers_are_rejected_even_for_the_owner(environment):
     expect_status(404, view.resolve, owner_only["id"])
     assert view.detail(public_id(env, env.owner, owner_only["id"]))["content"] == HTML.decode()
     own = uploaded(env.member_library, env.member)
-    assert own["id"] == owner_only["id"]
+    assert own["htmlFileId"] == owner_only["htmlFileId"]
     expect_status(404, view.detail, own["id"])
     expect_status(404, view.detail, f"shared:{env.member['id']}:{own['id']}")
     assert view.detail(public_id(env, env.member, own["id"]))["item"]["canRename"]
 
 
-def test_standalone_html_can_be_opened_by_an_admin_without_private_workspace_access(environment):
+def test_admin_opens_sharing_without_promoting_the_html_or_seeing_private_id(environment):
     env = environment
     item = uploaded(env.member_library, env.member)
     identifier = public_id(env, env.member, item["id"])
     member = env.catalog.for_user(env.member, env.member_library)
     admin = env.catalog.for_user(env.owner, env.owner_library)
     assert member.detail(identifier)["item"]["canOpenPrivateWorkspace"]
-    assert admin.detail(identifier)["item"]["requiresReview"]
-
-    opened = admin.open_html_review(identifier)
-    assert set(opened) == {"itemId"}
-    case_id = member.detail(opened["itemId"])["item"]["reviewCaseId"]
-    assert opened["itemId"] == public_id(env, env.member, "review:" + case_id)
-    expect_status(403, member.open_html_review, identifier)
-    assert admin.open_html_review(opened["itemId"]) == opened
-    assert env.owner_store.list_review_cases()[1] == 0
-    review = admin.detail(opened["itemId"])
-    assert review["content"] == HTML.decode()
-    assert not review["item"]["canOpenPrivateWorkspace"]
-    assert not review["item"]["requiresReview"]
-    assert "reviewCaseId" not in review["item"]
+    assert member.detail(identifier)["item"]["htmlDocumentId"] == item["htmlDocumentId"]
+    detail = admin.detail(identifier)
+    assert detail["content"] == HTML.decode()
+    assert detail["item"]["canEdit"]
+    assert not detail["item"]["canOpenPrivateWorkspace"]
+    assert "htmlDocumentId" not in detail["item"]
+    assert env.owner_store.list_html_documents()[1] == 0
+    assert env.member_store.list_html_documents()[1] == 1
 
 
-def test_pair_variants_have_short_ids_and_private_workspace_flags_follow_the_actor(environment):
+def test_pdf_and_html_have_separate_rows_and_keep_actor_permissions(environment):
     env = environment
-    group = paired(env.owner_library, env.owner)
+    group = reviewed(env.owner_library, env.owner)
+    pdf = uploaded_pdf(env.owner_library, env.owner)
+    pdf_id = public_id(env, env.owner, pdf["id"])
     foreign = env.catalog.for_user(env.member, env.member_library)
     identifier = public_id(env, env.owner, group["id"])
     detail = foreign.detail(identifier)["item"]
-    assert detail["id"] == identifier and "reviewCaseId" not in detail
+    assert detail["id"] == identifier and "htmlDocumentId" not in detail
     assert not any(
         detail[key]
         for key in (
             "canRename",
             "canDelete",
-            "canDeleteReview",
             "canEdit",
             "canOpenPrivateWorkspace",
         )
     )
-    for variant, original in zip(detail["files"], group["files"], strict=True):
-        assert variant["id"] == public_id(env, env.owner, original["id"])
-        assert not {"ownerId", "localId", "sourceId"} & variant.keys()
-        item, content = foreign.resolve(variant["id"])
-        assert item["id"] == variant["id"]
-        assert content == (PDF if variant["fileType"] == "application/pdf" else HTML)
+    assert {"files", "htmlFileId"}.isdisjoint(detail)
+    item, content = foreign.resolve(pdf_id)
+    assert item["id"] == pdf_id and content == PDF
     owner_view = env.catalog.for_user(env.owner, env.owner_library)
-    assert "reviewCaseId" not in owner_view.list(item_id=identifier)["items"][0]
+    assert "htmlDocumentId" not in owner_view.list(item_id=identifier)["items"][0]
     own = owner_view.detail(identifier)["item"]
-    assert own["reviewCaseId"] == group["reviewCaseId"]
-    assert all(
-        own[key] for key in ("canRename", "canDeleteReview", "canEdit", "canOpenPrivateWorkspace")
-    )
-    assert own["canDelete"] is False
+    assert own["htmlDocumentId"] == group["htmlDocumentId"]
+    assert all(own[key] for key in ("canRename", "canEdit", "canOpenPrivateWorkspace"))
+    assert "canDeleteReview" not in own
+    assert own["canDelete"] is True
+    listed = {item["fileType"]: item for item in owner_view.list()["items"]}
+    assert set(listed) == {"application/pdf", "text/html"}
+    assert listed["application/pdf"]["id"] == pdf_id
+    assert listed["application/pdf"]["canDelete"] is True
+    assert foreign.list(item_id=pdf_id)["items"][0]["canDelete"] is False
+    assert listed["text/html"]["id"] == identifier
+    assert listed["text/html"]["canDelete"] is True
+    assert all("files" not in item for item in listed.values())
     env.owner_library.rename(group["id"], "Renamed group")
     downloaded, content = foreign.resolve(identifier, for_download=True)
     assert content == HTML and downloaded["fileType"] == "text/html"
     assert downloaded["filename"] == "Renamed group.html"
 
 
-def test_other_members_can_read_but_cannot_rename_delete_or_remove_foreign_review(environment):
+def test_other_members_can_read_but_cannot_rename_or_delete_foreign_material(environment):
     env = environment
     item = uploaded(env.owner_library, env.owner, body=b"<p>Owner standalone</p>")
-    group = paired(env.owner_library, env.owner)
+    group = reviewed(env.owner_library, env.owner)
     view = env.catalog.for_user(env.member, env.member_library)
     expect_status(403, view.rename, public_id(env, env.owner, item["id"]), "Forbidden change")
     expect_status(403, view.delete, public_id(env, env.owner, item["id"]))
-    expect_status(403, view.delete_review, public_id(env, env.owner, group["id"]))
-    expect_status(403, view.open_html_review, public_id(env, env.owner, item["id"]))
+    pdf = uploaded_pdf(env.owner_library, env.owner)
+    expect_status(403, view.delete, public_id(env, env.owner, pdf["id"]))
+    expect_status(403, view.delete, public_id(env, env.owner, group["id"]))
     expect_status(
         403,
-        view.update_review_html,
+        view.update_html,
         public_id(env, env.owner, group["id"]),
         "<p>Forbidden</p>",
         expected_version=group["htmlVersion"],
     )
     expect_status(404, view.delete, public_id(env, env.owner, "file:" + "f" * 64))
     assert env.owner_library.detail(item["id"])["item"]["title"] == "source.html"
-    assert env.owner_store.get_review_case(group["reviewCaseId"])
+    assert env.owner_store.get_html_document(group["htmlDocumentId"])
 
 
 def test_admin_management_grants_shared_editing_but_not_private_workspace_access(environment):
@@ -440,39 +461,40 @@ def test_admin_management_grants_shared_editing_but_not_private_workspace_access
     admin.delete(foreign_id)
     expect_status(404, env.member_library.detail, right["id"])
     assert env.owner_library.resolve(left["id"])[1] == HTML
-    group = paired(env.member_library, env.member)
-    permissions = admin.detail(public_id(env, env.member, group["id"]))["item"]
-    assert permissions["canRename"] and permissions["canDeleteReview"]
+    group = reviewed(env.member_library, env.member)
+    review_id = public_id(env, env.member, group["id"])
+    permissions = admin.detail(review_id)["item"]
+    assert permissions["canRename"] and permissions["canDelete"]
     assert permissions["canEdit"] and not permissions["canOpenPrivateWorkspace"]
-    admin.delete_review(public_id(env, env.member, group["id"]))
-    assert len(env.member_store.list_files()) == 2
-    assert all(row["retained"] for row in env.member_store.list_files())
+    admin.delete(review_id)
+    expect_status(404, admin.detail, review_id)
+    assert env.member_store.list_files() == []
 
 
-def test_linked_file_aliases_are_readable_but_never_advertise_or_bypass_group_rename(environment):
+def test_unpublished_html_blob_does_not_have_a_separate_resource_lifecycle(environment):
     env = environment
-    group = paired(env.member_library, env.member)
+    group = reviewed(env.member_library, env.member)
     view = env.catalog.for_user(env.member, env.member_library)
-    for variant in group["files"]:
-        item = view.detail(public_id(env, env.member, variant["id"]))["item"]
-        assert not item["canRename"] and not item["canDelete"]
-        expect_status(409, view.rename, item["id"], "Alias rename")
-    expect_status(409, view.delete, public_id(env, env.member, group["id"]))
+    blob = public_id(env, env.member, "file:" + group["htmlFileId"])
+    expect_status(404, view.detail, blob)
+    expect_status(404, view.rename, blob, "Alias rename")
+    expect_status(404, view.delete, blob)
 
 
-def test_review_deletion_requires_the_new_id_and_keeps_source_pins(environment):
+def test_reviewed_html_deletion_requires_the_public_item_id(environment):
     env = environment
-    group = paired(env.member_library, env.member)
+    group = reviewed(env.member_library, env.member)
     identifier = public_id(env, env.member, group["id"])
     view = env.catalog.for_user(env.member, env.member_library)
-    for legacy in (group["id"], group["reviewCaseId"], f"shared:{env.member['id']}:{group['id']}"):
-        expect_status(404, view.delete_review, legacy)
-    view.delete_review(identifier)
+    for legacy in (
+        group["id"],
+        group["htmlDocumentId"],
+        f"shared:{env.member['id']}:{group['id']}",
+    ):
+        expect_status(404, view.delete, legacy)
+    view.delete(identifier)
     expect_status(404, view.detail, identifier)
-    assert {row["id"] for row in env.member_store.list_files()} == {
-        variant["sourceId"] for variant in group["files"]
-    }
-    assert all(row["retained"] for row in env.member_store.list_files())
+    assert env.member_store.list_files() == []
 
 
 def test_global_filters_counts_and_pages_are_applied_after_collecting_all_owners(environment):
@@ -526,15 +548,61 @@ def test_global_filters_counts_and_pages_are_applied_after_collecting_all_owners
     assert {page["items"][0]["uploaderName"] for page in matched_owners} == {"Owner", "Member"}
 
 
+def test_list_started_during_a_delete_commit_cannot_restore_the_deleted_item(environment):
+    env = environment
+    items = [{"id": "deleted-document"}]
+    committing, scanned = Event(), Event()
+    finish_commit, finish_scan = Event(), Event()
+
+    class DelayedCommit:
+        def commit(self):
+            committing.set()
+            assert finish_commit.wait(5)
+            items.clear()
+
+    def list_items(**_):
+        snapshot = list(items)
+        scanned.set()
+        assert finish_scan.wait(5)
+        return {"items": snapshot}
+
+    connection = PostgresConnection(env.database, DelayedCommit(), "documents", False)
+    connection.dirty = True
+    library = SimpleNamespace(database=env.database, list=list_items)
+
+    def delete():
+        connection.commit()
+        env.catalog.invalidate(env.owner["id"])
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        deletion = executor.submit(delete)
+        try:
+            assert committing.wait(5)
+            listing = executor.submit(env.catalog._items_for, env.owner, library)
+            assert scanned.wait(5)
+            finish_commit.set()
+            deletion.result(timeout=5)
+        finally:
+            finish_commit.set()
+            finish_scan.set()
+        assert listing.result(timeout=5) == [{"id": "deleted-document"}]
+
+    assert env.catalog._items_for(env.owner, library) == []
+
+
 def test_exact_id_resolves_one_owner_and_preserves_shared_listing_permissions(
     environment, monkeypatch
 ):
     env = environment
-    group = paired(env.owner_library, env.owner)
+    group = reviewed(env.owner_library, env.owner)
+    pdf = uploaded_pdf(env.owner_library, env.owner)
     uploaded(env.member_library, env.member)
     view = env.catalog.for_user(env.member, env.member_library)
     identifier = public_id(env, env.owner, group["id"])
-    expected = next(item for item in view.list()["items"] if item["id"] == identifier)
+    listed = {item["id"]: item for item in view.list()["items"]}
+    expected = listed[identifier]
+    pdf_identifier = public_id(env, env.owner, pdf["id"])
+    raw_html = public_id(env, env.owner, "file:" + group["htmlFileId"])
     owners = env.catalog._owners
     checked = []
 
@@ -549,7 +617,7 @@ def test_exact_id_resolves_one_owner_and_preserves_shared_listing_permissions(
     monkeypatch.setattr(env.catalog, "_owners", targeted_owners)
     for name in ("list", "_file_items", "_reference_items", "resolve"):
         monkeypatch.setattr(LibraryService, name, forbidden)
-    for name in ("list_files", "list_review_cases", "file_path"):
+    for name in ("list_files", "list_html_documents", "file_path"):
         monkeypatch.setattr(type(env.owner_store), name, forbidden)
 
     exact = view.list(item_id=f"  {identifier}  ", size=1, document_type=["report"])
@@ -560,8 +628,8 @@ def test_exact_id_resolves_one_owner_and_preserves_shared_listing_permissions(
     assert view.list(item_id=group["id"])["items"] == []
     assert view.list(item_id=identifier[:-1])["items"] == []
     assert checked == [env.owner["id"]]
-    for variant in expected["files"]:
-        assert view.list(item_id=variant["id"])["items"] == []
+    assert view.list(item_id=pdf_identifier)["items"] == [listed[pdf_identifier]]
+    assert view.list(item_id=raw_html)["items"] == []
     missing = view.list(item_id="f" * 12)
     assert missing["total"] == 0 and missing["counts"] == {"file": 0, "reference": 0}
     assert checked == [env.owner["id"]] * 3
@@ -696,8 +764,8 @@ def test_upload_forces_the_request_actor_and_assigns_a_short_id(environment):
     result = view.upload([("new.html", "text/html", HTML)], "contract", uploader=env.owner)
     item = result["items"][0]
     assert len(item["id"]) == 12 and view.list()["items"] == [item]
-    file_id = env.member_store.list_files()[0]["id"]
-    assert env.catalog.ids.resolve(item["id"]) == (env.member["id"], "file:" + file_id)
+    document_id = env.member_store.list_html_documents()[0][0]["id"]
+    assert env.catalog.ids.resolve(item["id"]) == (env.member["id"], "html:" + document_id)
     assert item["uploaderName"] == "Member" and "ownerId" not in item
     assert item["lastModifiedBy"] == env.member["username"]
     assert env.member_store.list_files()[0]["uploader_id"] == env.member["id"]

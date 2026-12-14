@@ -22,7 +22,7 @@ reply 中不能编造、复述或改写资料内容、列出引用编号，不�
 用户问会话附件本身时仍使用 document。"""
     if context.get("dataBankMaterials"):
         instructions += """\n在 Data Bank 按名称或关键词查找相关资料使用 {"mode":"library_lookup","term":"本轮用户原话中的完整名称或关键词"}。
-在整个 Data Bank 内询问业务规则、流程、政策、事实对比或需要跨文档综合回答时，使用 {"mode":"library_qa"}，由后续步骤混合检索原文并核对引用。不要因缺少地区或组织名称拒绝一般企业资料问题；不允许在 reply 中凭常识直接回答。
+在整个 Data Bank 内询问业务规则、流程、政策、事实对比或需要跨文档综合回答时，使用 {"mode":"library_qa","searchTerms":["中文短语","English phrase"]}。searchTerms 最多八个，包含与本轮问题直接相关的关键词、同义词和常用中英文译词，帮助定位使用不同表述的原文。省略没有把握的词，不添加推测的公司、文件名或事实。由后续步骤混合检索原文并核对引用。不要因缺少地区或组织名称拒绝一般企业资料问题；不允许在 reply 中凭常识直接回答。
 只给出公司、工作室、机构名称，或要求列出与其相关的资料，也使用 library_lookup。只提到某个组织，不代表它与我方签有合同。用户要求列出相关资料时，不自动加入我方名称或合同范围。
 示例：“某软件工作室 有和他相关的都列出来”返回 {"mode":"library_lookup","term":"某软件工作室"}。"""
         if context.get("dataBankCompany"):
@@ -120,8 +120,18 @@ def validate_plan(
     contract_company="",
 ):
     aliases = company_aliases or CompanyAliases()
-    if material_question is not None and value == {"mode": "library_qa"}:
-        return value
+    if material_question is not None and value.get("mode") == "library_qa":
+        terms = value.get("searchTerms", [])
+        if (
+            set(value) <= {"mode", "searchTerms"}
+            and isinstance(terms, list)
+            and len(terms) <= 8
+            and all(isinstance(term, str) and 2 <= len(term.strip()) <= 64 for term in terms)
+        ):
+            result = {"mode": "library_qa"}
+            if terms:
+                result["searchTerms"] = list(dict.fromkeys(term.strip() for term in terms))
+            return result
     if (has_attachments or material_ids) and value == {"mode": "document"}:
         return value
     if (

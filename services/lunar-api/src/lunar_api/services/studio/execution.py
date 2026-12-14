@@ -16,6 +16,7 @@ class StudioExecution:
     async def execute(self, body, turn, chat, provider, emit=None, claimed_run=None):
         request_id = body["requestId"]
         reserved = False
+        finished = False
 
         def reserve():
             nonlocal reserved
@@ -24,13 +25,18 @@ class StudioExecution:
             reserved = cached is None
             return cached
 
+        async def finalize(request, result):
+            nonlocal finished
+            await chat.finish(request, turn, result, runs=self.store)
+            finished = True
+
         try:
             cached = await run_blocking(reserve)
             if cached is not None:
                 return cached
-            result = await run_chat(body, turn, chat, provider, emit)
+            result = await run_chat(body, turn, chat, provider, emit, finalize=finalize)
         except asyncio.CancelledError:
-            if reserved:
+            if reserved and not finished:
                 with CancelScope(shield=True):
                     await run_blocking(
                         self.store.finish,
@@ -49,7 +55,8 @@ class StudioExecution:
             failure = ServiceError(502, "provider-failed", "文档任务执行失败。")
             await run_blocking(self.store.finish, request_id, error=failure)
             raise failure from error
-        await run_blocking(self.store.finish, request_id, result=result)
+        if not finished:
+            await run_blocking(self.store.finish, request_id, result=result)
         return result
 
     def decorate(self, document, value, turn=None):

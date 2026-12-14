@@ -5,7 +5,7 @@ import math
 from lunar_ai.common.search.errors import ServiceError as EngineError
 from lunar_ai.errors import AIServiceError
 from lunar_ai.services.search.library_answers import answer_library_question as engine_answer
-from lunar_ai.services.search.library_retrieval import DataBankRetrieval
+from lunar_ai.services.search.library_retrieval import DataBankRetrieval, check_snapshot_capacity
 from lunar_ai.services.search.source_location import locate_sources
 
 from lunar_api.common.blocking import run_blocking
@@ -146,25 +146,30 @@ def _sources(result, chunks, documents):
     return located
 
 
-async def answer_library_question(snapshot, validate, question, complete, *, remote=None):
+async def answer_library_question(snapshot, validate, question, complete, *, remote=None, search_terms=()):
     """Keep authorization and publication checks outside the AI execution service."""
-    authorized = await run_blocking(snapshot, question)
+    options = {"search_terms": search_terms} if search_terms else {}
+    authorized = await run_blocking(snapshot, question, **options)
     documents = authorized["documents"]
-    await run_blocking(validate, documents)
+    retrieval_terms = dict.fromkeys((*search_terms, *authorized.get("recovery_terms", ())))
     payload = {
         "scope": authorized["scope"],
         "documents": documents,
-        "query": question,
+        "query": "\n".join((question, *retrieval_terms)),
         "limit": 12,
     }
     try:
+        check_snapshot_capacity(
+            len(documents), (len(block["text"]) for doc in documents for block in doc["blocks"])
+        )
+        await run_blocking(validate, documents)
         if remote is not None:
             retrieval = await remote("search.library_retrieve", payload)
         else:
             # Only explicit test/in-process providers use this path. Production
             # requests always execute through the bound, authenticated AI RPC.
             retrieval = await DataBankRetrieval().retrieve(
-                payload["scope"], documents, question, limit=payload["limit"]
+                payload["scope"], documents, payload["query"], limit=payload["limit"]
             )
         chunks = _validate_hits(retrieval, documents)
         await run_blocking(validate, documents)
@@ -181,6 +186,11 @@ async def answer_library_question(snapshot, validate, question, complete, *, rem
     # A rename, type change, save or delete during either AI call invalidates
     # the turn rather than publishing a citation for a different current body.
     await run_blocking(validate, documents)
+    if authorized.get("prefiltered"):
+        result["summary"]["limitations"] += (
+            " 本轮根据问题筛选了资料，结果仅覆盖入选资料。"
+            "可指定资料 ID 或完整名称继续查找。"
+        )
     unreadable = authorized.get("unreadable", [])
     if unreadable:
         result["summary"]["limitations"] += (

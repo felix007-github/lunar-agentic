@@ -20,7 +20,7 @@ def test_invalid_or_missing_document_type_writes_nothing(environment, document_t
     )
     assert response.status_code == 422, response.text
     assert app.state.documents.store.list_files() == []
-    assert app.state.documents.store.list_review_cases() == ([], 0)
+    assert app.state.documents.store.list_html_documents() == ([], 0)
     assert client.get("/api/library").json()["total"] == 0
 
 
@@ -41,13 +41,16 @@ def test_selected_document_type_is_persisted_independently_of_file_type(environm
     assert client.get("/api/library").json()["items"] == [detail]
 
 
-def test_legacy_file_and_group_remain_original_and_unclassified(environment):
+@pytest.mark.parametrize("include_pdf", (False, True), ids=("html-only", "with-independent-pdf"))
+def test_original_file_metadata_is_initialized_when_syncing_html(environment, include_pdf):
     client, app = environment
     store = app.state.documents.store
-    pdf, _ = store.save_file("legacy.pdf", "application/pdf", b"%PDF-1.4 legacy")
     html, _ = store.save_file("legacy.html", "text/html", b"<p>Legacy source</p>")
-    review = store.create_review_case(pdf["id"], html["id"])
-    identifiers = ["review:" + review["id"], "file:" + pdf["id"], "file:" + html["id"]]
+    assert client.get("/api/library", params={"q": html["id"]}).json()["items"] == []
+    identifiers = []
+    if include_pdf:
+        pdf, _ = store.save_file("legacy.pdf", "application/pdf", b"%PDF-1.4 legacy")
+        identifiers.append("file:" + pdf["id"])
     for identifier in identifiers:
         response = client.get("/api/library/items/" + identifier)
         assert response.status_code == 200, response.text
@@ -55,7 +58,9 @@ def test_legacy_file_and_group_remain_original_and_unclassified(environment):
         assert item["uploaderName"] == "原始文档" and item["documentType"] is None
         assert item["intakeSource"] is None
     assert client.post("/api/library/import").status_code == 200
-    assert store.get_review_case(review["id"])["uploader_name"] is None
+    (document,), _ = store.list_html_documents()
+    assert document["uploader_name"] is None
+    identifiers.append("html:" + document["id"])
     for identifier in identifiers:
         response = client.get("/api/library/items/" + identifier)
         assert response.json()["item"]["intakeSource"] == "existing_sync"
@@ -94,60 +99,66 @@ def test_session_assigns_the_uploader_and_client_fields_cannot_spoof_identity(
     assert shared.status_code == 200
     assert shared.json()["item"]["uploaderName"] == item["uploaderName"]
     assert shared.json()["item"]["canRename"] is False
-    assert client.get(route, headers=owner).json()["item"] == item
+    detail = client.get(route, headers=owner).json()["item"]
+    assert detail.pop("htmlDocumentId") == store.list_html_documents()[0][0]["id"]
+    assert detail == item
 
 
-def test_paired_documents_share_metadata_and_duplicate_upload_preserves_it(
+def test_pdf_and_html_receive_batch_metadata_and_duplicate_upload_preserves_it(
     authenticated_environment,
 ):
     _app, client, (owner, member) = authenticated_environment
     files = [
-        ("files", ("source.pdf", b"%PDF-1.4 paired metadata", "application/pdf")),
-        ("files", ("source.html", b"<p>Paired metadata</p>", "text/html")),
+        ("files", ("source.pdf", b"%PDF-1.4 independent metadata", "application/pdf")),
+        ("files", ("source.html", b"<p>Independent metadata</p>", "text/html")),
     ]
     first = client.post(
         "/api/library/files", data={"document_type": "law"}, files=files, headers=owner
     )
     assert first.status_code == 201, first.text
-    group = first.json()["items"][0]
+    items = first.json()["items"]
     actor = client.get("/api/auth/me", headers=owner).json()["user"]
-    assert group["documentType"] == "law"
-    assert group["uploaderName"] == (actor["displayName"] or actor["username"])
-    assert "reviewCaseId" not in group
-    assert len(first.json()["items"]) == 1 and len(group["files"]) == 2
-    for variant in group["files"]:
-        item = client.get("/api/library/items/" + variant["id"], headers=owner).json()["item"]
-        assert item["documentType"] == "law" and item["uploaderName"] == group["uploaderName"]
+    assert {item["fileType"] for item in items} == {"application/pdf", "text/html"}
+    assert len(items) == 2
+    for item in items:
+        assert item["documentType"] == "law"
+        assert item["uploaderName"] == (actor["displayName"] or actor["username"])
+        assert "reviewCaseId" not in item and "files" not in item
+        detail = client.get("/api/library/items/" + item["id"], headers=owner).json()["item"]
+        if item["fileType"] == "text/html":
+            assert detail.pop("htmlDocumentId")
+        assert detail == item
     repeated = client.post(
         "/api/library/files", data={"document_type": "other"}, files=files, headers=owner
     )
     assert repeated.status_code == 201, repeated.text
     assert "reviewCaseId" not in first.json() and "reviewCaseId" not in repeated.json()
-    assert repeated.json()["items"][0] == group
+    assert repeated.json()["items"] == items
     other = client.post(
         "/api/library/files", data={"document_type": "business"}, files=files, headers=member
     )
     assert other.status_code == 201, other.text
     member_actor = client.get("/api/auth/me", headers=member).json()["user"]
-    other_group = other.json()["items"][0]
-    assert other_group["documentType"] == "business"
-    assert other_group["uploaderName"] == (member_actor["displayName"] or member_actor["username"])
-    assert other_group["id"] != group["id"]
-    assert {variant["id"] for variant in other_group["files"]}.isdisjoint(
-        variant["id"] for variant in group["files"]
-    )
-    shared = client.get("/api/library/items/" + other_group["id"], headers=owner)
+    other_items = other.json()["items"]
+    assert len(other_items) == 2
+    assert {item["documentType"] for item in other_items} == {"business"}
+    assert {item["uploaderName"] for item in other_items} == {
+        member_actor["displayName"] or member_actor["username"]
+    }
+    assert {item["id"] for item in other_items}.isdisjoint(item["id"] for item in items)
+    other_html = next(item for item in other_items if item["fileType"] == "text/html")
+    shared = client.get("/api/library/items/" + other_html["id"], headers=owner)
     assert shared.status_code == 200
     assert shared.json()["item"]["canRename"] is True
     assert shared.json()["item"]["canOpenPrivateWorkspace"] is False
-    assert client.get("/api/library", headers=member).json()["total"] == 2
+    assert client.get("/api/library", headers=member).json()["total"] == 4
 
 
-def test_different_pairs_reusing_the_same_pdf_keep_their_own_document_types(
+def test_different_uploads_reusing_the_same_pdf_keep_per_file_document_types(
     authenticated_environment,
 ):
     _app, client, (owner, _member) = authenticated_environment
-    groups = []
+    batches = []
     for document_type in ("law", "report"):
         response = client.post(
             "/api/library/files",
@@ -162,15 +173,15 @@ def test_different_pairs_reusing_the_same_pdf_keep_their_own_document_types(
             headers=owner,
         )
         assert response.status_code == 201, response.text
-        groups.append(response.json()["items"][0])
-    details = [
-        client.get(f"/api/library/items/{group['id']}", headers=owner).json()["item"]
-        for group in groups
-    ]
-    assert len({item["reviewCaseId"] for item in details}) == 2
-    assert groups[0]["files"][0]["id"] == groups[1]["files"][0]["id"]
+        batches.append({item["fileType"]: item for item in response.json()["items"]})
+    first, second = batches
+    assert first["application/pdf"] == second["application/pdf"]
+    assert first["application/pdf"]["documentType"] == "law"
+    assert first["text/html"]["id"] != second["text/html"]["id"]
     current = client.get("/api/library", headers=owner).json()
-    assert current["total"] == 2
+    assert current["total"] == 3
     assert {item["id"]: item["documentType"] for item in current["items"]} == {
-        group["id"]: group["documentType"] for group in groups
+        first["application/pdf"]["id"]: "law",
+        first["text/html"]["id"]: "law",
+        second["text/html"]["id"]: "report",
     }

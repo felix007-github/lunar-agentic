@@ -23,10 +23,9 @@ export const tableColumns = (params: {
   onDocumentTypeFilter: (value?: readonly LibraryDocumentTypeFilter[]) => void;
   onIntakeSourceFilter: (value?: readonly LibraryIntakeSourceFilter[]) => void;
   onDownload: (record: DocumentListRow) => void;
-  onReview: (record: DocumentListRow) => void;
+  onOpen: (record: DocumentListRow) => void;
   onRename: (record: DocumentListRow) => void;
   onDelete: (record: DocumentListRow) => void;
-  onDeleteReview: (record: DocumentListRow) => void;
 }): TableProps<DocumentListRow>["columns"] => [
   {
     title: <LibraryTextFilter title="ID" inputLabel="完整ID" placeholder="输入资料 ID"
@@ -97,7 +96,7 @@ export const tableColumns = (params: {
   {
     title: "Action", key: "action", fixed: "right", width: 130, align: "center",
     render: (_value, record) => <LibraryItemActions item={record}
-      onReview={() => params.onReview(record)} onDownload={() => params.onDownload(record)} onRename={() => params.onRename(record)}
-      onDelete={() => params.onDelete(record)} onDeleteReview={() => params.onDeleteReview(record)} />,
+      onOpen={() => params.onOpen(record)} onDownload={() => params.onDownload(record)} onRename={() => params.onRename(record)}
+      onDelete={() => params.onDelete(record)} />,
   },
 ];

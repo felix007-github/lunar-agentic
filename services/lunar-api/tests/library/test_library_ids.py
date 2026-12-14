@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from threading import Barrier
 from uuid import uuid4
 
@@ -6,6 +7,7 @@ import pytest
 
 from lunar_api.repositories.auth.repository import AuthRepository
 from lunar_api.repositories.library import ids
+from lunar_api.storage.database import PostgresDatabase
 from tests.database import database_for
 
 
@@ -27,7 +29,7 @@ def platform(tmp_path):
 def test_public_ids_retry_collisions_and_keep_owner_mappings(platform, monkeypatch):
     database, (owner, member) = platform
     store = ids.LibraryIdStore(database)
-    local_id = "review:" + "a" * 32
+    local_id = "html:" + "a" * 32
     first, second = "0" * 12, "1" * 12
     candidates = iter([first, first, second])
     monkeypatch.setattr(ids, "token_hex", lambda _: next(candidates))
@@ -44,7 +46,7 @@ def test_public_ids_retry_collisions_and_keep_owner_mappings(platform, monkeypat
 def test_concurrent_publication_returns_one_id_per_item(platform):
     database, (owner, _) = platform
     store = ids.LibraryIdStore(database)
-    local_ids = ["file:" + "a" * 64, "review:" + "b" * 32]
+    local_ids = ["file:" + "a" * 64, "html:" + "b" * 32]
     simultaneous = Barrier(4)
 
     def publish(_):
@@ -57,3 +59,23 @@ def test_concurrent_publication_returns_one_id_per_item(platform):
     assert len(set(first.values())) == len(local_ids)
     for local_id, public_id in first.items():
         assert store.resolve(public_id) == (owner, local_id)
+
+
+def test_preexisting_public_review_ids_are_kept_as_distinct_html_ids(platform):
+    database, (owner, _) = platform
+    ids.LibraryIdStore(database)
+    with closing(database.connect("auth")) as connection, connection:
+        connection.execute("DELETE FROM schema_migrations WHERE version=4")
+        connection.executemany(
+            "INSERT INTO library_item_ids (id,owner_id,local_id) VALUES(?,?,?)",
+            [(digit * 12, owner, "review:" + digit * 32) for digit in ("a", "b")],
+        )
+    reopened = PostgresDatabase(database.dsn, database.schema_prefix, max_size=1)
+    try:
+        store = ids.LibraryIdStore(reopened)
+        expected = {"html:" + digit * 32: digit * 12 for digit in ("a", "b")}
+        assert store.ids_for(owner, expected) == expected
+        for local_id, public_id in expected.items():
+            assert store.resolve(public_id) == (owner, local_id)
+    finally:
+        reopened.close()

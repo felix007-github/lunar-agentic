@@ -3,7 +3,7 @@ import { sanitizeHtml } from "@/editor/runtime/utils/html-handler";
 import { DocumentDraftSession, type DocumentDraft } from "@/models/document-drafts";
 import { currentSessionVersion } from "@/services/authenticated-fetch.mjs";
 import { DocumentEditLeaseLost, DocumentEditPermissionDenied } from "@/services/document-edit-lease";
-import { getFileDownloadUrl, getTaskDetail, updateReviewCaseHtml } from "@/services/documents-api";
+import { getHtmlDocument, saveHtmlDocument } from "@/services/documents-api";
 import { libraryApi } from "@/services/library-api";
 import type { LibraryItemContent } from "@/types/library";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,7 +14,6 @@ type DocumentState = Readonly<{
   editorRevision: number;
   initialHtml: string;
   error?: string;
-  pdfUrl?: string;
   sourceHtml: string;
   status: "error" | "loading" | "ready";
   targetHtml: string;
@@ -24,19 +23,20 @@ type DocumentState = Readonly<{
 
 type LoadedDocument = DocumentState & Readonly<{ scope: string; savedHtml: string }>;
 
-export type ReviewDocumentSource = Readonly<
-  { reviewCaseId?: string; libraryReview?: never } |
-  { reviewCaseId?: never; libraryReview: LibraryItemContent }
+export type HtmlDocumentSource = Readonly<
+  { htmlDocumentId?: string; libraryDocument?: never } |
+  { htmlDocumentId?: never; libraryDocument: LibraryItemContent }
 >;
 
 const DRAFT_ERROR = "浏览器无法保存本地草稿，请先下载当前 HTML，避免丢失修改。";
 const RELOAD_DRAFT_ERROR = "无法保留本机草稿，请先下载当前修改后再重试。";
 
-export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSource) {
+export function useDocument({ htmlDocumentId, libraryDocument }: HtmlDocumentSource) {
   const { user } = useAuth();
   const userId = user?.id;
-  const documentId = libraryReview?.item.id ?? reviewCaseId ?? "";
-  const identity = `${libraryReview ? "library" : "review"}:${documentId}`;
+  const documentId = libraryDocument?.item.id ?? htmlDocumentId ?? "";
+  // Preserve local drafts written under the previous workspace name.
+  const identity = `${libraryDocument ? "library" : "review"}:${documentId}`;
   const scope = JSON.stringify([userId ?? "", identity]);
   const drafts = useMemo(() => userId && documentId
     ? new DocumentDraftSession(userId, identity) : undefined, [userId, documentId, identity]);
@@ -76,25 +76,21 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
     let html: string;
     let version: string | undefined;
     let title: string;
-    let pdfUrl: string | undefined;
-    if (libraryReview) {
+    if (libraryDocument) {
       const response = initial ? undefined : await libraryApi.item(documentId, signal);
-      const detail = initial ? libraryReview : response?.success ? response.data : undefined;
+      const detail = initial ? libraryDocument : response?.success ? response.data : undefined;
       if (!detail) throw new Error(response?.message || "无法读取资料。");
       if (typeof detail.content !== "string") throw new Error("资料缺少完整 HTML 正文，请刷新后重试。");
       html = detail.content;
       version = detail.item.htmlVersion;
       title = detail.item.title || detail.item.filename || "Document Review";
-      const pdf = detail.item.files?.find(file => file.fileType === "application/pdf");
-      pdfUrl = pdf ? libraryApi.pdfPreviewUrl(pdf.id) : undefined;
     } else {
-      const response = await getTaskDetail(documentId, signal);
+      const response = await getHtmlDocument(documentId, signal);
       if (!response.success || !response.data) throw new Error(response.message || "无法读取文档。");
       const detail = response.data;
       html = detail.html;
       version = detail.html_version;
       title = detail.display_name || detail.html_filename || "Document Review";
-      pdfUrl = detail.pdf_file_id ? getFileDownloadUrl(detail.pdf_file_id) : undefined;
     }
     signal?.throwIfAborted();
     if (sequence !== loadSequence.current || sessionVersion !== currentSessionVersion()) return;
@@ -110,7 +106,7 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
     html = sanitizeHtml(html);
     const revision = (documentRef.current?.editorRevision ?? 0) + 1;
     publish({ documentId, scope, editorRevision: revision, initialHtml: html, savedHtml: html,
-      targetHtml: html, pdfUrl, sourceHtml: "", status: "ready", title, version });
+      targetHtml: html, sourceHtml: "", status: "ready", title, version });
     restoredDraft.current = undefined;
     setConflict(false);
     try {
@@ -121,7 +117,7 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
       setRecoveryDraft(offeredDraft.current);
       setDraftError(undefined);
     } catch { setDraftError(DRAFT_ERROR); }
-  }, [documentId, userId, libraryReview, drafts, publish, scope, flushDraft]);
+  }, [documentId, userId, libraryDocument, drafts, publish, scope, flushDraft]);
 
   useEffect(() => {
     let active = true;
@@ -141,7 +137,7 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
   const document: DocumentState = loadedDocument?.scope === scope ? loadedDocument : {
     documentId, editorRevision: 0, initialHtml: "", sourceHtml: "", targetHtml: "", version: "",
     status: documentId ? "loading" : "error", title: "Loading document…",
-    error: documentId ? undefined : "Missing review case id.",
+    error: documentId ? undefined : "Missing HTML document ID.",
   };
   const isDirty = Boolean(loadedDocument?.scope === scope && loadedDocument.targetHtml !== loadedDocument.savedHtml);
 
@@ -177,9 +173,9 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
     const sequence = loadSequence.current;
     savePending.current = true;
     try {
-      const response = libraryReview
-        ? await libraryApi.saveReviewHtml(documentId, targetHtml, current.version, undefined, leaseId)
-        : await updateReviewCaseHtml(documentId, targetHtml, current.version, leaseId);
+      const response = libraryDocument
+        ? await libraryApi.saveHtml(documentId, targetHtml, current.version, undefined, leaseId)
+        : await saveHtmlDocument(documentId, targetHtml, current.version, leaseId);
       const latest = documentRef.current;
       if (sessionVersion !== currentSessionVersion() || latest?.scope !== scope ||
         latest.editorRevision !== current.editorRevision || sequence !== loadSequence.current) {
@@ -210,7 +206,7 @@ export function useDocument({ reviewCaseId, libraryReview }: ReviewDocumentSourc
       } catch { setDraftError(DRAFT_ERROR); }
       flushDraft();
     } finally { savePending.current = false; }
-  }, [documentId, drafts, flushDraft, libraryReview, publish, scope, updateTargetHtml]);
+  }, [documentId, drafts, flushDraft, libraryDocument, publish, scope, updateTargetHtml]);
 
   const restoreDraft = useCallback(() => {
     const current = documentRef.current;

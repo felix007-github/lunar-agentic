@@ -12,6 +12,7 @@ from pydantic.alias_generators import to_camel
 
 PROTOCOL = "lunar-ai-retrieval/v1"
 MAX_SAFE_INTEGER = 2**53 - 1
+TAG_NAME_LIMIT = 128
 
 
 def wire_string(limit: int):
@@ -32,7 +33,7 @@ def wire_string(limit: int):
 
 
 BoundedId = wire_string(256)
-TagName = wire_string(128)
+TagName = wire_string(TAG_NAME_LIMIT)
 ChunkText = wire_string(250000)
 Instruction = wire_string(20000)
 

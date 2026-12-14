@@ -108,6 +108,7 @@ def register_routes(app: FastAPI, context, operations):
                         "ai-identity-changed",
                         "AI implementation or model configuration changed.",
                     )
+            capacity = context.capacity_for(value["operation"])
             if value.get("stream"):
                 # Validate before sending headers, then run the prepared call under the limit.
                 prepare_stream = getattr(handler, "prepare_stream", None)
@@ -119,7 +120,7 @@ def register_routes(app: FastAPI, context, operations):
 
                 async def events():
                     try:
-                        async with context.capacity:
+                        async with capacity:
                             result = run()
                             if inspect.isawaitable(result):
                                 result = await result
@@ -145,7 +146,7 @@ def register_routes(app: FastAPI, context, operations):
                 )
 
             async def invoke():
-                async with context.capacity:
+                async with capacity:
                     result = handler(value["payload"], context)
                     if inspect.isawaitable(result):
                         result = await result

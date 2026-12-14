@@ -815,7 +815,7 @@ try {
     "Browser must call AI directly across origins, so CORS preflights are exercised"
   );
   assert.ok(
-    browserRequests.every((url) => !url.includes("/review-cases/")),
+    browserRequests.every((url) => !/\/(review-cases|html-documents)\//.test(url)),
     "Browser must never call Core chat APIs"
   );
   core.check();

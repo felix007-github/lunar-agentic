@@ -25,14 +25,12 @@ const contractSources = [
   { ...contractSource, id: 'C3', text: paymentAmount },
   { ...contractSource, id: 'C2', text: '项目启动款' },
 ];
-const contractReviewId = '5a501657b7b7';
 const contractItemPath = '/api/library/items/' + contractSource.itemId;
-const contractReviewPath = '/api/library/items/' + contractReviewId;
 const contractPadding = '<p>付款流程还须核对合同约定、交付记录和相关申请材料。</p>'.repeat(45);
 const paymentTable = stage => `<table><tbody><tr><td>${stage}</td><td>${paymentAmount}</td></tr></tbody></table>`;
 const contractHtml = `<h2>${contractSource.section}</h2>${contractPadding}${paymentTable('项目启动款')}` +
   `${contractPadding}${paymentTable('项目验收款')}${contractPadding}`;
-let canReviewContract = false;
+let canEditContract = false;
 const materialChatId = 'navigation-materials';
 const materialRequestId = `${materialChatId}-0`;
 const materialTerm = '栖原软件工作室';
@@ -95,6 +93,7 @@ const json = (response, value, status = 200) => {
   response.end(JSON.stringify(value));
 };
 let aiStatusProbe = Promise.resolve('ready');
+const unavailableReceipts = new Set();
 const api = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
@@ -110,26 +109,23 @@ const api = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname.startsWith('/api/legal/chat/requests/')) {
       const requestId = decodeURIComponent(url.pathname.split('/').at(-1));
+      if (unavailableReceipts.delete(requestId)) return json(response, { error: '暂时无法按请求读取回复。' }, 503);
       const conversation = [...chats.values()].find(chat => chat.messages.some(message => message.requestId === requestId));
       return json(response, conversation || { error: '请求不存在' }, conversation ? 200 : 404);
     }
-    if (request.method === 'GET' && (url.pathname === contractItemPath || url.pathname === contractReviewPath)) {
-      const reviewing = url.pathname === contractReviewPath;
+    if (request.method === 'GET' && url.pathname === contractItemPath) {
       return json(response, {
-        item: { id: reviewing ? contractReviewId : contractSource.itemId, title: contractSource.title,
+        item: { id: contractSource.itemId, title: contractSource.title,
           filename: 'contract.html', fileType: 'text/html', htmlVersion: 'contract-v1', documentType: 'contract',
-          intakeSource: 'manual_upload', canEdit: canReviewContract, requiresReview: canReviewContract && !reviewing,
+          intakeSource: 'manual_upload', canEdit: canEditContract,
           canOpenPrivateWorkspace: false },
         content: contractHtml,
       });
     }
-    if (request.method === 'POST' && url.pathname === contractItemPath + '/review') {
-      return json(response, { itemId: contractReviewId });
-    }
-    if (request.method === 'POST' && [contractItemPath, contractReviewPath].some(path => url.pathname === path + '/edit-lease')) {
+    if (request.method === 'POST' && url.pathname === contractItemPath + '/edit-lease') {
       return json(response, { acquired: false, editor: null, version: null });
     }
-    if (request.method === 'GET' && [contractItemPath, contractReviewPath].some(path => url.pathname === path + '/edit-lease/events')) {
+    if (request.method === 'GET' && url.pathname === contractItemPath + '/edit-lease/events') {
       response.writeHead(204);
       return response.end();
     }
@@ -156,7 +152,8 @@ const api = createServer(async (request, response) => {
           Object.assign(answer, { status: 'complete', kind: 'library_document', content: disputeAnswer,
             sources: disputeSources, summary: { conclusion: disputeAnswer, points: [], limitations: '' } });
         }
-        emit('done', { conversation: chat, result: { kind: answer.kind, sources: answer.sources } });
+        unavailableReceipts.add(payload.requestId);
+        emit('done', { conversationId: chat.id, requestId: payload.requestId, cached: false });
         return response.end();
       }
       for (let index = 0; index < 42; index++) {
@@ -166,8 +163,8 @@ const api = createServer(async (request, response) => {
         emit('delta', { text });
         await delay(65);
       }
-      answer.status = 'complete';
-      emit('done', { conversation: chat, result: { kind: 'reply' } });
+      Object.assign(answer, { status: 'complete', kind: 'reply' });
+      emit('done', { conversationId: chat.id, requestId: payload.requestId, cached: false });
       return response.end();
     }
     json(response, { error: '测试接口不存在' }, 404);
@@ -309,11 +306,10 @@ try {
   }
   const chatUrl = page.url();
   for (const [index, stage] of [[1, '项目验收款'], [2, '项目启动款']]) {
-    canReviewContract = index === 2;
+    canEditContract = index === 2;
     const sourceHref = contractCitationHref(index);
-    const reviewHref = sourceHref.replace(contractSource.itemId, contractReviewId);
     const [contractTarget] = await Promise.all([
-      browser.waitForTarget(target => target.type() === 'page' && [ui + sourceHref, ui + reviewHref].includes(target.url())),
+      browser.waitForTarget(target => target.type() === 'page' && target.url() === ui + sourceHref),
       page.locator(citationLink(index)).click(),
     ]);
     const contractTab = await contractTarget.page();
@@ -334,8 +330,8 @@ try {
         bounds.top >= Math.max(viewport.top, editorViewport.top) && bounds.bottom <= Math.min(viewport.bottom, editorViewport.bottom);
     }, {}, paymentAmount, stage);
     await highlightVisible();
-    assert.equal(contractTab.url(), ui + (canReviewContract ? reviewHref : sourceHref), 'the review redirect retains the citation');
-    if (canReviewContract) {
+    assert.equal(contractTab.url(), ui + sourceHref, 'opening the HTML editor retains the citation URL');
+    if (canEditContract) {
       await contractTab.reload({ waitUntil: 'domcontentloaded' });
       await highlightVisible();
     }

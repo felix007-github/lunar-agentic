@@ -14,13 +14,6 @@ export interface LibraryOrigin {
   synthetic: boolean;
 }
 
-export interface LibraryFileVariant {
-  id: string;
-  filename: string;
-  fileType: string;
-  size: number;
-}
-
 export interface LibraryItem {
   id: string;
   sourceId?: string;
@@ -35,15 +28,12 @@ export interface LibraryItem {
   lastModifiedBy?: string | null;
   uploaderName: string;
   documentType: LibraryDocumentType | null;
-  reviewCaseId?: string;
+  htmlDocumentId?: string;
   synthetic?: boolean;
-  files?: LibraryFileVariant[];
   sources?: LibraryOrigin[];
   canDelete: boolean;
   canRename: boolean;
-  canDeleteReview: boolean;
   canEdit: boolean;
-  requiresReview: boolean;
   canOpenPrivateWorkspace: boolean;
   htmlVersion?: string;
 }

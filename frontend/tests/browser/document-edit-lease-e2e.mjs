@@ -174,19 +174,28 @@ try {
     if (user.role !== 'member') throw Error(`Expected document owner to be a member, received ${user.role}`);
     if (user.documentPermission !== 'read') throw Error(`Expected a new member to have read access, received ${user.documentPermission}`);
     const files = new FormData();
+    const htmlFile = new Blob([`<!doctype html><html><body><p id="body">${text}</p></body></html>`], { type: 'text/html' });
     files.append('document_type', 'law');
     files.append('files', new Blob(['%PDF-1.4\n%%EOF'], { type: 'application/pdf' }), 'lease-fixture.pdf');
-    files.append('files', new Blob([`<!doctype html><html><body><p id="body">${text}</p></body></html>`],
-      { type: 'text/html' }), 'lease-fixture.html');
+    files.append('files', htmlFile, 'lease-fixture.html');
     const uploaded = await json('/api/library/files', { method: 'POST', body: files });
-    const pair = uploaded.items.find(item => item.fileType === 'application/vnd.lunar.review');
-    if (!pair) throw Error(`Expected a PDF/HTML pair, received ${JSON.stringify(uploaded)}`);
-    const { item } = await json('/api/library/items/' + pair.id);
-    await json(`/api/review-cases/${item.reviewCaseId}/chat-messages/owner-history-fixture`, {
+    const { items } = uploaded;
+    const html = items.find(item => item.fileType === 'text/html');
+    const pdf = items.find(item => item.fileType === 'application/pdf');
+    if (items.length !== 2 || !html || !pdf || html.id === pdf.id) {
+      throw Error(`Expected independent PDF and HTML rows, received ${JSON.stringify(uploaded)}`);
+    }
+    const listing = await json('/api/library?title=lease-fixture');
+    if (!listing.items.some(item => item.id === html.id)) throw Error('The HTML upload ID changed in the listing');
+    const { item } = await json('/api/library/items/' + html.id);
+    if (item.id !== html.id || !item.htmlDocumentId || Object.hasOwn(item, 'files')) {
+      throw Error('Expected the same HTML to have a private document identity immediately after upload');
+    }
+    await json(`/api/html-documents/${item.htmlDocumentId}/chat-messages/owner-history-fixture`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: 'assistant', content: privateReply }),
     });
-    return { sharedId: item.id, privateId: item.reviewCaseId, ownerId: user.id };
+    return { sharedId: item.id, privateId: item.htmlDocumentId, ownerId: user.id };
   }, ownerUsername, ownerName, originalText, ownerHistory);
   assert.match(sharedId, /^[0-9a-f]{12}$/);
   assert.ok(privateId);
@@ -293,7 +302,7 @@ try {
     'Last Modified records the save time');
   await foreignEditor.close({ runBeforeUnload: true });
 
-  const privateLeasePath = `/api/review-cases/${privateId}/edit-lease`;
+  const privateLeasePath = `/api/html-documents/${privateId}/edit-lease`;
   const holdPath = `${privateLeasePath}/hold`;
   let ownerChecks = 0;
   let ownerStreams = 0;
@@ -325,7 +334,7 @@ try {
     const { pathname } = new URL(request.url);
     if (pathname === `${sharedLeasePath}/events`) streamRequest = requestId;
     if (pathname === sharedLeasePath && request.method === 'POST') waiterChecks++;
-    if (pathname.startsWith('/api/ai-editor/documents/') || /^\/api\/review-cases\/[^/]+\/chat-messages\b/.test(pathname)) {
+    if (pathname.startsWith('/api/ai-editor/documents/') || /^\/api\/html-documents\/[^/]+\/chat-messages\b/.test(pathname)) {
       adminHistoryRequests.push(pathname);
     }
   });
@@ -373,7 +382,7 @@ try {
   await admin.waitForSelector(locked);
 
   console.log('Human Loop editing: closing the browser tab streams the release and transfers the latest saved document');
-  await appendAndSave(owner, ' updated by owner', `/api/review-cases/${privateId}/html`);
+  await appendAndSave(owner, ' updated by owner', `/api/html-documents/${privateId}/html`);
   await admin.evaluate(() => { window.__suppressFocusCheck = true; });
   const deadline = AbortSignal.timeout(5000);
   const closingAt = performance.now();

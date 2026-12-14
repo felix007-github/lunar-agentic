@@ -148,9 +148,10 @@ class PostgresConnection:
         self.closed = False
         self.dirty = False
 
-    def begin_write(self):
+    def begin_write(self, module=None):
         # Search and Citations deliberately share one lock and transaction domain.
-        domain = "conversations" if self.module in {"search", "citations"} else self.module
+        module = module or self.module
+        domain = "conversations" if module in {"search", "citations"} else module
         self.raw.execute(
             "SELECT pg_advisory_xact_lock(%s)",
             (_lock_number(self.database.schema_prefix + ":write:" + domain),),
@@ -180,10 +181,11 @@ class PostgresConnection:
         return PostgresCursor(cursor, self.mapping_rows)
 
     def commit(self):
+        self.raw.commit()
+        # New generations must only describe writes visible to other connections.
         if self.dirty:
             _bump_write_generation(self.database.dsn, self.database.schema_prefix)
             self.dirty = False
-        self.raw.commit()
 
     def rollback(self):
         self.raw.rollback()

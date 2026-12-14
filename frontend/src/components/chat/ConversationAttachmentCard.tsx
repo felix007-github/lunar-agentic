@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { WtIcon } from "@mache-hangar/components/react";
 import { citationsApi } from "../../services/citations-api";
 import { errorText } from "../../services/operations-api";
-import type { CitationDocument } from "../../types/citations";
+import type { CitationDocument, CitationDocumentSummary } from "../../types/citations";
 import { UiButton } from "../common/UiButton";
 import "../../assets/styles/pages/citations.css";
 
@@ -26,6 +26,62 @@ function downloadHtml(id: string, filename: string) {
   }
 }
 
+function AttachmentPreview({
+  id,
+  filename,
+  open,
+  onClose,
+  onSummary,
+}: {
+  id: string;
+  filename: string;
+  open: boolean;
+  onClose: () => void;
+  onSummary: (summary: CitationDocumentSummary) => void;
+}) {
+  const [document, setDocument] = useState<CitationDocument>();
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<string>();
+  useEffect(() => {
+    if (!open || document) return;
+    const controller = new AbortController();
+    void citationsApi.get(id, controller.signal).then(
+      value => {
+        if (controller.signal.aborted) return;
+        setDocument(value);
+        setError('');
+        onSummary({ counts: value.counts, analysisStatus: value.analysisStatus });
+      },
+      failure => { if (!controller.signal.aborted) setError(errorText(failure)); },
+    );
+    return () => controller.abort();
+  }, [document, id, onSummary, open]);
+
+  return <>
+    <header className="citation-file-header">
+      <span className="citation-file-icon" aria-hidden="true">
+        <WtIcon name="article" size="17px" />
+      </span>
+      <h2 className="citation-file-name" title={filename}>{filename}</h2>
+      <UiButton
+        plain
+        className="citation-file-close"
+        aria-label="关闭文件预览"
+        title="关闭文件预览"
+        onPress={onClose}
+      >
+        <WtIcon slot="before" name="clear" size="18px" aria-hidden="true" />
+      </UiButton>
+    </header>
+    {document ? (
+      <Suspense fallback={<p className="citation-file-notice" role="status">正在打开文档…</p>}>
+        <CitationPreview html={document.previewHtml} selectedId={selected} onSelect={setSelected} />
+      </Suspense>
+    ) : !error && <p className="citation-file-notice" role="status">正在读取文件…</p>}
+    {error && <p role="alert" className="citation-file-notice citation-chat-error">{error}</p>}
+  </>;
+}
+
 export function ConversationAttachmentCard({
   id,
   filename,
@@ -41,19 +97,17 @@ export function ConversationAttachmentCard({
   onView: (id: string) => void;
   onClose: () => void;
 }) {
-  const [document, setDocument] = useState<CitationDocument>();
-  const [error, setError] = useState('');
-  const [selected, setSelected] = useState<string>();
+  const [metadata, setMetadata] = useState<CitationDocumentSummary>();
   useEffect(() => {
     const controller = new AbortController();
-    void citationsApi.get(id, controller.signal).then(
-      value => { if (!controller.signal.aborted) setDocument(value); },
-      failure => { if (!controller.signal.aborted) setError(errorText(failure)); },
+    void citationsApi.summary(id, controller.signal).then(
+      ({ counts, analysisStatus }) => { if (!controller.signal.aborted) setMetadata({ counts, analysisStatus }); },
+      () => { /* The filename and preview are still available. */ },
     );
     return () => controller.abort();
   }, [id]);
-  const annotationCount = document?.counts.accepted ?? 0;
-  const annotated = document?.analysisStatus === "completed";
+  const annotationCount = metadata?.counts.accepted ?? 0;
+  const annotated = metadata?.analysisStatus === "completed";
   const summary = annotationCount > 0 ? `包含 ${annotationCount} 处引用标注。` : undefined;
   return (
     <article
@@ -71,16 +125,10 @@ export function ConversationAttachmentCard({
         >
           <strong className="citation-chat-filename">{filename}</strong>
           {summary && <p className="citation-chat-summary">{summary}</p>}
-          {error && (
-            <p role="alert" className="citation-chat-error">
-              {error}
-            </p>
-          )}
           <div className="citation-chat-actions">
             <UiButton
               plain
               onPress={() => onView(id)}
-              disabled={!document}
               aria-expanded={previewOpen}
               aria-controls={previewSlot ? previewSlot.id : undefined}
             >
@@ -98,33 +146,7 @@ export function ConversationAttachmentCard({
         </section>
       </div>
       {previewSlot && createPortal(
-        <>
-          <header className="citation-file-header">
-            <span className="citation-file-icon" aria-hidden="true">
-              <WtIcon name="article" size="17px" />
-            </span>
-            <h2 className="citation-file-name" title={filename}>{filename}</h2>
-            <UiButton
-              plain
-              className="citation-file-close"
-              aria-label="关闭文件预览"
-              title="关闭文件预览"
-              onPress={onClose}
-            >
-              <WtIcon slot="before" name="clear" size="18px" aria-hidden="true" />
-            </UiButton>
-          </header>
-          {document ? (
-            <Suspense fallback={<p className="citation-file-notice" role="status">正在打开文档…</p>}>
-              <CitationPreview
-                html={document.previewHtml}
-                selectedId={selected}
-                onSelect={setSelected}
-              />
-            </Suspense>
-          ) : !error && <p className="citation-file-notice" role="status">正在读取文件…</p>}
-          {error && <p role="alert" className="citation-file-notice citation-chat-error">{error}</p>}
-        </>,
+        <AttachmentPreview key={id} id={id} filename={filename} open={previewOpen} onClose={onClose} onSummary={setMetadata} />,
         previewSlot,
       )}
     </article>

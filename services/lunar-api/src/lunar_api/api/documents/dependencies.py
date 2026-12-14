@@ -4,7 +4,7 @@ from fastapi import Request
 from fastapi.responses import StreamingResponse
 
 from lunar_api.common.errors import ServiceError
-from lunar_api.repositories.documents.store import ReviewCaseNotFound, Store
+from lunar_api.repositories.documents.store import HtmlDocumentNotFound, Store
 from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.storage.documents.edit_events import EditLeaseWatch, hold_edit_lease
 
@@ -55,7 +55,7 @@ def edit_lease_hold_stream(
             return False
         try:
             return renew(current)["acquired"]
-        except ReviewCaseNotFound:
+        except HtmlDocumentNotFound:
             return False
         except ServiceError as error:
             if error.status not in (400, 403, 404, 423):

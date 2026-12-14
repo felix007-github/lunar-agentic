@@ -21,7 +21,7 @@ uv run --directory services/lunar-api lunar-api
 
 | 模块 | 职责 | API |
 | --- | --- | --- |
-| [documents](docs/documents.md) | 文件、审阅案例、HTML 与聊天存储 | `/api/files`、`/api/review-cases` |
+| [documents](docs/documents.md) | 文件、HTML 资料、保存版本与文档聊天 | `/api/files`、`/api/html-documents` |
 | [library](../../docs/DATA_BANK.md) | Data Bank 入库、共享目录、资料 ID 和合同索引 | `/api/library` |
 | [studio](docs/studio.md) | 文档 Agent、提案、摘要、人工处理、检索与 Run | `/api/ai-editor` |
 | [Assistant](docs/search.md) | Data Bank 检索、原文与附件问答、引用定位和历史对话 | `/api/legal` |
@@ -30,7 +30,7 @@ uv run --directory services/lunar-api lunar-api
 
 生产根应用注册认证与业务路由，认证后把私有请求分派给相应用户的业务应用，共享 Data Bank 则聚合各归属用户的 Documents/Library 窄资源。共享读取不会初始化他人的整套业务应用。用户级应用仍在同一进程，Studio 使用本地 ChatStore，Search 保存私有会话上下文，各模块通过接口访问所属用户存储。生产启动使用根 CLI，必须配置 PostgreSQL；内部 `create_user_app` 和模块测试工厂不含完整生产认证边界，不能作为对外部署入口。
 
-Data Bank 的 `/api/library` 对所有登录用户共享 Documents 资料和既有非演示检索快照。底层文件、数据库及上传元数据保留各自归属。配对 PDF/HTML 合为一条，按权限通过资料库接口保存共享正文。原 `/api/files`、`/api/review-cases`、Studio、Search 和 Citations 仍按用户隔离。归属信息由后端根据资料 ID 查询。同步已有资料只收纳已有 Documents 文件。[资料库说明](../../docs/DATA_BANK.md)
+Data Bank 的 `/api/library` 对所有登录用户共享 Documents 资料和既有非演示检索快照。底层文件、数据库及上传元数据保留各自归属。PDF 和 HTML 分别入库，按权限通过资料库接口保存共享 HTML。`/api/files`、`/api/html-documents`、Studio、Search 和 Citations 仍按用户隔离。归属信息由后端根据资料 ID 查询。同步已有资料只收纳已有 Documents 文件。[资料库说明](../../docs/DATA_BANK.md)
 
 资料库上传要求选择文档业务类型，后端校验 `document_type` 枚举并从认证会话记录上传者；列表分别展示文件格式、文档类型及上传者。历史资料保留“原始文档／未分类”的明确状态，不以当前登录身份补填或推断类型。
 
@@ -105,7 +105,7 @@ DATABASE_SCHEMA_PREFIX=lunar
 
 | PostgreSQL schema | 所有者与内容 |
 | --- | --- |
-| `lunar_documents` | Documents：文件元数据、审阅案例、文档聊天 |
+| `lunar_documents` | Documents：文件元数据、HTML 资料、编辑锁和文档聊天 |
 | `lunar_studio` | Studio：Run 快照、幂等请求缓存 |
 | `lunar_retrieval` | Studio：索引发布记录与保留的历史 Embedding 缓存表 |
 | `lunar_search` | Assistant 会话、消息和请求记录 |

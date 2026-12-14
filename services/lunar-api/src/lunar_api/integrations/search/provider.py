@@ -10,6 +10,7 @@ from lunar_ai.config import public_model_config
 from lunar_ai.errors import AIServiceError
 from lunar_ai.integrations.models.errors import GatewayError
 from lunar_ai.identity import validate as validate_identity
+from lunar_ai.services.search.library_retrieval import LIBRARY_CAPACITY_MESSAGE
 
 from lunar_api.common.errors import ServiceError
 
@@ -119,9 +120,7 @@ class Provider:
             return await self.ai_client.call(operation, payload)
         except AIServiceError as error:
             if library_retrieval and error.status == 413:
-                raise ServiceError(
-                    413, "本轮资料正文超出检索容量。请指定资料 ID 或完整名称，缩小资料范围后重试。"
-                ) from None
+                raise ServiceError(413, LIBRARY_CAPACITY_MESSAGE) from None
             raise failure(error) from None
 
     async def complete(self, messages):

@@ -146,8 +146,18 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
         assert stream.headers["content-type"].startswith("text/event-stream")
         event, data = stream.text.strip().split("\n\n")[-1].splitlines()
         assert event == "event: done", stream.text
-        result = json.loads(data.removeprefix("data: "))["result"]
-        assert result["kind"] == "library_contract"
+        receipt = json.loads(data.removeprefix("data: "))
+        assert receipt == {
+            "conversationId": payload["conversationId"],
+            "requestId": payload["requestId"],
+            "cached": False,
+        }
+        saved = client.get(f"/api/legal/chat/requests/{receipt['requestId']}", headers=member)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["id"] == receipt["conversationId"]
+        answer = saved.json()["messages"][-1]
+        assert answer["kind"] == "library_contract"
+        assert answer["status"] == "complete" and answer["requestId"] == receipt["requestId"]
         with closing(database.existing_connection("search")) as connection:
             connection.execute("SET LOCAL enable_seqscan = off")
             plan = connection.execute(
@@ -155,7 +165,7 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
                 (f"%{_search_key(COUNTERPARTY)}%",),
             )
             assert any("data_bank_contracts_body_trgm" in row[0] for row in plan)
-        summary = result["summary"]
+        summary = answer["summary"]
         assert [point["text"] for point in summary["points"]] == [PRICE, PAYMENTS, AMOUNT]
         text = summary["conclusion"] + summary["limitations"]
         assert re.search(r"签署日期.{0,15}(未|无法|缺失)|未.{0,15}签署日期", text), text
@@ -164,7 +174,7 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
         assert readable.status_code == 200
         html = readable.json()["content"]
         assert model.answers == [contract]
-        sources = {source["id"]: source for source in result["sources"]}
+        sources = {source["id"]: source for source in answer["sources"]}
         for point in summary["points"]:
             assert point["citationIds"]
             for identifier in point["citationIds"]:
@@ -182,9 +192,7 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
 
         replay = client.post("/api/legal/chat", json=payload, headers=member)
         assert replay.status_code == 200, replay.text
-        assert replay.json()["result"]["sources"] == result["sources"]
-        saved = client.get(f"/api/legal/chat/requests/{payload['requestId']}", headers=member)
-        assert saved.status_code == 200, saved.text
-        assert saved.json()["messages"][-1]["sources"] == result["sources"]
+        assert replay.json()["cached"] is True
+        assert replay.json()["result"]["sources"] == answer["sources"]
         assert model.lookups == 1
         assert model.answers == [contract]

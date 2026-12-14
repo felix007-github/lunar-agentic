@@ -5,21 +5,41 @@ import hashlib
 import json
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from collections.abc import Iterable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lunar_ai.common.retrieval import reciprocal_rank_fusion
+from lunar_ai.common.studio.text import clip
 from lunar_ai.errors import AIServiceError
 from lunar_ai.integrations.studio.embeddings import validate_vectors
-from lunar_ai.schemas.studio.retrieval import PROTOCOL, Chunk, IndexRequest
+from lunar_ai.schemas.studio.retrieval import PROTOCOL, TAG_NAME_LIMIT, Chunk, IndexRequest
 from lunar_ai.services.studio.lexical import LexicalIndex
 
+MAX_DOCUMENTS = 4_000
 MAX_TEXT = 24 * 1024 * 1024
+MAX_BLOCK_TEXT = 2_000_000
 MAX_CHUNKS = 50000
 CACHE_SECONDS = 1800
+LIBRARY_CAPACITY_MESSAGE = "本轮资料超出检索容量。请指定资料 ID 或完整名称，缩小资料范围后重试。"
+
+
+def _snapshot_too_large() -> AIServiceError:
+    return AIServiceError(413, "library-snapshot-too-large", LIBRARY_CAPACITY_MESSAGE)
+
+
+def check_snapshot_capacity(document_count: int, block_lengths: Iterable[int] = ()) -> None:
+    if document_count > MAX_DOCUMENTS:
+        raise _snapshot_too_large()
+    total = 0
+    for length in block_lengths:
+        total += length
+        if length > MAX_BLOCK_TEXT or total > MAX_TEXT:
+            raise _snapshot_too_large()
 
 
 class _Wire(BaseModel):
@@ -28,8 +48,15 @@ class _Wire(BaseModel):
 
 class LibraryBlock(_Wire):
     id: str = Field(min_length=1, max_length=256)
-    text: str = Field(max_length=2_000_000)
+    text: str = Field(max_length=MAX_BLOCK_TEXT)
     section: str = Field(default="", max_length=20000)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def limit_text_length(cls, text):
+        if isinstance(text, str) and len(text) > MAX_BLOCK_TEXT:
+            raise _snapshot_too_large()
+        return text
 
 
 class LibraryDocument(_Wire):
@@ -48,9 +75,16 @@ class LibraryDocument(_Wire):
 
 class RetrieveRequest(_Wire):
     scope: str = Field(min_length=1, max_length=256)
-    documents: list[LibraryDocument] = Field(max_length=4000)
+    documents: list[LibraryDocument] = Field(max_length=MAX_DOCUMENTS)
     query: str = Field(min_length=1, max_length=20000)
     limit: int = Field(default=12, ge=1, le=50)
+
+    @field_validator("documents", mode="before")
+    @classmethod
+    def limit_document_count(cls, documents):
+        if isinstance(documents, list):
+            check_snapshot_capacity(len(documents))
+        return documents
 
     @model_validator(mode="after")
     def bounded_snapshot(self):
@@ -60,8 +94,9 @@ class RetrieveRequest(_Wire):
             raise ValueError("Empty retrieval query")
         if len({document.item_id for document in self.documents}) != len(self.documents):
             raise ValueError("Duplicate document ID")
-        if sum(len(block.text) for doc in self.documents for block in doc.blocks) > MAX_TEXT:
-            raise ValueError("Data Bank snapshot is too large; narrow the document selection")
+        check_snapshot_capacity(
+            len(self.documents), (len(block.text) for doc in self.documents for block in doc.blocks)
+        )
         return self
 
 
@@ -91,21 +126,22 @@ def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict
     )
     chunks, metadata = [], {}
     for document in sorted(documents, key=lambda value: value.item_id):
+        tag_name = clip(document.title.strip(), TAG_NAME_LIMIT) or "document"
         for block in document.blocks:
             if not block.text.strip():
                 continue
             source = Document(page_content=block.text, metadata={"blockId": block.id})
             for part in splitter.split_documents([source]):
                 text, offset = part.page_content, part.metadata["start_index"]
+                if not text.strip():
+                    continue
                 if offset < 0 or block.text[offset : offset + len(text)] != text:
                     raise AIServiceError(500, "library-split-location", "Invalid source location.")
                 identity = _digest([document.item_id, document.revision, block.id, offset, text])[
                     :32
                 ]
                 chunks.append(
-                    Chunk.model_validate(
-                        {"chunkId": identity, "text": text, "tagName": document.title[:128]}
-                    )
+                    Chunk.model_validate({"chunkId": identity, "text": text, "tagName": tag_name})
                 )
                 metadata[identity] = {
                     "chunkId": identity,
@@ -120,9 +156,7 @@ def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict
                     "endOffset": offset + len(text),
                 }
                 if len(chunks) > MAX_CHUNKS:
-                    raise AIServiceError(
-                        413, "library-index-too-large", "Narrow the Data Bank document selection."
-                    )
+                    raise AIServiceError(413, "library-index-too-large", LIBRARY_CAPACITY_MESSAGE)
     return chunks, metadata
 
 
@@ -133,14 +167,19 @@ class _Corpus:
     metadata: dict[str, dict]
     lexical: LexicalIndex
     created: float
+    readers: int = 0
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def wait_for_readers(self):
+        if self.readers:
+            await self.idle.wait()
 
 
 class DataBankRetrieval:
     """Bounded derived indexes; all documents and permissions remain owned by the API.
 
-    The lock covers stage/search/eviction, so a concurrent snapshot cannot delete
-    vectors still being searched by this worker. Embedding batches themselves use
-    the existing shared concurrency limits and text-digest cache.
+    The lock serializes cache changes. Searches use a reader lease so refresh and
+    eviction cannot overwrite or delete vectors in use by this worker.
     """
 
     def __init__(self, embeddings=None, vectors=None, namespace="lexical-v1", cache_size=4):
@@ -161,16 +200,8 @@ class DataBankRetrieval:
         await self.vectors.delete(identity)
         self.pending_cleanup.remove(identity)
 
-    async def retrieve(self, scope, documents, query, limit=12):
-        request = validate_request(
-            {"scope": scope, "documents": documents, "query": query, "limit": limit}
-        )
-        snapshot = [
-            value.model_dump(by_alias=True)
-            for value in sorted(request.documents, key=lambda value: value.item_id)
-        ]
-        identity = await asyncio.to_thread(_digest, [scope, self.namespace, snapshot])
-        scope_key = _digest(scope)
+    @asynccontextmanager
+    async def _acquire_corpus(self, scope_key, identity, documents):
         async with self.lock:
             # A failed cleanup blocks further staging until it can be retried;
             # repeated provider failures must not grow orphaned vectors or RAM.
@@ -181,6 +212,7 @@ class DataBankRetrieval:
                         self.cache.pop(key)
             if scope_key not in self.cache and len(self.cache) >= self.cache_size:
                 _, expired = next(iter(self.cache.items()))
+                await expired.wait_for_readers()
                 await self._discard(expired.identity)
                 self.cache.popitem(last=False)
             corpus = self.cache.get(scope_key)
@@ -189,7 +221,9 @@ class DataBankRetrieval:
                 or corpus.identity != identity
                 or time.monotonic() - corpus.created > CACHE_SECONDS
             ):
-                chunks, metadata = await asyncio.to_thread(split_documents, request.documents)
+                if corpus is not None:
+                    await corpus.wait_for_readers()
+                chunks, metadata = await asyncio.to_thread(split_documents, documents)
                 lexical = await asyncio.to_thread(LexicalIndex, chunks)
                 if chunks and self.vectors is not None:
                     index_request = IndexRequest.model_validate(
@@ -233,6 +267,25 @@ class DataBankRetrieval:
                         raise
                 self.cache[scope_key] = corpus = replacement
             self.cache.move_to_end(scope_key)
+            corpus.readers += 1
+            corpus.idle.clear()
+        try:
+            yield corpus
+        finally:
+            corpus.readers -= 1
+            if not corpus.readers:
+                corpus.idle.set()
+
+    async def retrieve(self, scope, documents, query, limit=12):
+        request = validate_request(
+            {"scope": scope, "documents": documents, "query": query, "limit": limit}
+        )
+        snapshot = [
+            value.model_dump(by_alias=True)
+            for value in sorted(request.documents, key=lambda value: value.item_id)
+        ]
+        identity = await asyncio.to_thread(_digest, [scope, self.namespace, snapshot])
+        async with self._acquire_corpus(_digest(scope), identity, request.documents) as corpus:
             pool = min(500, max(50, request.limit * 4))
             lexical = await asyncio.to_thread(corpus.lexical.search, request.query, pool)
             dense = []

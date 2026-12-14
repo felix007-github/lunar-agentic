@@ -66,9 +66,8 @@ async def test_existing_data_belongs_only_to_original_user_and_resources_stay_is
 ):
     settings, database, (original, newcomer) = tenant_environment
     store = Store(settings.paths["documents"], database=database)
-    pdf, _ = store.save_file("original.pdf", "application/pdf", b"%PDF-1.4 original owner")
     html, _ = store.save_file("original.html", "text/html", b"<p>Original private document</p>")
-    case = store.create_review_case(pdf["id"], html["id"])
+    case = store.create_html_document(html["id"])
     conversation = Repository(database).create_conversation()
     run_id = RunStore(database).begin_turn(case["id"], "original-turn", "Original private task")
     manager = TenantApplications(settings, database)
@@ -129,7 +128,7 @@ async def test_existing_data_belongs_only_to_original_user_and_resources_stay_is
     with pytest.raises(PoolClosed):
         other_database.connect("documents")
     with closing(database.connect("documents")) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM review_cases").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM html_documents").fetchone()[0] == 1
 
 
 @pytest.mark.anyio
@@ -154,13 +153,11 @@ async def test_foreign_mutations_and_identical_file_content_remain_private(tenan
         owner_app = await manager.application_for(original)
         other_app = await manager.application_for(newcomer)
         content = b"<p>Same bytes uploaded independently by two users.</p>"
-        pdf = b"%PDF-1.4 independently uploaded content"
         cases = []
         for app, name in ((owner_app, "owner"), (other_app, "other")):
             store = app.state.documents.store
-            pdf_file, _ = store.save_file(name + ".pdf", "application/pdf", pdf)
             html_file, _ = store.save_file(name + ".html", "text/html", content)
-            cases.append(store.create_review_case(pdf_file["id"], html_file["id"]))
+            cases.append(store.create_html_document(html_file["id"]))
         assert cases[0]["html_file_id"] == cases[1]["html_file_id"]
         conversation = owner_app.state.search.repository.create_conversation()
         async with client_for(manager, original) as owner, client_for(manager, newcomer) as other:

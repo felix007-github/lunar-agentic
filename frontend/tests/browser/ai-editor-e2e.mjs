@@ -512,16 +512,14 @@ try {
     }
     if (
       url.origin === documentOrigin &&
-      url.pathname === `/api/review-cases/${documentId}`
+      url.pathname === `/api/html-documents/${documentId}`
     ) {
       void request.respond(
         jsonResponse({
           review_case_id: documentId,
-          pdf_file_id: "ai-e2e-pdf",
           html_file_id: htmlFileId,
           html_version: htmlVersion,
           html: sourceHtml,
-          pdf_filename: "ai-e2e.pdf",
           html_filename: "ai-e2e.html",
           created_at: "2026-08-17T00:00:00Z",
           update_at: "2026-08-17T00:00:00Z",
@@ -543,7 +541,7 @@ try {
     }
     if (
       url.origin === documentOrigin &&
-      url.pathname === `/api/review-cases/${documentId}/html` &&
+      url.pathname === `/api/html-documents/${documentId}/html` &&
       request.method() === "PUT"
     ) {
       const payload = JSON.parse(request.postData());
@@ -553,7 +551,7 @@ try {
       void request.respond(jsonResponse({ review_case_id: documentId, html_version: htmlVersion, html: payload.html }));
       return;
     }
-    if (url.origin === documentOrigin && /^\/api\/(?:files|review-cases)(?:\/|$)/.test(url.pathname)) {
+    if (url.origin === documentOrigin && /^\/api\/(?:files|review-cases|html-documents)(?:\/|$)/.test(url.pathname)) {
       void request.respond({
         ...jsonResponse({ error: "Unexpected Core test request" }),
         status: 500,

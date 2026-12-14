@@ -140,6 +140,25 @@ def test_attachment_and_history_survive_restart_and_repeat_linking(tmp_path):
         assert client.get(route).json() == value
 
 
+def test_summary_upload_and_read_do_not_render_preview(tmp_path, monkeypatch):
+    def unexpected_preview(_html, _candidates):
+        pytest.fail("Metadata requests must not render a document preview")
+
+    monkeypatch.setattr("lunar_api.api.citations.routes.preview_html", unexpected_preview)
+    with client_for(tmp_path) as client:
+        response = client.post(
+            "/api/citations/documents?include_preview=false",
+            files={"file": ("summary.html", SOURCE.encode(), "text/html")},
+        )
+        assert response.status_code == 201, response.text
+        uploaded = response.json()
+        assert uploaded["counts"] == {"pending": 0, "accepted": 0, "rejected": 0}
+        assert not {"previewHtml", "html", "candidates"}.intersection(uploaded)
+        saved = client.get(f"/api/citations/documents/{uploaded['id']}?include_preview=false")
+        assert saved.status_code == 200
+        assert saved.json() == uploaded
+
+
 @pytest.mark.parametrize("pending", [False, True], ids=["automatic", "legacy-pending"])
 def test_historical_annotation_is_preserved_through_preview_export_and_restart(tmp_path, pending):
     with client_for(tmp_path) as client:
@@ -154,6 +173,10 @@ def test_historical_annotation_is_preserved_through_preview_export_and_restart(t
         cached = client.get(route).json()
         assert cached["candidates"] == [candidate | {"status": "accepted"}]
         assert cached["counts"] == {"pending": 0, "accepted": 1, "rejected": 0}
+        metadata = client.get(route + "?include_preview=false").json()
+        assert metadata["counts"] == cached["counts"]
+        assert metadata["analysisStatus"] == "completed"
+        assert "previewHtml" not in metadata
         signature = f'data-citation-id="{candidate["id"]}"'
         assert signature in cached["previewHtml"]
         exported = client.get(route + "/export")

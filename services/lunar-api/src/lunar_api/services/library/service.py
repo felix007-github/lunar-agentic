@@ -1,4 +1,4 @@
-"""User-owned Data Bank pairs review files and keeps real reference sources distinct."""
+"""Project user-owned files, current HTML revisions and reference sources."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.documents.store import (
     FileNotFoundInStore,
+    HtmlDocumentNotFound,
     InvalidHtml,
-    ReviewCaseNotFound,
 )
 from lunar_api.storage.database import table_columns
 from lunar_api.storage.migrations import apply_migrations, register
@@ -43,7 +43,7 @@ ALTER TABLE library_references
     ADD COLUMN IF NOT EXISTS last_modified_by TEXT;
 """
 register("documents", 8, _LAST_MODIFIED_SCHEMA)
-_IDENTIFIER = re.compile(r"(file|review|reference):([0-9a-f]{32}|[0-9a-f]{64})\Z")
+_IDENTIFIER = re.compile(r"(file|html|review|reference):([0-9a-f]{32}|[0-9a-f]{64})\Z")
 DocumentType = Literal["law", "case", "contract", "report", "business", "other"]
 DocumentTypeFilter = DocumentType | Literal["uncategorized"]
 IntakeSource = Literal["manual_upload", "existing_sync", "search_import"]
@@ -105,7 +105,7 @@ class LibraryService:
 
     @staticmethod
     def _file_item(row):
-        item = {
+        return {
             "id": "file:" + row["id"],
             "source": "file",
             "sourceId": row["id"],
@@ -115,61 +115,36 @@ class LibraryService:
             "size": row["size"],
             "createdAt": row["created_at"],
             "updatedAt": row.get("update_at") or row["created_at"],
-            "canDelete": not bool(row.get("review_case_id")),
+            "canDelete": True,
         } | _provenance(row)
-        if row.get("review_case_id"):
-            item["reviewCaseId"] = row["review_case_id"]
-        return item
 
     @staticmethod
-    def _review_file_ids(case):
-        return tuple(file_id for file_id in (case["pdf_file_id"], case["html_file_id"]) if file_id)
-
-    @staticmethod
-    def _format_review_item(case, files):
-        pdf = case["pdf_file_id"] is not None
-        html = files[-1]
-        default_title = files[0]["filename"].rsplit(".", 1)[0] if pdf else html["title"]
+    def _format_html_item(document, file):
+        filename = document["html_filename"]
         return {
-            "id": "review:" + case["id"],
+            "id": "html:" + document["id"],
             "source": "file",
-            "sourceId": case["id"],
-            "title": case.get("display_name") or default_title,
-            "filename": html["filename"],
-            "fileType": "application/vnd.lunar.review" if pdf else "text/html",
-            "size": sum(file["size"] for file in files),
-            "createdAt": case["created_at"],
-            "updatedAt": case["update_at"] or case["created_at"],
-            "canDelete": False,
-            "reviewCaseId": case["id"],
-            "htmlVersion": case["html_version"],
-            "files": [
-                {key: file[key] for key in ("id", "sourceId", "filename", "fileType", "size")}
-                for file in files
-            ],
-        } | _provenance(case)
+            "sourceId": document["id"],
+            "title": document.get("display_name") or file.get("display_name") or filename,
+            "filename": filename,
+            "fileType": "text/html",
+            "size": file["size"],
+            "createdAt": document["created_at"],
+            "updatedAt": document["update_at"] or document["created_at"],
+            "canDelete": True,
+            "htmlDocumentId": document["id"],
+            "htmlVersion": document["html_version"],
+            "htmlFileId": document["html_file_id"],
+        } | _provenance(document)
 
     def _file_items(self):
-        rows = self.documents.list_files()
-        by_id = {row["id"]: row for row in rows}
-        items, grouped = [], set()
-        page = 1
-        while True:
-            cases, total = self.documents.list_review_cases(page=page, size=100)
-            for case in cases:
-                identifiers = self._review_file_ids(case)
-                if not all(identifier in by_id for identifier in identifiers):
-                    continue
-                files = [self._file_item(by_id[identifier]) for identifier in identifiers]
-                items.append(self._format_review_item(case, files))
-                grouped.update(identifiers)
-                if case.get("original_html_file_id"):
-                    grouped.add(case["original_html_file_id"])
-            if page * 100 >= total:
-                break
-            page += 1
-        items.extend(self._file_item(row) for row in rows if row["id"] not in grouped)
-        return items
+        documents, _ = self.documents.list_html_documents(size=2**31 - 1)
+        by_id = {row["id"]: row for row in self.documents.list_files()}
+        return [
+            self._format_html_item(document, by_id[document["html_file_id"]])
+            for document in documents
+            if document["html_file_id"] in by_id
+        ] + [self._file_item(row) for row in by_id.values() if row["file_type"] != "text/html"]
 
     @staticmethod
     def _reference_item(row, *, size=None):
@@ -204,8 +179,8 @@ class LibraryService:
     @staticmethod
     def _searchable(item):
         fields = [item["title"], item["sourceId"], item["filename"]]
-        for file in item.get("files", []):
-            fields.extend((file["filename"], file["sourceId"]))
+        if html_file_id := item.get("htmlFileId"):
+            fields.append(html_file_id)
         for origin in item.get("sources", []):
             fields.extend(str(origin[key]) for key in ("title", "sourceId", "jurisdiction", "year"))
         return " ".join(fields).casefold()
@@ -221,12 +196,12 @@ class LibraryService:
     def list_item(self, identifier):
         """Look up metadata for one visible listing row by its exact local identifier."""
         try:
-            source, local_id = self._identity(identifier, allow_alias=False)
+            source, local_id = self._identity(identifier)
             if source == "file":
                 row = self.documents.get_library_file(local_id)
-                return None if row.get("review_case_id") else self._file_item(row)
-            if source == "review":
-                return self._review_item(local_id)
+                return self._file_item(row) if row["file_type"] != "text/html" else None
+            if source == "html":
+                return self._html_item(local_id)
         except FileNotFoundInStore:
             return None
         except ServiceError as exc:
@@ -305,47 +280,52 @@ class LibraryService:
             )
         return result
 
-    def _identity(self, identifier, *, allow_alias=True):
+    def _identity(self, identifier):
         match = _IDENTIFIER.fullmatch(identifier)
         if not match:
             raise _not_found()
         source, local_id = match.groups()
-        if len(local_id) != (32 if source == "review" else 64):
+        if len(local_id) != (32 if source in {"html", "review"} else 64):
             raise _not_found()
-        if (
-            allow_alias
-            and source == "file"
-            and (case_id := self.documents.missing_html_alias(local_id))
-        ):
-            return "review", case_id
+        if source == "review":
+            return "html", local_id
+        if source == "file" and (document_id := self.documents.find_html_document_alias(local_id)):
+            return "html", document_id
         return source, local_id
+
+    def canonical_identifier(self, identifier):
+        source, local_id = self._identity(identifier)
+        return f"{source}:{local_id}"
+
+    def _resolve_file(self, file_id):
+        try:
+            row = self.documents.get_library_file(file_id)
+        except FileNotFoundInStore:
+            raise _not_found() from None
+        if row["file_type"] == "text/html":
+            raise _not_found()
+        return row
+
+    def _read_content(self, file_id):
+        try:
+            return self.documents.file_path(file_id).read_bytes()
+        except (FileNotFoundInStore, FileNotFoundError):
+            raise _not_found() from None
 
     def resolve(self, identifier, *, for_download=False):
         source, local_id = self._identity(identifier)
         if source == "file":
-            row = next((row for row in self.documents.list_files() if row["id"] == local_id), None)
-            if row is None:
-                raise _not_found()
-            try:
-                content = self.documents.file_path(local_id).read_bytes()
-            except (FileNotFoundInStore, FileNotFoundError):
-                raise _not_found() from None
+            row = self._resolve_file(local_id)
             item = self._file_item(row)
             if for_download and row.get("display_name"):
                 item["filename"] = _download_name(row["display_name"], row["filename"])
-            return item, content
-        if source == "review":
-            review = self._review_item(local_id)
-            html = next(file for file in review["files"] if file["fileType"] == "text/html")
-            item, content = self.resolve(html["id"])
+            return item, self._read_content(local_id)
+        if source == "html":
+            document = self._html_snapshot(local_id)
+            item = self._format_html_item(document, document["html_file"])
             if for_download:
-                try:
-                    case = self.documents.get_review_case(local_id)
-                except ReviewCaseNotFound:
-                    raise _not_found() from None
-                if case.get("display_name"):
-                    item["filename"] = _download_name(case["display_name"], item["filename"])
-            return item, content
+                item["filename"] = _download_name(item["title"], item["filename"])
+            return item, document["html_bytes"]
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM library_references WHERE id=?", (local_id,)).fetchone()
         if row is None:
@@ -359,13 +339,14 @@ class LibraryService:
         title = _rename_title(title)
         source, local_id = self._identity(identifier)
         if source == "file":
+            self._resolve_file(local_id)
             self.documents.rename_library_file(local_id, title, modifier_username=modifier_username)
-        elif source == "review":
+        elif source == "html":
             try:
-                self.documents.rename_review_case(
+                self.documents.rename_html_document(
                     local_id, title, modifier_username=modifier_username
                 )
-            except ReviewCaseNotFound:
+            except HtmlDocumentNotFound:
                 raise _not_found() from None
         else:
             with closing(self._connect()) as db, db:
@@ -384,77 +365,53 @@ class LibraryService:
                 )
         return self.detail(identifier)["item"]
 
-    def _review_item(self, local_id):
+    def _html_item(self, local_id):
         try:
-            case = self.documents.get_review_case(local_id)
-            files = [
-                self._file_item(self.documents.get_library_file(file_id))
-                for file_id in self._review_file_ids(case)
-            ]
-        except (FileNotFoundInStore, ReviewCaseNotFound):
+            document = self.documents.get_html_document(local_id)
+            file = self.documents.get_library_file(document["html_file_id"])
+        except (FileNotFoundInStore, HtmlDocumentNotFound):
             raise _not_found() from None
-        return self._format_review_item(case, files)
+        return self._format_html_item(document, file)
 
-    def open_html_review(self, identifier):
-        source, local_id = self._identity(identifier)
+    def _html_snapshot(self, local_id):
         try:
-            if source == "review":
-                case_id = self.documents.get_review_case(local_id)["id"]
-            elif source == "file":
-                file = self.documents.get_library_file(local_id)
-                if file["file_type"] != "text/html":
-                    raise ServiceError(400, "只有 HTML 资料可以编辑。")
-                case_id = file["review_case_id"] or self.documents.open_html_review(local_id)["id"]
-            else:
-                raise ServiceError(400, "只有 HTML 资料可以编辑。")
-        except (FileNotFoundInStore, ReviewCaseNotFound):
+            return self.documents.get_html_document_snapshot(local_id)
+        except (HtmlDocumentNotFound, FileNotFoundError):
             raise _not_found() from None
-        except ValueError as exc:
-            raise ServiceError(400, str(exc)) from None
-        return {"reviewCaseId": case_id, "itemId": "review:" + case_id}
 
-    def _edit_lease_case_id(self, identifier, *, acquire):
+    def _html_document_id(self, identifier):
         source, local_id = self._identity(identifier)
-        if acquire and identifier != f"review:{local_id}":
-            raise ServiceError(400, "请打开 HTML 审阅案例后获取编辑权限。")
-        if source == "review":
-            return local_id
-        if source != "file":
-            raise ServiceError(400, "只有 HTML 资料可以查询编辑状态。")
-        file = self.documents.get_library_file(local_id)
-        if file["file_type"] != "text/html":
-            raise ServiceError(400, "只有 HTML 资料可以查询编辑状态。")
-        return file["review_case_id"]
+        if source == "file":
+            self._resolve_file(local_id)
+        if source != "html":
+            raise ServiceError(400, "只有 HTML 资料可以编辑。")
+        return local_id
 
-    def review_edit_watch(self, identifier):
+    def html_edit_watch(self, identifier):
         try:
-            case_id = self._edit_lease_case_id(identifier, acquire=False)
-            return self.documents.review_edit_watch(case_id) if case_id is not None else None
-        except (FileNotFoundInStore, ReviewCaseNotFound):
+            return self.documents.html_edit_watch(self._html_document_id(identifier))
+        except HtmlDocumentNotFound:
             raise _not_found() from None
 
     def edit_lease(self, identifier, *, actor, lease_id, acquire, renew_only=False):
         try:
-            case_id = self._edit_lease_case_id(identifier, acquire=acquire)
-            if case_id is None:
-                return {"acquired": False, "editor": None, "version": None}
             return self.documents.edit_lease(
-                case_id,
+                self._html_document_id(identifier),
                 actor_id=actor["id"],
                 display_name=actor["displayName"],
                 lease_id=lease_id,
                 acquire=acquire,
                 renew_only=renew_only,
             )
-        except (FileNotFoundInStore, ReviewCaseNotFound):
+        except HtmlDocumentNotFound:
             raise _not_found() from None
 
     def release_edit_lease(self, identifier, *, actor, lease_id):
-        source, case_id = self._identity(identifier)
-        if source == "review":
-            self.documents.release_edit_lease(case_id, actor_id=actor["id"], lease_id=lease_id)
+        source, document_id = self._identity(identifier)
+        if source == "html":
+            self.documents.release_edit_lease(document_id, actor_id=actor["id"], lease_id=lease_id)
 
-    def update_review_html(
+    def update_html(
         self,
         identifier,
         html,
@@ -464,44 +421,34 @@ class LibraryService:
         actor_id=None,
         modifier_username=None,
     ):
-        source, case_id = self._identity(identifier)
-        if source != "review":
-            raise ServiceError(400, "请打开 HTML 审阅案例后保存。")
         try:
-            case = self.documents.update_review_case_html(
-                case_id,
+            document = self.documents.update_html_document(
+                self._html_document_id(identifier),
                 html,
                 expected_version=expected_version,
                 lease_id=lease_id,
                 actor_id=actor_id,
                 modifier_username=modifier_username,
             )
-        except ReviewCaseNotFound:
+        except HtmlDocumentNotFound:
             raise _not_found() from None
         except InvalidHtml as exc:
             raise ServiceError(400, str(exc)) from None
         return {
-            "item": self._format_review_item(case, [self._file_item(row) for row in case["files"]]),
-            "content": case["html"],
+            "item": self._format_html_item(document, document["html_file"]),
+            "content": document["html"],
         }
 
     def detail(self, identifier):
         source, local_id = self._identity(identifier)
-        if source == "review":
-            try:
-                case = self.documents.get_review_case_document(local_id)
-            except ReviewCaseNotFound:
-                raise _not_found() from None
+        if source == "html":
+            document = self._html_snapshot(local_id)
             return {
-                "item": self._format_review_item(
-                    case, [self._file_item(row) for row in case["files"]]
-                ),
-                "content": case["html"],
+                "item": self._format_html_item(document, document["html_file"]),
+                "content": document["html"],
             }
         if source == "file":
-            row = next((row for row in self.documents.list_files() if row["id"] == local_id), None)
-            if row is None:
-                raise _not_found()
+            row = self._resolve_file(local_id)
             if row["file_type"] == "application/pdf":
                 return {"item": self._file_item(row), "content": None}
         item, content = self.resolve(identifier)
@@ -514,10 +461,14 @@ class LibraryService:
 
     def delete(self, identifier):
         source, local_id = self._identity(identifier)
-        if source == "review":
-            self.detail(identifier)
-            raise ServiceError(409, "资料仍关联审阅案例，请通过删除审阅案例解除关联。")
+        if source == "html":
+            try:
+                self.documents.delete_html_document(local_id)
+            except HtmlDocumentNotFound:
+                raise _not_found() from None
+            return
         if source == "file":
+            self._resolve_file(local_id)
             self.documents.delete_library_file(local_id)
             return
         with closing(self._connect()) as db, db:
@@ -527,13 +478,6 @@ class LibraryService:
             ).fetchone():
                 raise _not_found()
             db.execute("DELETE FROM library_references WHERE id=?", (local_id,))
-
-    def delete_review(self, identifier):
-        """Deleting a Data Bank review retains even legacy, previously temporary files."""
-        try:
-            self.documents.delete_review_case(identifier, retain_files=True)
-        except ReviewCaseNotFound:
-            raise ServiceError(404, "审阅案例不存在。") from None
 
     def upload(self, uploads, document_type: DocumentType, *, uploader=None):
         if document_type not in get_args(DocumentType):
@@ -548,40 +492,31 @@ class LibraryService:
         accepted, skipped = [], []
         for filename, file_type, data in uploads:
             try:
-                row, _ = self.documents.save_file(
-                    filename,
-                    file_type,
-                    data,
-                    retain=True,
-                    library_metadata=metadata,
-                    modifier_username=uploader.get("username"),
-                )
+                if file_type == "text/html":
+                    document = self.documents.save_html_document(
+                        filename,
+                        data,
+                        library_metadata=metadata,
+                        modifier_username=uploader.get("username"),
+                    )
+                    if item := self.list_item("html:" + document["id"]):
+                        accepted.append(item)
+                else:
+                    row, _ = self.documents.save_file(
+                        filename,
+                        file_type,
+                        data,
+                        retain=True,
+                        library_metadata=metadata,
+                        modifier_username=uploader.get("username"),
+                    )
+                    accepted.append(self._file_item(self.documents.get_library_file(row["id"])))
+            except FileNotFoundInStore:
+                # A concurrent delete can remove a deduplicated upload before projection.
+                continue
             except ValueError:
                 skipped.append({"filename": filename, "reason": "HTML 内容无效，未导入。"})
-                continue
-            accepted.append(row)
-        pdfs = [row for row in accepted if row["file_type"] == "application/pdf"]
-        htmls = [row for row in accepted if row["file_type"] == "text/html"]
-        case = None
-        if len(pdfs) == len(htmls) == 1:
-            case = self.documents.create_review_case(
-                pdfs[0]["id"],
-                htmls[0]["id"],
-                reuse_existing=True,
-                library_metadata=metadata,
-                modifier_username=uploader.get("username"),
-            )
-        identifiers = {row["id"] for row in accepted}
-        items = [
-            item
-            for item in self._file_items()
-            if item["sourceId"] in identifiers
-            or any(file["sourceId"] in identifiers for file in item.get("files", []))
-        ]
-        result = {"items": items, "skipped": skipped}
-        if case:
-            result["reviewCaseId"] = case["id"]
-        return result
+        return {"items": list({item["id"]: item for item in accepted}.values()), "skipped": skipped}
 
     async def import_existing(self):
         files = await run_blocking(self.documents.retain_all_files)

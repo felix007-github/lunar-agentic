@@ -57,19 +57,13 @@ def test_local_document_chat_proposal_and_restart(tmp_path):
         return app
 
     with TestClient(application()) as client:
-        uploads = client.post(
+        source_id = client.post(
             "/api/files",
-            files=[
-                ("files", ("source.pdf", b"%PDF-1.4 fixture", "application/pdf")),
-                ("files", ("source.html", b"<html><body>Beta</body></html>", "text/html")),
-            ],
-        ).json()["files"]
+            files={"files": ("source.html", b"<html><body>Beta</body></html>", "text/html")},
+        ).json()["files"][0]["file_id"]
         document = client.post(
             "/api/review-cases",
-            json={
-                "pdf_file_id": uploads[0]["file_id"],
-                "html_file_id": uploads[1]["file_id"],
-            },
+            json={"html_file_id": source_id},
         ).json()["review_case_id"]
         body = deepcopy(
             json.loads((Path(__file__).parents[1] / "fixtures/edit-v1.json").read_text("utf-8"))[
@@ -98,5 +92,5 @@ def test_local_document_chat_proposal_and_restart(tmp_path):
         assert history["runId"] == run
         assert any(message["status"] == "accepted" for message in history["items"])
         assert client.get("/api/ai-editor/runs/" + run).json()["status"] == "completed"
-        source = client.get("/api/files/" + uploads[1]["file_id"] + "/download")
+        source = client.get(f"/api/files/{source_id}/download")
         assert b"Beta" in source.content and b"Gamma" not in source.content

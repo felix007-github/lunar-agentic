@@ -8,18 +8,16 @@ import pytest
 from tests.database import TestClient
 from tests.factories import documents_app as create_app
 
-from .test_review_cases import _upload_pair
+from .test_review_cases import _upload_documents
 
 
 def new_case(client: TestClient) -> str:
-    pdf_id, html_id = _upload_pair(client)
-    return client.post(
-        "/api/review-cases", json={"pdf_file_id": pdf_id, "html_file_id": html_id}
-    ).json()["review_case_id"]
+    _, html_id = _upload_documents(client)
+    return client.post("/api/review-cases", json={"html_file_id": html_id}).json()["review_case_id"]
 
 
 def endpoint(case_id: str) -> str:
-    return f"/api/review-cases/{case_id}/chat-messages"
+    return f"/api/html-documents/{case_id}/chat-messages"
 
 
 def test_messages_survive_restart_and_upsert_without_duplicates(client, tmp_path: Path):
@@ -27,7 +25,10 @@ def test_messages_survive_restart_and_upsert_without_duplicates(client, tmp_path
     url = endpoint(case_id)
     assert client.get(url).json() == {"items": [], "has_more": False}
     user = {"role": "user", "content": "精简这个段落", "status": "complete"}
-    assert client.put(f"{url}/user-1", json=user).status_code == 200
+    assert (
+        client.put(f"/api/review-cases/{case_id}/chat-messages/user-1", json=user).status_code
+        == 200
+    )
     assistant = {
         "role": "assistant",
         "content": "已生成修改提案",
@@ -78,11 +79,12 @@ def test_document_isolation_pagination_and_delete_cascade(client, tmp_path: Path
     assert all(m["review_case_id"] == first for m in latest["items"] + older["items"])
     assert client.delete(f"/api/review-cases/{first}").status_code == 204
     assert client.get(endpoint(first)).status_code == 404
+    assert client.get(f"/api/review-cases/{first}/chat-messages").status_code == 404
     assert len(client.get(endpoint(second)).json()["items"]) == 5
     with closing(client.app.state.documents.store._connect()) as conn:
         assert (
             conn.execute(
-                "SELECT COUNT(*) FROM chat_messages WHERE review_case_id = ?", (first,)
+                "SELECT COUNT(*) FROM chat_messages WHERE document_id = ?", (first,)
             ).fetchone()[0]
             == 0
         )

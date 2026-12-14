@@ -72,10 +72,10 @@ async function route(path) {
   }, path);
 }
 async function readDocument(id) {
-  return jsonResponse(await backend.fetch('/api/review-cases/' + id));
+  return jsonResponse(await backend.fetch('/api/html-documents/' + id));
 }
 async function replaceDocument(id, content, version, leaseId) {
-  return backend.fetch('/api/review-cases/' + id + '/html', {
+  return backend.fetch('/api/html-documents/' + id + '/html', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ html: content, expected_version: version, lease_id: leaseId }),
   });
@@ -86,16 +86,13 @@ try {
   const origin = new URL(vite.resolvedUrls.local[0]).origin;
   backend = await startLunarApiFixture({ origin, port: apiPort, mode: 'studio', dataDir: directory + 'api' });
   const files = new FormData();
-  files.append('files', new Blob(['%PDF-1.4\n%%EOF'], { type: 'application/pdf' }), 'fixture.pdf');
+  files.append('document_type', 'law');
   files.append('files', new Blob([html], { type: 'text/html' }), 'fixture.html');
-  const uploaded = await jsonResponse(await backend.fetch('/api/files', { method: 'POST', body: files }));
-  const review = await jsonResponse(await backend.fetch('/api/review-cases', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      pdf_file_id: uploaded.files.find(file => file.file_type === 'application/pdf').file_id,
-      html_file_id: uploaded.files.find(file => file.file_type === 'text/html').file_id,
-    }),
-  }));
-  const id = review.review_case_id;
+  const { items: [uploaded] } = await jsonResponse(await backend.fetch('/api/library/files', { method: 'POST', body: files }));
+  const { item } = await jsonResponse(await backend.fetch('/api/library/items/' + uploaded.id));
+  const id = item.htmlDocumentId;
+  assert.ok(id);
+  const documentPath = '/human-loop/' + uploaded.id;
   let activeLeaseId;
   browser = await puppeteer.launch({ headless: 'shell', timeout: 120000 });
   page = await browser.newPage();
@@ -107,7 +104,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => {
     const request = response.request();
-    if (!response.ok() || new URL(response.url()).pathname !== `/api/review-cases/${id}/edit-lease`) return;
+    if (!response.ok() || new URL(response.url()).pathname !== `/api/html-documents/${id}/edit-lease`) return;
     const { lease_id: leaseId, acquire } = JSON.parse(request.postData());
     if (acquire !== false) activeLeaseId = leaseId;
   });
@@ -115,9 +112,10 @@ try {
   await page.evaluateOnNewDocument(() => { window.close = () => { window.__closeCalled = true; }; });
   await backend.authenticatePage(page);
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
-  await route('/human-loop/' + id);
+  await route(documentPath);
   await waitForEditing();
   await status('已保存');
+  assert.equal(new URL(page.url()).pathname, documentPath);
   assert.equal(await draftCount(), 0);
 
   console.log('Persistence: dirty tracking, rich undo and raw undo preserve clean baseline');
@@ -247,7 +245,7 @@ try {
   await clickText('保存后离开', '.ant-modal-content');
   await page.waitForFunction(() => location.pathname === '/files-center');
   const finalHtml = await page.evaluate(async documentId => {
-    const response = await fetch('/api/review-cases/' + documentId, { credentials: 'include' });
+    const response = await fetch('/api/html-documents/' + documentId, { credentials: 'include' });
     if (!response.ok) throw Error('Final document read failed: ' + response.status);
     return (await response.json()).html;
   }, id);

@@ -83,15 +83,13 @@ try {
     if (account) return void request.respond(json(account));
     const lease = mockedEditLease(request);
     if (lease?.id === id) return void lease.respond(htmlVersion, componentFixtureUser.displayName);
-    if (url.pathname === `/api/review-cases/${id}`)
+    if (url.pathname === `/api/html-documents/${id}`)
       return void request.respond(
         json({
           review_case_id: id,
-          pdf_file_id: "table-pdf",
           html_file_id: "table-html",
           html_version: htmlVersion,
           html: saved,
-          pdf_filename: "table.pdf",
           html_filename: "table.html",
           created_at: "2026-11-18T00:00:00Z",
           update_at: "2026-11-18T00:00:00Z",
@@ -105,7 +103,7 @@ try {
         body: saved,
       });
     if (
-      url.pathname === `/api/review-cases/${id}/html` &&
+      url.pathname === `/api/html-documents/${id}/html` &&
       request.method() === "PUT"
     ) {
       const payload = JSON.parse(request.postData());

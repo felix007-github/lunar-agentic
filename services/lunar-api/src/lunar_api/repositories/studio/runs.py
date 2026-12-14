@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import re
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 
@@ -24,6 +25,20 @@ _SCHEMA = (
 )
 
 register("studio", 1, _SCHEMA)
+
+
+def delete_document_runs(db, document):
+    """Remove execution payloads that can contain this document's chat text."""
+    db.begin_write("studio")
+    schema = db.database.schema_name("studio")
+    if db.execute("SELECT to_regclass(?)", (f"{schema}.runs",)).fetchone()[0] is None:
+        return
+    db.execute(
+        f"DELETE FROM {schema}.run_requests WHERE run_id IN "
+        f"(SELECT id FROM {schema}.runs WHERE document=?)",
+        (document,),
+    )
+    db.execute(f"DELETE FROM {schema}.runs WHERE document=?", (document,))
 
 
 def encoded(value):
@@ -161,6 +176,13 @@ class RunStore:
         )
 
     def _ensure(self, db, record, document, turn, instruction, request_id=None):
+        if re.fullmatch(r"[0-9a-f]{32}", document):
+            deleted = self.database.schema_name("documents") + ".deleted_html_documents"
+            if db.execute("SELECT to_regclass(?)", (deleted,)).fetchone()[0] is not None and (
+                db.execute(f"SELECT 1 FROM {deleted} WHERE id=?", (document,)).fetchone()
+                is not None
+            ):
+                raise ServiceError(404, "document-not-found", "HTML 资料已删除。")
         identifier = self.run_id(document, turn, request_id)
         existing = db.execute("SELECT 1 FROM runs WHERE id=?", (identifier,)).fetchone()
         if existing:
@@ -316,12 +338,16 @@ class RunStore:
             record(snapshot, binding, "step.started", {"stepId": request["requestId"]})
             return identifier, None
 
-    def finish(self, request_id, result=None, error=None, cancelled=False):
+    def finish(self, request_id, result=None, error=None, cancelled=False, *, persist_chat=None):
         with self._write() as (db, record):
             row = db.execute("SELECT * FROM run_requests WHERE id=?", (request_id,)).fetchone()
             if row is None or row["status"] != "running":
+                if persist_chat is not None:
+                    raise conflict()
                 return
             snapshot, binding = self._load(db, row["run_id"])
+            if persist_chat is not None and snapshot["status"] != "running":
+                raise conflict()
             step = next(item for item in snapshot["steps"] if item["id"] == request_id)
             status = "cancelled" if cancelled else "failed" if error else "completed"
             step.update(status=status, finishedAt=now())
@@ -406,6 +432,8 @@ class RunStore:
                 {"stepId": request_id},
                 error_code=error.code if error else None,
             )
+            if persist_chat is not None:
+                persist_chat(db)
 
     def decision(self, document, turn, outcome):
         """Persist intent before Core I/O; repeated identical intent is safe to deliver."""

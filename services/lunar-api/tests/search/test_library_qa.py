@@ -8,8 +8,9 @@ import httpx
 import pytest
 from lunar_ai import client as ai_transport
 from lunar_ai.client import AIClient
+from lunar_ai.protocol import MAX_REQUEST_BYTES
 from lunar_ai.services.search.library_answers import answer_library_question as engine_answer
-from lunar_ai.services.search.library_retrieval import DataBankRetrieval
+from lunar_ai.services.search.library_retrieval import MAX_BLOCK_TEXT, MAX_TEXT, DataBankRetrieval
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.integrations.search.provider import Provider
@@ -159,6 +160,55 @@ async def test_library_retrieval_budgets_the_exact_http_body(monkeypatch, overfl
             result = await answer()
             assert result["evaluation"]["abstained"] is True
             assert operations == ["search.library_retrieve", "search.library_answer"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("overflow", ["documents", "text", "block"])
+async def test_library_qa_rejects_snapshot_overflow_before_remote_request(overflow):
+    if overflow == "documents":
+        documents = [
+            {
+                "itemId": str(index),
+                "title": "Policy",
+                "revision": "1",
+                "blocks": [{"id": "b", "text": "Sample"}],
+            }
+            for index in range(4_001)
+        ]
+    elif overflow == "text":
+        full_blocks, remainder = divmod(MAX_TEXT + 1, MAX_BLOCK_TEXT)
+        documents = [
+            {
+                **DOCUMENT,
+                "blocks": [
+                    {"id": str(index), "text": "x" * length}
+                    for index, length in enumerate([MAX_BLOCK_TEXT] * full_blocks + [remainder])
+                ],
+            }
+        ]
+    else:
+        documents = [
+            {**DOCUMENT, "blocks": [{"id": "oversized", "text": "x" * (MAX_BLOCK_TEXT + 1)}]}
+        ]
+    authorized = {"scope": "shared", "documents": documents}
+    body = httpx.Request(
+        "POST",
+        "http://ai.test/internal/execute",
+        json={
+            "operation": "search.library_retrieve",
+            "payload": {**authorized, "query": QUESTION, "limit": 12},
+        },
+    ).content
+    assert len(body) < (512 * 1024 if overflow == "documents" else MAX_REQUEST_BYTES)
+
+    async def remote(_operation, _payload):
+        pytest.fail("Over-capacity documents must not cross the AI boundary")
+
+    with pytest.raises(ServiceError, match="请指定资料 ID 或完整名称") as failure:
+        await answer_library_question(
+            lambda _question: authorized, lambda _documents: None, QUESTION, model, remote=remote
+        )
+    assert failure.value.status == 413
 
 
 @pytest.mark.anyio

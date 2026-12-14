@@ -8,7 +8,7 @@
 | `documents-base.ts`、`http-client.ts` | 文档 API 地址与共享 HTTP 访问 |
 | `authenticated-fetch.mjs` | Cookie 请求、会话取消、响应版本检查及 401 通知 |
 | `library-api.ts` | Data Bank 共享列表、上传、导入、改名、删除及下载 |
-| `documents-api.ts` | 私有审阅案例详情、HTML 保存和文件下载地址 |
+| `documents-api.ts` | 私有 HTML 资料详情与保存 |
 | `chat-history-api.ts` | 文档聊天历史访问 |
 | `operations-api.ts` | Assistant 的请求与错误处理 |
 | `search-api.ts`、`search-stream.mjs` | Assistant 会话、资料问答请求与流事件 |

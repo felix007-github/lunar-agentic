@@ -148,22 +148,20 @@ def test_id_and_title_only_followups_are_supported_without_unbounded_partyless_l
     assert env.catalog.search_contracts(COUNTERPARTY, "", question="付款约定是什么？") == []
 
 
-def test_direct_review_lookup_refreshes_latest_bytes_and_drops_removed_case_ids(environment):
+def test_direct_html_lookup_refreshes_latest_bytes_and_drops_removed_document_ids(environment):
     env = environment
     original, _ = contract(env, 1)
-    opened = env.owner_library.open_html_review(original["id"])
-    identifier = public_id(env, env.owner, opened["itemId"])
+    identifier = public_id(env, env.owner, original["id"])
     question = f"资料 ID {identifier} 的约定"
     assert len(env.catalog.search_contracts("", COMPANY, question=question)) == 1
-    case_id = opened["reviewCaseId"]
-    env.owner_store.update_review_case_html(
-        case_id,
+    env.owner_store.update_html_document(
+        original["htmlDocumentId"],
         "<p>Only the saved latest text remains.</p>",
-        expected_version=env.owner_store.get_review_case(case_id)["html_version"],
+        expected_version=original["htmlVersion"],
     )
     (latest,) = env.catalog.search_contracts("", COMPANY, question=question)
     assert "Only the saved latest text remains." in "".join(
         block["text"] for block in latest["blocks"]
     )
-    env.owner_library.delete_review(case_id)
+    env.owner_library.delete(original["id"])
     assert env.catalog.search_contracts("", COMPANY, question=question) == []

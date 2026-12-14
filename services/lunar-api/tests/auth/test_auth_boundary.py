@@ -107,9 +107,8 @@ def test_local_admin_is_seeded_only_at_startup_and_can_log_in_with_existing_data
     settings.auth_local_admin = True
     assert app.state.auth.repository.count() == 0
     original = Store(settings.paths["documents"], database=database)
-    pdf, _ = original.save_file("original.pdf", "application/pdf", b"%PDF-1.4 private original")
     html, _ = original.save_file("original.html", "text/html", b"<p>Original private document</p>")
-    original.create_review_case(pdf["id"], html["id"])
+    original.create_html_document(html["id"])
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         assert client.get("/api/auth/status").json()["setupRequired"] is False
         assert app.state.auth.repository.count() == 1
@@ -366,11 +365,8 @@ async def test_parallel_real_cookie_sessions_keep_private_data_and_ignore_namesp
 ):
     app, settings, database = environment
     original = Store(settings.paths["documents"], database=database)
-    pdf, _ = original.save_file(
-        "original.pdf", "application/pdf", b"%PDF-1.4 original private file"
-    )
     html, _ = original.save_file("original.html", "text/html", b"<p>Original private HTML</p>")
-    original.create_review_case(pdf["id"], html["id"])
+    original.create_html_document(html["id"])
     transport = httpx.ASGITransport(app=app)
     async with app.router.lifespan_context(app):
         async with (
@@ -496,11 +492,12 @@ async def test_private_and_shared_edit_routes_contend_on_the_same_review_lease(e
             ],
         )
         assert upload.status_code == 201, upload.text
-        item = upload.json()["items"][0]
-        shared = f"/api/library/items/{item['id']}"
+        html_item = next(item for item in upload.json()["items"] if item["fileType"] == "text/html")
+        store = app.state.tenants._applications[owner_id].state.documents.store
+        shared = f"/api/library/items/{html_item['id']}"
         owner_item = (await owner.get(shared)).json()["item"]
-        case_id = owner_item["reviewCaseId"]
-        private = f"/api/review-cases/{case_id}"
+        case_id = owner_item["htmlDocumentId"]
+        private = f"/api/html-documents/{case_id}"
         owner_token, admin_token = {"lease_id": "a" * 32}, {"lease_id": "b" * 32}
 
         assert (await owner.get("/api/auth/me")).json()["user"]["documentPermission"] == "read"
@@ -536,18 +533,12 @@ async def test_private_and_shared_edit_routes_contend_on_the_same_review_lease(e
         assert (
             await viewer.post(shared + "/edit-lease", json={**admin_token, "acquire": False})
         ).json() == waiting
-        linked_html = next(
-            variant for variant in item["files"] if variant["fileType"] == "text/html"
+        standalone_pdf = next(
+            item for item in upload.json()["items"] if item["fileType"] == "application/pdf"
         )
-        linked_pdf = next(
-            variant for variant in item["files"] if variant["fileType"] == "application/pdf"
-        )
-        linked_html_url = f"/api/library/items/{linked_html['id']}/edit-lease"
         observe = {**admin_token, "acquire": False}
-        assert (await viewer.post(linked_html_url, json=observe)).json() == waiting
-        assert (await admin.post(linked_html_url, json=admin_token)).status_code == 400
         assert (
-            await viewer.post(f"/api/library/items/{linked_pdf['id']}/edit-lease", json=observe)
+            await viewer.post(f"/api/library/items/{standalone_pdf['id']}/edit-lease", json=observe)
         ).status_code == 400
         standalone = await owner.post(
             "/api/library/files",
@@ -555,11 +546,13 @@ async def test_private_and_shared_edit_routes_contend_on_the_same_review_lease(e
             files={"files": ("standalone.html", b"<p>Standalone document</p>", "text/html")},
         )
         assert standalone.status_code == 201, standalone.text
-        standalone_id = standalone.json()["items"][0]["id"]
+        standalone_item = standalone.json()["items"][0]
         assert (
-            await viewer.post(f"/api/library/items/{standalone_id}/edit-lease", json=observe)
-        ).json() == {"acquired": False, "editor": None, "version": None}
-        assert (await owner.get("/api/review-cases")).json()["total"] == 1
+            await viewer.post(
+                f"/api/library/items/{standalone_item['id']}/edit-lease", json=observe
+            )
+        ).json() == {"acquired": False, "editor": None, "version": standalone_item["htmlVersion"]}
+        assert (await owner.get("/api/html-documents")).json()["total"] == 2
         assert (
             await admin.post(shared + "/edit-lease/release", json=owner_token)
         ).status_code == 204
@@ -597,11 +590,10 @@ async def test_private_and_shared_edit_routes_contend_on_the_same_review_lease(e
         )
         assert admin_saved.status_code == 200, admin_saved.text
         version = admin_saved.json()["item"]["htmlVersion"]
-        store = app.state.tenants._applications[owner_id].state.documents.store
         with store._write_connection() as connection:
             connection.execute(
-                "UPDATE review_edit_leases SET expires_at=clock_timestamp() - interval '1 second' "
-                "WHERE review_case_id=?",
+                "UPDATE html_document_edit_leases "
+                "SET expires_at=clock_timestamp() - interval '1 second' WHERE document_id=?",
                 (case_id,),
             )
         expired = await viewer.post(shared + "/edit-lease", json={**owner_token, "acquire": False})
@@ -632,13 +624,11 @@ async def test_private_and_shared_edit_routes_contend_on_the_same_review_lease(e
         viewer_item = (await viewer.get(shared)).json()["item"]
         assert viewer_item["canEdit"]
         assert not any(
-            viewer_item[key]
-            for key in ("canRename", "canDelete", "canDeleteReview", "canOpenPrivateWorkspace")
+            viewer_item[key] for key in ("canRename", "canDelete", "canOpenPrivateWorkspace")
         )
         assert (await viewer.get(private)).status_code == 404
         assert (await viewer.patch(shared, json={"title": "Forbidden rename"})).status_code == 403
         assert (await viewer.delete(shared)).status_code == 403
-        assert (await viewer.delete(f"/api/library/reviews/{item['id']}")).status_code == 403
         assert (await viewer.post(shared + "/edit-lease", json=admin_token)).json()["acquired"]
         viewer_edit = {
             "html": "<p>Document permission granted</p>",
@@ -703,10 +693,9 @@ async def open_http_stream(app, request):
 
 
 @asynccontextmanager
-async def open_sse(app, client, path, *, tracks_expiry=True):
+async def open_sse(app, client, path):
     async with open_http_stream(app, client.build_request("GET", path)) as frame:
-        ready = '{"tracksExpiry":true}' if tracks_expiry else "{}"
-        assert await asyncio.wait_for(frame(), 6) == f"event: ready\ndata: {ready}\n\n"
+        assert await asyncio.wait_for(frame(), 6) == 'event: ready\ndata: {"tracksExpiry":true}\n\n'
         yield frame
 
 
@@ -739,12 +728,13 @@ async def test_edit_lease_events_are_scoped_to_committed_changes_and_expiry(
                 files={"files": (filename, f"<p>{filename}</p>".encode(), "text/html")},
             )
             assert upload.status_code == 201, upload.text
-            original = upload.json()["items"][0]["id"]
-            created = await owner.post(f"/api/library/items/{original}/review")
-            assert created.status_code == 200, created.text
-            review_item = created.json()["itemId"]
-            detail = (await owner.get(f"/api/library/items/{review_item}")).json()["item"]
-            return original, f"/api/review-cases/{detail['reviewCaseId']}", detail["htmlVersion"]
+            item = upload.json()["items"][0]
+            detail = (await owner.get(f"/api/library/items/{item['id']}")).json()["item"]
+            return (
+                item["id"],
+                f"/api/html-documents/{detail['htmlDocumentId']}",
+                detail["htmlVersion"],
+            )
 
         original, private, version = await make_case("events.html")
         _, other_case, _ = await make_case("isolated.html")
@@ -825,17 +815,12 @@ async def test_edit_lease_events_are_scoped_to_committed_changes_and_expiry(
         standalone = await owner.post(
             "/api/library/files",
             data={"document_type": "report"},
-            files={"files": ("no-case.html", b"<p>No case yet</p>", "text/html")},
+            files={"files": ("just-uploaded.html", b"<p>Just uploaded</p>", "text/html")},
         )
         assert standalone.status_code == 201, standalone.text
         standalone_id = standalone.json()["items"][0]["id"]
-        async with open_sse(
-            app,
-            viewer,
-            f"/api/library/items/{standalone_id}/edit-lease/events",
-            tracks_expiry=False,
-        ):
-            assert expiry_reads.empty()
+        async with open_sse(app, viewer, f"/api/library/items/{standalone_id}/edit-lease/events"):
+            assert await asyncio.wait_for(expiry_reads.get(), 4) is None
         assert app.state.tenants.edit_lease_events._subscriptions == {}
 
 
@@ -884,16 +869,13 @@ async def test_edit_lease_hold_renews_only_while_connected_and_authenticated(
         upload = await owner.post(
             "/api/library/files",
             data={"document_type": "report"},
-            files=[
-                ("files", ("hold.pdf", b"%PDF-1.4 hold fixture", "application/pdf")),
-                ("files", ("hold.html", b"<p>Hold fixture</p>", "text/html")),
-            ],
+            files={"files": ("hold.html", b"<p>Hold fixture</p>", "text/html")},
         )
         assert upload.status_code == 201, upload.text
         item_id = upload.json()["items"][0]["id"]
         item_path = f"/api/library/items/{item_id}"
-        case_id = (await owner.get(item_path)).json()["item"]["reviewCaseId"]
-        private = f"/api/review-cases/{case_id}/edit-lease"
+        case_id = (await owner.get(item_path)).json()["item"]["htmlDocumentId"]
+        private = f"/api/html-documents/{case_id}/edit-lease"
         shared = item_path + "/edit-lease"
         own_token, other_token = {"lease_id": "a" * 32}, {"lease_id": "b" * 32}
         owner_store = app.state.tenants._applications[identities[1]].state.documents.store
@@ -901,7 +883,8 @@ async def test_edit_lease_hold_renews_only_while_connected_and_authenticated(
         def expiry():
             with closing(owner_store._connect()) as connection:
                 row = connection.execute(
-                    "SELECT expires_at FROM review_edit_leases WHERE review_case_id=?", (case_id,)
+                    "SELECT expires_at FROM html_document_edit_leases WHERE document_id=?",
+                    (case_id,),
                 ).fetchone()
                 return row[0] if row is not None else None
 

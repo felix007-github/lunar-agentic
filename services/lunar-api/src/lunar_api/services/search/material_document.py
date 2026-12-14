@@ -20,7 +20,7 @@ def _read_document(read_detail, item_id):
         return item, None
 
     file_type = item["fileType"]
-    if file_type in ("text/html", "application/vnd.lunar.review"):
+    if file_type == "text/html":
         try:
             index = citation_html.index_html(content, include_citations=True)
         except ServiceError as error:

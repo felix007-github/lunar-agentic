@@ -47,127 +47,123 @@ def test_library_reference_protects_expired_files_while_temporary_upload_is_recl
         store.get_file(temporary["id"])
 
 
-def test_deleting_case_keeps_retained_resources_until_explicit_library_delete(tmp_path):
+def test_deleting_one_document_keeps_independent_resources(tmp_path):
     store = Store(tmp_path)
     pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
-    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
-    case = store.create_review_case(pdf["id"], html["id"])
-    assert {row["review_case_id"] for row in store.list_files()} == {case["id"]}
+    html = store.save_html_document("source.html", HTML)
+    case = store.create_html_document(html["html_file_id"])
+    assert store.get_library_file(html["html_file_id"])["document_id"] == html["id"]
+    assert store.get_library_file(pdf["id"])["document_id"] is None
 
-    store.delete_review_case(case["id"])
-    assert {row["review_case_id"] for row in store.list_files()} == {None}
-    for identifier in (pdf["id"], html["id"]):
-        assert store.file_path(identifier).is_file()
-        store.delete_library_file(identifier)
-        assert not (store.files_dir / identifier).exists()
+    store.delete_html_document(case["id"])
+    assert {row["document_id"] for row in store.list_files()} == {None, html["id"]}
+    assert store.file_path(html["html_file_id"]).read_bytes() == HTML
+    assert store.file_path(pdf["id"]).read_bytes() == PDF
+    store.delete_html_document(html["id"])
+    store.delete_library_file(pdf["id"])
     assert store.list_files() == []
     assert file_count(store, "library_files") == 0
 
 
-def test_data_bank_review_delete_retains_legacy_files_and_cascades_only_chat(tmp_path):
+def test_deleting_case_removes_unpinned_html_and_its_chat(tmp_path):
     store = Store(tmp_path)
-    pdf, _ = store.save_file("legacy.pdf", "application/pdf", PDF)
+    pdf, _ = store.save_file("independent.pdf", "application/pdf", PDF, retain=True)
     html, _ = store.save_file("legacy.html", "text/html", HTML)
-    case = store.create_review_case(pdf["id"], html["id"])
+    case = store.create_html_document(html["id"])
     store.save_chat_message(
         case["id"],
         "legacy-user-message",
         role="user",
-        content="Keep the source after deleting this review.",
+        content="This message belongs to the deleted review.",
         status="complete",
         metadata_json={},
     )
     backdate(store, [pdf["id"], html["id"]])
-    assert file_count(store, "library_files") == 0
+    assert file_count(store, "library_files") == 1
 
-    store.delete_review_case(case["id"], retain_files=True)
+    store.delete_html_document(case["id"])
 
-    assert store.list_review_cases()[1] == 0
-    assert file_count(store, "library_files") == 2
-    assert store.cleanup_unreferenced_files(dry_run=False)["candidate_count"] == 0
+    assert store.list_html_documents()[1] == 0
+    assert file_count(store, "library_files") == 1
     assert store.file_path(pdf["id"]).read_bytes() == PDF
-    assert store.file_path(html["id"]).read_bytes() == HTML
-    assert all(row["retained"] and row["review_case_id"] is None for row in store.list_files())
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(html["id"])
+    assert not (store.files_dir / html["id"]).exists()
     with closing(store._connect()) as connection:
         assert connection.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 0
 
 
-def test_saved_html_keeps_only_latest_version_durable_after_case_deletion(tmp_path):
+def test_saved_html_leaves_no_old_or_current_bytes_after_document_deletion(tmp_path):
     store = Store(tmp_path)
     pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
-    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
-    case = store.create_review_case(pdf["id"], html["id"])
-    updated = store.update_review_case_html(
+    case = store.save_html_document("source.html", HTML)
+    updated = store.update_html_document(
         case["id"],
         "<p>Edited durable HTML</p>",
-        expected_version=store.get_review_case(case["id"])["html_version"],
+        expected_version=store.get_html_document(case["id"])["html_version"],
     )
     latest = updated["html_file_id"]
-    assert latest != html["id"]
+    assert latest != case["html_file_id"]
     assert file_count(store, "library_files") == 2
-    assert not (store.files_dir / html["id"]).exists()
+    assert not (store.files_dir / case["html_file_id"]).exists()
 
-    store.delete_review_case(case["id"])
+    store.delete_html_document(case["id"])
     backdate(store, [pdf["id"], latest])
     assert store.cleanup_unreferenced_files(dry_run=False)["candidate_count"] == 0
     with pytest.raises(FileNotFoundInStore):
-        store.file_path(html["id"])
-    assert store.file_path(latest).read_text() == "<p>Edited durable HTML</p>"
+        store.file_path(case["html_file_id"])
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(latest)
+    assert store.file_path(pdf["id"]).read_bytes() == PDF
     assert all(row["retained"] for row in store.list_files())
 
 
-def test_standalone_html_review_reopens_latest_save_without_leaking_old_versions(tmp_path):
+def test_uploaded_document_reopens_latest_save_without_leaking_old_versions(tmp_path):
     store = Store(tmp_path)
-    original, _ = store.save_file(
+    first = store.save_html_document(
         "original.html",
-        "text/html",
         HTML,
-        retain=True,
         library_metadata={"document_type": "law", "intake_source": "manual_upload"},
     )
-    store.rename_library_file(original["id"], "Renamed material")
-    original_item = store.get_library_file(original["id"])
-    assert original_item["display_name"] == "Renamed material"
-    assert original_item["intake_source"] == "manual_upload"
-    assert original_item["review_case_id"] is None
-
-    with ThreadPoolExecutor(2) as workers:
-        first, second = workers.map(store.open_html_review, [original["id"]] * 2)
-    assert first == second
-    assert first["pdf_file_id"] is None
+    original_id = first["html_file_id"]
+    store.rename_html_document(first["id"], "Renamed material")
+    first = store.get_html_document(first["id"])
+    original_item = store.get_library_file(original_id)
     assert first["display_name"] == "Renamed material"
+    assert original_item["intake_source"] == "manual_upload"
+    assert original_item["document_id"] == first["id"]
+    assert "pdf_file_id" not in first
     assert first["document_type"] == "law"
-    assert store.list_review_cases() == ([first], 1)
+    assert store.list_html_documents() == ([first], 1)
 
-    draft = store.update_review_case_html(
+    draft = store.update_html_document(
         first["id"],
         "<p>First edit</p>",
-        expected_version=store.get_review_case(first["id"])["html_version"],
+        expected_version=store.get_html_document(first["id"])["html_version"],
     )
     assert store.retain_all_files() == 0
-    latest = store.update_review_case_html(
+    latest = store.update_html_document(
         first["id"],
         "<p>Second edit</p>",
-        expected_version=store.get_review_case(first["id"])["html_version"],
+        expected_version=store.get_html_document(first["id"])["html_version"],
     )
-    assert store.open_html_review(original["id"]) == {
-        key: value for key, value in latest.items() if key not in {"html", "files"}
-    }
+    assert store.get_html_document_snapshot(first["id"]) == latest
     rows = {row["id"]: row for row in store.list_files()}
     for identifier in (latest["html_file_id"],):
         assert store.get_library_file(identifier) == rows[identifier]
-        assert rows[identifier]["review_case_id"] == first["id"]
+        assert rows[identifier]["document_id"] == first["id"]
     with pytest.raises(FileNotFoundInStore):
         store.get_library_file(draft["html_file_id"])
     with pytest.raises(FileNotFoundInStore):
-        store.get_library_file(original["id"])
-    assert not (store.files_dir / original["id"]).exists()
+        store.get_library_file(original_id)
+    assert not (store.files_dir / original_id).exists()
 
-    store.delete_review_case(first["id"], retain_files=True)
+    store.delete_html_document(first["id"])
     with pytest.raises(FileNotFoundInStore):
-        store.file_path(original["id"])
-    assert store.file_path(latest["html_file_id"]).read_bytes() == b"<p>Second edit</p>"
-    assert all(row["retained"] and row["review_case_id"] is None for row in store.list_files())
+        store.file_path(original_id)
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(latest["html_file_id"])
+    assert store.list_files() == []
 
 
 def test_importing_existing_files_retains_each_once_without_changing_bytes_or_ids(tmp_path):
@@ -204,22 +200,69 @@ def test_retained_duplicate_upload_is_one_record_and_does_not_renew_library_adde
 def test_library_delete_checks_all_cases_and_file_listing_selects_a_stable_case(tmp_path):
     store = Store(tmp_path)
     pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
-    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
-    cases = [store.create_review_case(pdf["id"], html["id"]) for _ in range(2)]
+    first = store.save_html_document("source.html", HTML)
+    html_id = first["html_file_id"]
+    cases = [first, store.create_html_document(html_id)]
     with store._write_connection() as connection:
-        connection.execute("UPDATE review_cases SET created_at=?", (OLD,))
-    assert {row["review_case_id"] for row in store.list_files()} == {
-        min(case["id"] for case in cases)
-    }
+        connection.execute("UPDATE html_documents SET created_at=?", (OLD,))
+    assert store.get_library_file(html_id)["document_id"] == min(case["id"] for case in cases)
+    assert store.get_library_file(pdf["id"])["document_id"] is None
     for case in cases:
         with pytest.raises(ServiceError) as failure:
-            store.delete_library_file(html["id"])
+            store.delete_library_file(html_id)
         assert failure.value.status == 409
-        assert store.file_path(html["id"]).read_bytes() == HTML
-        store.delete_review_case(case["id"])
-    store.delete_library_file(html["id"])
+        assert store.file_path(html_id).read_bytes() == HTML
+        store.delete_html_document(case["id"])
+    with pytest.raises(FileNotFoundInStore):
+        store.file_path(html_id)
     assert file_count(store, "library_files") == 1
     assert store.file_path(pdf["id"]).read_bytes() == PDF
+
+
+def test_failed_pdf_delete_preserves_file_and_independent_html_review(tmp_path):
+    store = Store(tmp_path)
+    pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
+    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
+    case = store.get_html_document(store.create_html_document(html["id"])["id"])
+    with store._write_connection() as connection:
+        connection.execute("CREATE TABLE test_file_guard (file_id TEXT REFERENCES files(id))")
+        connection.execute("INSERT INTO test_file_guard (file_id) VALUES (?)", (pdf["id"],))
+
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        store.delete_library_file(pdf["id"])
+
+    assert store.get_html_document(case["id"]) == case
+    assert store.get_library_file(pdf["id"])["retained"] is True
+    assert store.file_path(pdf["id"]).read_bytes() == PDF
+
+
+def test_failed_reviewed_html_delete_rolls_back_case_and_chat(tmp_path):
+    store = Store(tmp_path)
+    pdf, _ = store.save_file("legacy.pdf", "application/pdf", PDF)
+    document = store.save_html_document("source.html", HTML)
+    html_id, case_id = document["html_file_id"], document["id"]
+    case = store.get_html_document(case_id)
+    message = store.save_chat_message(
+        case_id,
+        "note",
+        role="user",
+        content="Review note must survive a failed delete.",
+        status="complete",
+        metadata_json={},
+    )
+    with store._write_connection() as connection:
+        connection.execute("CREATE TABLE test_file_guard (file_id TEXT REFERENCES files(id))")
+        connection.execute("INSERT INTO test_file_guard (file_id) VALUES (?)", (html_id,))
+
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        store.delete_html_document(case_id)
+
+    assert store.get_html_document(case_id) == case
+    assert store.get_chat_message(case_id, "note") == message
+    assert store.get_library_file(pdf["id"])["retained"] is False
+    assert store.get_library_file(html_id)["retained"] is True
+    assert store.file_path(pdf["id"]).read_bytes() == PDF
+    assert store.file_path(html_id).read_bytes() == HTML
 
 
 @pytest.mark.parametrize("identifier", ["missing", "../outside", "a" * 64])
@@ -237,14 +280,15 @@ def test_unknown_library_file_delete_returns_404_without_touching_other_content(
 def test_same_hash_in_another_user_store_is_independently_retained_and_deleted(tmp_path):
     first = Store(tmp_path / "first-user")
     second = Store(tmp_path / "second-user")
-    left, _ = first.save_file("first.html", "text/html", HTML, retain=True)
-    right, _ = second.save_file("second.html", "text/html", HTML, retain=True)
-    assert left["id"] == right["id"]
+    left = first.save_html_document("first.html", HTML)
+    right = second.save_html_document("second.html", HTML)
+    assert left["html_file_id"] == right["html_file_id"]
+    assert left["id"] != right["id"]
     assert [row["filename"] for row in first.list_files()] == ["first.html"]
     assert [row["filename"] for row in second.list_files()] == ["second.html"]
-    second.delete_library_file(right["id"])
+    second.delete_html_document(right["id"])
     assert second.list_files() == []
-    assert first.file_path(left["id"]).read_bytes() == HTML
+    assert first.file_path(left["html_file_id"]).read_bytes() == HTML
     assert file_count(first, "library_files") == 1
 
 
@@ -265,33 +309,24 @@ def test_failed_retain_rolls_back_file_metadata_and_library_reference_together(
     assert len(list(store.files_dir.iterdir())) == 1
 
 
-def test_identical_library_pair_reuses_the_first_case_without_changing_legacy_creation(tmp_path):
+def test_duplicate_upload_reuses_its_document_and_explicit_creation_remains_independent(tmp_path):
     store = Store(tmp_path)
-    pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
-    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
-    first = store.create_review_case(pdf["id"], html["id"], reuse_existing=True)
-    repeated = store.create_review_case(pdf["id"], html["id"], reuse_existing=True)
+    first = store.save_html_document("source.html", HTML)
+    repeated = store.save_html_document("second.html", HTML)
     assert repeated == first
-    assert store.list_review_cases()[1] == 1
-    legacy = store.create_review_case(pdf["id"], html["id"])
-    assert legacy["id"] != first["id"]
-    assert store.list_review_cases()[1] == 2
-    assert store.create_review_case(pdf["id"], html["id"], reuse_existing=True) == first
+    assert store.list_html_documents()[1] == 1
+    separate = store.create_html_document(first["html_file_id"])
+    assert separate["id"] != first["id"]
+    assert store.list_html_documents()[1] == 2
+    assert store.get_html_document(first["id"]) == first
 
 
-def test_concurrent_library_pair_uploads_create_only_one_review_case(tmp_path):
+def test_concurrent_uploads_of_one_html_publish_one_document(tmp_path):
     store = Store(tmp_path)
-    pdf, _ = store.save_file("source.pdf", "application/pdf", PDF, retain=True)
-    html, _ = store.save_file("source.html", "text/html", HTML, retain=True)
     with ThreadPoolExecutor(max_workers=4) as executor:
-        cases = list(
-            executor.map(
-                lambda _index: store.create_review_case(pdf["id"], html["id"], reuse_existing=True),
-                range(8),
-            )
-        )
+        cases = list(executor.map(store.save_html_document, ["same.html"] * 8, [HTML] * 8))
     assert len({case["id"] for case in cases}) == 1
-    assert store.list_review_cases()[1] == 1
+    assert store.list_html_documents()[1] == 1
 
 
 def test_database_pin_blocks_legacy_direct_file_delete(tmp_path):

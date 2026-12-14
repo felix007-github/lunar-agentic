@@ -11,7 +11,7 @@ Assistant 通过 API 提供的授权资料快照回答 Data Bank 和附件问题
 
 ## 业务与 AI 边界
 
-API 的 `documents` 管理文件、审阅案例、保存和版本冲突，`studio` 管理文档轮次、Run、人工处理及索引发布，`search` 管理 Assistant 会话、请求幂等和资料问答，`citations` 管理 HTML 附件及旧标注读取。对应前端前缀为 `/api/files`、`/api/review-cases`、`/api/ai-editor`、`/api/legal` 和 `/api/citations`。
+API 的 `documents` 管理文件、HTML 资料、保存和版本冲突，`studio` 管理文档轮次、Run、人工处理及索引发布，`search` 管理 Assistant 会话、请求幂等和资料问答，`citations` 管理 HTML 附件及旧标注读取。对应前端前缀为 `/api/files`、`/api/html-documents`、`/api/ai-editor`、`/api/legal` 和 `/api/citations`。
 
 Prompt、模型传输、证据选段、问答和编辑计算集中在 `lunar_ai`。AI 不导入 API，也不连接业务 PostgreSQL；文档写入及版本复验由 API 执行。Studio 的原向量集合与 namespace 保留，索引发布记录继续由 API 在 PostgreSQL 中持久化。历史 Embedding 缓存表保留；当前 Embedding 缓存在 AI 进程内，可在重启后重新计算。模型客户端实现位于 AI 的 `integrations/models/`。
 

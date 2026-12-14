@@ -19,11 +19,10 @@ HTML = "<html><body>version zero</body></html>"
 OLD = (datetime.now(UTC) - timedelta(days=3)).isoformat()
 
 
-def make_case(store: Store) -> tuple[str, str, str]:
-    pdf, _ = store.save_file("test.pdf", "application/pdf", PDF)
+def make_case(store: Store) -> tuple[str, str]:
     html, _ = store.save_file("test.html", "text/html", HTML.encode())
-    case = store.create_review_case(pdf["id"], html["id"])
-    return case["id"], pdf["id"], html["id"]
+    case = store.create_html_document(html["id"])
+    return case["id"], html["id"]
 
 
 def backdate(store: Store, file_id: str, *, pending: str | None = None) -> None:
@@ -36,14 +35,15 @@ def backdate(store: Store, file_id: str, *, pending: str | None = None) -> None:
 
 def test_http_save_twice_then_delete_reclaims_all_versions(client: TestClient) -> None:
     store = client.app.state.documents.store
-    case_id, pdf_id, original_id = make_case(store)
+    pdf, _ = store.save_file("test.pdf", "application/pdf", PDF)
+    case_id, original_id = make_case(store)
     versions = [original_id]
     for text in ("first update", "second update"):
         response = client.put(
             f"/api/review-cases/{case_id}/html",
             json={
                 "html": f"<p>{text}</p>",
-                "expected_version": store.get_review_case(case_id)["html_version"],
+                "expected_version": store.get_html_document(case_id)["html_version"],
             },
         )
         assert response.status_code == 200
@@ -51,65 +51,66 @@ def test_http_save_twice_then_delete_reclaims_all_versions(client: TestClient) -
         assert client.get(f"/api/files/{versions[-2]}/download").status_code == 404
         assert not (store.files_dir / versions[-2]).exists()
     assert client.delete(f"/api/review-cases/{case_id}").status_code == 204
-    for file_id in [pdf_id, *versions]:
+    for file_id in versions:
         assert client.get(f"/api/files/{file_id}/download").status_code == 404
-    assert list(store.files_dir.iterdir()) == []
+    assert store.file_path(pdf["id"]).read_bytes() == PDF
+    assert {path.name for path in store.files_dir.iterdir()} == {pdf["id"]}
     with closing(store._connect()) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 1
 
 
 def test_shared_versions_survive_until_the_last_reference_is_released(tmp_path: Path) -> None:
     store = Store(tmp_path)
-    first_id, pdf_id, original_id = make_case(store)
-    second_id = store.create_review_case(pdf_id, original_id)["id"]
-    latest = store.update_review_case_html(
+    first_id, original_id = make_case(store)
+    second_id = store.create_html_document(original_id)["id"]
+    latest = store.update_html_document(
         first_id,
         "<p>shared replacement</p>",
-        expected_version=store.get_review_case(first_id)["html_version"],
+        expected_version=store.get_html_document(first_id)["html_version"],
     )
     assert store.file_path(original_id).is_file()
-    same_latest = store.update_review_case_html(
+    same_latest = store.update_html_document(
         second_id,
         "<p>shared replacement</p>",
-        expected_version=store.get_review_case(second_id)["html_version"],
+        expected_version=store.get_html_document(second_id)["html_version"],
     )
     assert same_latest["html_file_id"] == latest["html_file_id"]
     with pytest.raises(FileNotFoundInStore):
         store.get_file(original_id)
-    store.delete_review_case(first_id)
+    store.delete_html_document(first_id)
     assert store.file_path(latest["html_file_id"]).is_file()
-    store.delete_review_case(second_id)
+    store.delete_html_document(second_id)
     assert list(store.files_dir.iterdir()) == []
 
 
 def test_identical_save_and_invalid_update_preserve_current_content(tmp_path: Path) -> None:
     store = Store(tmp_path)
-    case_id, _, original_id = make_case(store)
+    case_id, original_id = make_case(store)
     assert (
-        store.update_review_case_html(
-            case_id, HTML, expected_version=store.get_review_case(case_id)["html_version"]
+        store.update_html_document(
+            case_id, HTML, expected_version=store.get_html_document(case_id)["html_version"]
         )["html_file_id"]
         == original_id
     )
     with pytest.raises(ValueError, match="unclosed"):
-        store.update_review_case_html(
+        store.update_html_document(
             case_id,
             "<script>invalid",
-            expected_version=store.get_review_case(case_id)["html_version"],
+            expected_version=store.get_html_document(case_id)["html_version"],
         )
-    assert store.get_review_case(case_id)["html_file_id"] == original_id
+    assert store.get_html_document(case_id)["html_file_id"] == original_id
     assert store.file_path(original_id).read_text() == HTML
-    assert len(list(store.files_dir.iterdir())) == 2
+    assert len(list(store.files_dir.iterdir())) == 1
 
 
 def test_concurrent_saves_leave_only_the_current_version(tmp_path: Path) -> None:
     store = Store(tmp_path)
-    case_id, pdf_id, _ = make_case(store)
-    baseline = store.get_review_case(case_id)["html_version"]
+    case_id, _ = make_case(store)
+    baseline = store.get_html_document(case_id)["html_version"]
 
     def save(number):
         try:
-            store.update_review_case_html(
+            store.update_html_document(
                 case_id, f"<p>update {number}</p>", expected_version=baseline
             )
             return True
@@ -120,28 +121,27 @@ def test_concurrent_saves_leave_only_the_current_version(tmp_path: Path) -> None
         results = list(executor.map(save, range(12)))
     assert results.count(True) == 1
     assert results.count(False) == 11
-    latest_id = store.get_review_case(case_id)["html_file_id"]
-    assert {path.name for path in store.files_dir.iterdir()} == {pdf_id, latest_id}
+    latest_id = store.get_html_document(case_id)["html_file_id"]
+    assert {path.name for path in store.files_dir.iterdir()} == {latest_id}
     with closing(store._connect()) as conn:
-        assert {row["id"] for row in conn.execute("SELECT id FROM files")} == {pdf_id, latest_id}
+        assert {row["id"] for row in conn.execute("SELECT id FROM files")} == {latest_id}
 
 
 def test_recent_reupload_is_available_for_a_new_case(tmp_path: Path) -> None:
     store = Store(tmp_path)
-    case_id, pdf_id, original_id = make_case(store)
+    case_id, original_id = make_case(store)
     backdate(store, original_id)
     store.save_file("again.html", "text/html", HTML.encode())
-    store.update_review_case_html(
+    store.update_html_document(
         case_id,
         "<p>replacement</p>",
-        expected_version=store.get_review_case(case_id)["html_version"],
+        expected_version=store.get_html_document(case_id)["html_version"],
     )
     assert store.file_path(original_id).is_file()
-    second_id = store.create_review_case(pdf_id, original_id)["id"]
-    store.delete_review_case(second_id)
+    second_id = store.create_html_document(original_id)["id"]
+    store.delete_html_document(second_id)
     with pytest.raises(FileNotFoundInStore):
         store.get_file(original_id)
-    assert store.file_path(pdf_id).is_file()
 
 
 def test_reupload_between_commit_and_unlink_keeps_its_content(
@@ -149,7 +149,7 @@ def test_reupload_between_commit_and_unlink_keeps_its_content(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store = Store(tmp_path)
-    case_id, _, original_id = make_case(store)
+    case_id, original_id = make_case(store)
     remove_contents = store._remove_file_contents
 
     def reupload_then_remove(file_ids: list[str]) -> list[str]:
@@ -157,18 +157,19 @@ def test_reupload_between_commit_and_unlink_keeps_its_content(
         return remove_contents(file_ids)
 
     monkeypatch.setattr(store, "_remove_file_contents", reupload_then_remove)
-    store.update_review_case_html(
+    store.update_html_document(
         case_id,
         "<p>replacement</p>",
-        expected_version=store.get_review_case(case_id)["html_version"],
+        expected_version=store.get_html_document(case_id)["html_version"],
     )
     assert store.file_path(original_id).read_text() == HTML
 
 
 def test_historical_cleanup_previews_then_removes_only_expired_orphans(tmp_path: Path) -> None:
     store = Store(tmp_path)
-    _, pdf_id, active_id = make_case(store)
-    backdate(store, pdf_id)
+    _, active_id = make_case(store)
+    pdf, _ = store.save_file("retained.pdf", "application/pdf", PDF, retain=True)
+    backdate(store, pdf["id"])
     backdate(store, active_id)
     old, _ = store.save_file("historical.html", "text/html", b"<p>unreferenced history</p>")
     backdate(store, old["id"])
@@ -198,7 +199,7 @@ def test_historical_cleanup_previews_then_removes_only_expired_orphans(tmp_path:
     assert not disk_only.exists()
     with pytest.raises(FileNotFoundInStore):
         store.get_file(old["id"])
-    for file_id in (pdf_id, active_id, fresh["id"], reupload["id"]):
+    for file_id in (pdf["id"], active_id, fresh["id"], reupload["id"]):
         assert store.file_path(file_id).exists()
     assert unrelated.exists()
     assert fresh_disk.exists()
@@ -209,7 +210,7 @@ def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store = client.app.state.documents.store
-    case_id, _, original_id = make_case(store)
+    case_id, original_id = make_case(store)
     original_path = store.files_dir / original_id
     unlink = Path.unlink
 
@@ -224,7 +225,7 @@ def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
             f"/api/review-cases/{case_id}/html",
             json={
                 "html": "<p>new</p>",
-                "expected_version": store.get_review_case(case_id)["html_version"],
+                "expected_version": store.get_html_document(case_id)["html_version"],
             },
         )
         assert response.status_code == 200
@@ -239,7 +240,7 @@ def test_unlink_failure_revokes_url_and_allows_later_disk_cleanup(
 def test_unknown_case_update_does_not_create_an_orphan(tmp_path: Path) -> None:
     store = Store(tmp_path)
     with pytest.raises(KeyError):
-        store.update_review_case_html(
+        store.update_html_document(
             "missing-case", "<p>must not be written</p>", expected_version="0" * 32
         )
     assert list(store.files_dir.iterdir()) == []

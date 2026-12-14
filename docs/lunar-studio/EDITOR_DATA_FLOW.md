@@ -14,8 +14,9 @@
 | 基础内核 | [`lunar-editor-core/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-core/src) | SourceDocument、SourceMap、基础 Schema、事务编译、版本、历史与扩展契约；不依赖 React/Stencil 或 lunar-agent |
 | 通用 React 层 | [`lunar-editor-react/src`](https://github.com/felix007-github/web-components/tree/main/packages/lunar-editor-react/src) | RichEditor、CodeEditor、hooks，以及按需启用的公式/表格扩展 |
 | 产品装配 | [`frontend/src/editor`](../../frontend/src/editor) | HtmlEditor/LunarEditor 产品组件、controller、修订、引文、PDF 页码、AI 协议和摘要模板 |
-| 对话与检索 | [`services/orchestrator`](../../services/lunar-api/docs/studio.md) | Python 服务绑定可信目标，编排模型、检索和聊天生命周期；不拥有编辑器源码 |
-| 持久化 | [`services/core-service`](../../services/lunar-api/docs/documents.md) | 保存案例、文件、最终 HTML 和聊天记录；不保存当前 PM 编辑状态 |
+| 文档 AI 业务 | [Lunar API Studio](../../services/lunar-api/docs/studio.md) | 校验与授权 HTTP 请求，管理文档轮次、Run、提案处理和检索发布 |
+| 模型与检索计算 | [Lunar AI](../../services/lunar-ai/README.md) | 执行模型推理、摘要和检索，根据编辑器提供的可信选区和候选生成提案 |
+| 持久化 | [Lunar API Documents](../../services/lunar-api/docs/documents.md) | 保存案例、文件、最终 HTML 和文档聊天记录 |
 
 App 的产品 `LunarEditor` 通过共享 hooks 挂载自己的 controller，再调用
 `createLunarAgentEditor()`；它不是共享 `RichEditor` 的重命名。
@@ -2585,21 +2586,22 @@ HTML
 
 ## 47. AI 如何进入同一编辑链路
 
-AI 的源码能力在 App 插件中，HTTP 编排在 Python Orchestrator 中，不属于基础 core。
+App 插件负责编辑器上下文和提案应用。Lunar API 的 Studio 模块负责 HTTP 与业务编排，并通过内部 RPC 调用 Lunar AI。
 
 ```text
 Assistant → HtmlEditor ref → App context-builder
   → 当前版本的选区/候选/阅读结构（有界）
   → 必要时分批索引与检索，或按阅读顺序分块摘要
-  → Orchestrator 校验请求并绑定可信目标
-  → 不可信 proposal
+  → Lunar API Studio 校验与授权请求
+  → Lunar AI 执行推理并将提案操作绑定到可信目标
+  → 待编辑器校验的 proposal
   → App proposal validator/compiler → 只读预览
   → 用户 Accept → 再次校验版本、expectedText 和 SourceMap
   → 同一 PM transaction + SourceMutationStep → Undo/Redo
 ```
 
-SSE 中间文字和索引进度只用于展示，不驱动编辑。聊天历史经 Orchestrator 保存到 Core，
-编辑后 HTML 由页面另行保存；接受提案不等于已经持久化文件。
+SSE 中间文字和索引进度只用于展示。Studio 通过 Lunar API 进程内的 Documents 仓储保存文档聊天历史。
+接受提案会更新编辑器内的文档。HTML 文件持久化由页面的独立保存请求完成。
 Embedding/Qdrant 缺失会影响检索；普通手动编辑、源码切换和导出不依赖这些服务。
 完整能力与拒绝边界见 [AI 能力清单](../LUNAR_AI_EDITOR_CAPABILITIES.md)，
-服务配置与错误处理见 [Orchestrator README](../../services/lunar-api/docs/studio.md)。
+服务配置与错误处理见 [Lunar API Studio](../../services/lunar-api/docs/studio.md)。

@@ -10,7 +10,7 @@
 
 | 应用 | 用途 | 前端页面 |
 | --- | --- | --- |
-| [Data Bank](docs/DATA_BANK.md) | 登录用户共享资料库，PDF/HTML 按审阅组展示；归属用户或当前管理员可管理 | [Data Bank](http://127.0.0.1:5100/files-center) |
+| [Data Bank](docs/DATA_BANK.md) | 登录用户共享资料库，PDF 和 HTML 独立管理，归属用户或当前管理员可操作 | [Data Bank](http://127.0.0.1:5100/files-center) |
 | [Assistant](services/lunar-api/docs/search.md) | Data Bank 检索、原文与附件问答、引用定位和历史对话 | [Assistant](http://127.0.0.1:5100/assistant) |
 
 Studio 与 Assistant 的关键步骤写入结构化执行日志，可按 `requestId` 或 Studio 的 `runId` 查询。Assistant 保存对话历史与资料上下文。Studio 保留 Agent Run 记录，接受文档提案表示已应用到编辑器，文件保存另行记录。[结构化执行日志](docs/development/services.md#执行日志)、[Agent Run v1](contracts/agent-run-v1/README.md)
@@ -68,7 +68,9 @@ Studio 与 Assistant 均使用 Lunar API 和 Lunar AI。检查端口、隔离数
 ```powershell
 uv run lunar-clean                         # 预览缓存和构建产物
 uv run lunar-clean --apply                 # 删除缓存和构建产物
-uv run lunar-clean --deps --apply          # 同时删除 node_modules 和 .venv
+uv run lunar-clean --caches --apply        # 只删除缓存
+uv run lunar-clean --build --apply         # 只删除构建产物
+uv run lunar-clean --deps --apply          # 只删除 node_modules 和 .venv
 uv run lunar-clean --all --apply           # 依赖 + 缓存 + 构建产物
 uv run lunar-clean --global --apply --yes  # 另清 pnpm store、uv cache 和浏览器下载
 ```

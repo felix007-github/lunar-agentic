@@ -74,7 +74,7 @@ src/
 
 Search 页面由类型检查、单测与浏览器验证覆盖。ESLint 的检查范围以 `frontend/eslint.config.js` 为准。测试命令中的 Studio 和 Search 用于选择验证集合。
 
-`frontend/scripts/` 仅保留统一测试入口 `test.mjs`。应用单测和编辑器 Jest 初始化文件直接位于 `frontend/tests/` 根目录，搜索 Markdown 与 SSE 单测位于其 `search/` 子目录。浏览器回归统一位于 `frontend/tests/browser/`，搜索浏览器用例在其 `search/` 子目录，共享的隔离 API、模型和认证辅助文件在 `fixtures/` 子目录。开发服务器插件位于 `frontend/config/vite-plugins.ts`，由 Vite 配置加载。
+`frontend/scripts/` 仅保留统一测试入口 `test.mjs`。应用单测和编辑器 Jest 初始化文件直接位于 `frontend/tests/` 根目录，搜索 Markdown 与 SSE 单测位于其 `search/` 子目录。浏览器回归统一位于 `frontend/tests/browser/`，搜索浏览器用例在其 `search/` 子目录，共享的隔离 API、模型和认证辅助文件在 `fixtures/` 子目录。开发服务器的就绪探针插件定义在 [Vite 配置](../../frontend/vite.config.ts)中。
 
 登录 Provider、请求版本、会话缓存和 Redux 文件列表归属回归位于 `frontend/tests/auth-*.test.mjs`，由 `pnpm --dir frontend test:unit studio` 自动收集。`citations` 浏览器用例在隔离 API 中实际注册、登录和退出账号，检查 Cookie 撤销、私有下载、跨用户资源拒绝和 API 重启后的会话恢复。
 

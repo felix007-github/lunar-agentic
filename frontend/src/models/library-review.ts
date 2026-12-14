@@ -1,13 +1,11 @@
 import type { LibraryItem } from "@/types/library";
 
-export const pairedReviewFileType = "application/vnd.lunar.review";
-
 export function hasReviewableHtml(item: LibraryItem): boolean {
-  return item.fileType === pairedReviewFileType || item.fileType.startsWith("text/html");
+  return item.fileType.startsWith("text/html");
 }
 
-export function getPrivateReviewCaseId(item: LibraryItem): string | undefined {
-  return item.canOpenPrivateWorkspace && hasReviewableHtml(item) ? item.reviewCaseId : undefined;
+export function getPrivateHtmlDocumentId(item: LibraryItem): string | undefined {
+  return item.canOpenPrivateWorkspace && hasReviewableHtml(item) ? item.htmlDocumentId : undefined;
 }
 
 export function isLibraryItemId(id: string): boolean {

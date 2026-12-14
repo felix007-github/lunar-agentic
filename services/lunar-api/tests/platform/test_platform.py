@@ -29,13 +29,14 @@ def test_one_application_routes_and_zero_model_history(tmp_path, monkeypatch):
         paths = client.get("/openapi.json").json()["paths"]
         for path in (
             "/api/files",
-            "/api/review-cases",
+            "/api/html-documents",
             "/api/ai-editor/chat",
             "/api/ai-editor/runs/{identifier}",
             "/api/legal/chat",
             "/api/legal/chat/requests/{identifier}",
         ):
             assert path in paths
+        assert "/api/review-cases" not in paths
         assert client.get("/api/review-cases").status_code == 200
         assert not any(path.startswith(("/api/flows", "/api/rsi", "/internal/")) for path in paths)
         for path in ("state", "records", "records/legacy", "runs", "runs/legacy"):

@@ -30,50 +30,53 @@ const publicId = (localId, ownerId = originalActorId) =>
   createHash('sha256').update(`${ownerId}:${localId}`).digest('hex').slice(0, 12);
 const material = (localId, source, filename, fileType, extra = {}) => {
   const ownerId = extra.ownerId ?? originalActorId;
-  const paired = fileType === 'application/vnd.lunar.review';
+  const htmlDocumentId = fileType === 'text/html'
+    ? createHash('sha256').update(`${ownerId}:${localId}`).digest('hex').slice(0, 32) : undefined;
   return {
     id: publicId(localId, ownerId), ownerId, source, sourceId: localId.split(':')[1], title: filename, filename, fileType,
     size: 128, createdAt, updatedAt: createdAt, uploaderName: '原始文档', documentType: null,
-    canRename: true, canDelete: true, canDeleteReview: paired, canEdit: paired, canOpenPrivateWorkspace: paired, ...extra,
+    canRename: true, canDelete: true, htmlDocumentId, ...extra,
   };
 };
-const forActor = (item, { includeReviewCase = false } = {}) => {
-  const { ownerId, source, sourceId, reviewCaseId, files, ...data } = item;
+const forActor = (item, { detail = false } = {}) => {
+  const { ownerId, source, sourceId, htmlDocumentId, ...data } = item;
   const owner = ownerId === actorId;
   const manages = owner || actorRole === 'admin';
-  const isReview = Boolean(reviewCaseId);
-  const editableHtml = item.fileType === 'text/html' || item.fileType === 'application/vnd.lunar.review';
+  const editableHtml = item.fileType === 'text/html';
   const canEdit = editableHtml && (actorRole === 'admin' || actorPermission === 'edit');
-  return { ...data, ...(isReview && { htmlVersion: versionFor(reviewCaseId) }), ...(source === 'reference' && { sourceId }), ...(includeReviewCase && owner && isReview && { reviewCaseId }),
-    ...(files && { files: files.map(({ id, filename, fileType, size }) => ({ id, filename, fileType, size })) }),
+  return { ...data, ...(htmlDocumentId && { htmlVersion: versionFor(htmlDocumentId) }), ...(source === 'reference' && { sourceId }), ...(detail && owner && htmlDocumentId && { htmlDocumentId }),
     canRename: manages && item.canRename !== false, canDelete: manages && item.canDelete,
-    canDeleteReview: manages && isReview && item.canDeleteReview !== false,
-    canEdit, canOpenPrivateWorkspace: owner && editableHtml,
-    requiresReview: canEdit && !isReview };
+    canEdit, canOpenPrivateWorkspace: owner && editableHtml };
 };
-const workspaceAction = item => forActor(item).canEdit ? '编辑文档' : '人工审核';
+const workspaceAction = item => item.fileType === 'application/pdf' ? '预览' : forActor(item).canEdit ? '编辑文档' : '人工审核';
+const pdfPreviewPath = id => '/api/library/items/' + encodeURIComponent(id) + '/download?inline=true';
 const pdf = material('file:' + 'e'.repeat(64), 'file', 'standalone.pdf', 'application/pdf');
 const html = material('file:fixture-html', 'file', 'standalone.html', 'text/html', {
   intakeSource: null, lastModifiedAt, lastModifiedBy: 'editor-maya',
 });
-const reviewPair = (caseId, stem, pdfHash, htmlHash, intakeSource, ownerId = originalActorId) => {
-  const pdf = material('file:' + pdfHash, 'file', stem + '.pdf', 'application/pdf', { intakeSource, ownerId });
+const htmlReviewFixture = (caseId, stem, htmlHash, intakeSource, ownerId = originalActorId) => {
   const html = material('file:' + htmlHash, 'file', stem + '.html', 'text/html', { intakeSource, ownerId });
-  const review = material('review:' + caseId, 'file', html.filename, 'application/vnd.lunar.review', {
-    ownerId, sourceId: caseId, title: stem, reviewCaseId: caseId, size: pdf.size + html.size, canDelete: false, intakeSource,
-    files: [pdf, html].map(({ id, sourceId, filename, fileType, size }) => ({ id, sourceId, filename, fileType, size })),
+  const review = material('review:' + caseId, 'file', html.filename, 'text/html', {
+    ownerId, sourceId: caseId, title: stem, htmlDocumentId: caseId, size: html.size, intakeSource,
   });
-  return { pdf, html, review };
+  return { html, review };
 };
-const paired = reviewPair('1'.repeat(32), 'paired', 'a'.repeat(64), 'b'.repeat(64), 'existing_sync');
-const uploadedPair = reviewPair('2'.repeat(32), 'uploaded-pair', 'c'.repeat(64), 'd'.repeat(64), 'manual_upload');
-const memberPair = reviewPair('3'.repeat(32), 'member-pair', '7'.repeat(64), '8'.repeat(64), 'manual_upload', memberActorId);
+const originalReviewed = htmlReviewFixture('1'.repeat(32), 'archived', 'b'.repeat(64), 'existing_sync');
+const originalPdf = material('file:' + 'a'.repeat(64), 'file', 'archived.pdf', 'application/pdf', { intakeSource: null });
+const sameNameUpload = {
+  pdf: material('file:' + 'c'.repeat(64), 'file', 'same-name.pdf', 'application/pdf'),
+  html: material('file:' + 'd'.repeat(64), 'file', 'same-name.html', 'text/html'),
+};
+const memberReviewed = htmlReviewFixture('3'.repeat(32), 'member-archive', '8'.repeat(64), 'manual_upload', memberActorId);
+const memberPdf = material('file:' + '7'.repeat(64), 'file', 'member-archive.pdf', 'application/pdf', { ownerId: memberActorId });
 const memberDuplicatePdf = material('file:' + pdf.sourceId, 'file', pdf.filename, pdf.fileType, {
   ownerId: memberActorId, title: 'Member duplicate PDF', uploaderName: 'Shared library member', documentType: 'law',
 });
 const memberUploadHash = '6'.repeat(64);
 const memberUploadId = publicId('file:' + memberUploadHash, memberActorId);
 const standaloneUploadId = publicId('file:fixture-upload');
+const standaloneDeleteError = '暂时无法删除该资料，请重试。';
+const listingAfterDeleteError = '刷新资料列表暂时失败。';
 const reference = material('reference:fixture-reference', 'reference', 'reference.txt', 'text/plain', {
   sourceId: 'NY-2026', synthetic: false, intakeSource: 'search_import',
   sources: [
@@ -86,7 +89,7 @@ const otherReference = material('reference:fixture-other-reference', 'reference'
     { sourceId: 'CA-2025', title: 'California source snapshot', jurisdiction: 'California', year: 2025, topic: 'delivery', synthetic: false },
   ],
 });
-const baseMaterials = [paired.review, pdf, html, reference, otherReference];
+const baseMaterials = [originalReviewed.review, originalPdf, pdf, html, reference, otherReference];
 const reportMatch = material('file:' + 'f'.repeat(64), 'file', 'research-report.html', 'text/html', {
   title: 'Appendix report', documentType: 'report', intakeSource: 'manual_upload', uploaderName: actorName,
 });
@@ -100,29 +103,41 @@ const syncedReportMatch = material('file:fixture-filter-synced-report', 'file', 
 const background = material('file:fixture-background', 'file', 'background-local.html', 'text/html', { documentType: 'report' });
 const filterFillers = [
   background,
-  ...Array.from({ length: 4 }, (_, index) =>
+  ...Array.from({ length: 3 }, (_, index) =>
     material('file:fixture-filter-filler-' + index, 'file', 'background-' + index + '.html', 'text/html', { documentType: 'report' })),
 ];
 let materials = [...baseMaterials, ...filterFillers, reportMatch, uncategorizedMatch, contractMatch, syncedReportMatch];
 const text = 'Reference source text. <script>This must remain literal text.</script>';
 const sourceHtml = '<!doctype html><html><body><h1>Read-only library content</h1><p>Safe <em>formatted</em> material.</p><img src="https://data-bank-trap.invalid/image" onerror="window.__libraryInjected=true"><script>window.__libraryInjected=true</script></body></html>';
-const htmlReviewId = '4'.repeat(32);
-const htmlReviewItemId = publicId('review:' + htmlReviewId);
-const memberReviewId = '5'.repeat(32);
-const memberReviewItemId = publicId('review:' + memberReviewId, memberActorId);
-const standaloneReviews = [
-  { id: htmlReviewId, itemId: htmlReviewItemId, sourceId: html.id, fileId: '5'.repeat(64),
+const uploadedHtml = '<p>Uploaded independent HTML</p>';
+const standaloneDocuments = [
+  { id: html.htmlDocumentId, itemId: html.id, fileId: html.sourceId,
     content: '<p>Standalone HTML in Human Loop</p>' },
-  { id: memberReviewId, itemId: memberReviewItemId, sourceId: memberUploadId, fileId: '9'.repeat(64),
+  { id: sameNameUpload.html.htmlDocumentId, itemId: sameNameUpload.html.id, fileId: sameNameUpload.html.sourceId,
+    content: uploadedHtml },
+  { id: material('file:' + memberUploadHash, 'file', 'member-upload.html', 'text/html', { ownerId: memberActorId }).htmlDocumentId,
+    itemId: memberUploadId, fileId: memberUploadHash,
     content: '<p>Member-owned shared upload</p>' },
 ];
-let uploadedPairHtml = '<p>Uploaded review HTML</p>';
-const uploadedPairCasePath = '/api/review-cases/' + uploadedPair.review.reviewCaseId;
-const uploadedPairHtmlPath = '/api/files/' + uploadedPair.html.sourceId + '/download';
-const uploadedPairHistoryPath = '/api/ai-editor/documents/' + uploadedPair.review.reviewCaseId + '/messages';
+let legacyHtml = '<p>Legacy review HTML</p>';
+const legacyDocumentPath = '/api/html-documents/' + originalReviewed.review.htmlDocumentId;
+const legacyHtmlPath = '/api/files/' + originalReviewed.html.sourceId + '/download';
+const legacyHistoryPath = '/api/ai-editor/documents/' + originalReviewed.review.htmlDocumentId + '/messages';
+const legacyHistory = 'Private history of the archived HTML.';
+const memberLegacyHtml = '<p>Member legacy review HTML</p>';
+const memberLegacyHistory = 'Private history of the member’s legacy HTML.';
+const memberDocumentPath = '/api/html-documents/' + memberReviewed.review.htmlDocumentId;
+const memberHtmlPath = '/api/files/' + memberReviewed.html.sourceId + '/download';
+const memberHistoryPath = '/api/ai-editor/documents/' + memberReviewed.review.htmlDocumentId + '/messages';
+const legacyPrivatePaths = new Map([
+  ...[legacyDocumentPath, legacyHtmlPath, legacyHistoryPath].map(path => [path, originalReviewed]),
+  ...[memberDocumentPath, memberHtmlPath, memberHistoryPath].map(path => [path, memberReviewed]),
+]);
 const writes = [], requests = [], errors = [], unexpected = [], consoleErrors = [];
 let releaseUploadFailure;
 const uploadFailure = new Promise(resolve => { releaseUploadFailure = resolve; });
+let standaloneDeleteAttempts = 0;
+let failListingAfterDelete = false;
 const renameCalls = [];
 let releaseRenameFailure, releaseLateRename;
 const renameFailure = new Promise(resolve => { releaseRenameFailure = resolve; });
@@ -166,10 +181,10 @@ try {
     const url = new URL(request.url());
     const lease = url.origin === origin && mockedEditLease(request);
     if (lease) {
-      const reviewId = lease.resource === 'review-cases'
+      const documentId = lease.resource === 'html-documents'
         ? lease.id
-        : materials.find(item => item.id === lease.id)?.reviewCaseId;
-      return lease.respond(versionFor(reviewId), currentActorName());
+        : materials.find(item => item.id === lease.id)?.htmlDocumentId;
+      return lease.respond(versionFor(documentId), currentActorName());
     }
     if (url.pathname.startsWith('/api/')) {
       const path = decodeURIComponent(url.pathname), method = request.method();
@@ -180,40 +195,49 @@ try {
       }
       if (method !== 'GET') writes.push(method + ' ' + path);
       if (path === '/api/auth/status') return json({ setupRequired: false, registrationEnabled: true });
-      const draft = standaloneReviews.find(review => [
-        '/api/review-cases/' + review.id,
-        '/api/review-cases/' + review.id + '/html',
-        '/api/files/' + review.fileId + '/download',
-        '/api/ai-editor/documents/' + review.id + '/messages',
+      const standaloneDocument = standaloneDocuments.find(document => [
+        '/api/html-documents/' + document.id,
+        '/api/html-documents/' + document.id + '/html',
+        '/api/files/' + document.fileId + '/download',
+        '/api/ai-editor/documents/' + document.id + '/messages',
       ].includes(path));
-      if (draft) {
-        if (actorId !== draft.source?.ownerId) return json({ message: 'Case not found' }, 404);
-        const isReviewFile = path === '/api/files/' + draft.fileId + '/download';
-        const isReviewHistory = path === '/api/ai-editor/documents/' + draft.id + '/messages';
-        if (isReviewFile) return request.respond({ status: 200, contentType: 'text/html', body: draft.content });
-        if (isReviewHistory) return json({ items: [], has_more: false });
+      if (standaloneDocument) {
+        const item = materials.find(value => value.id === standaloneDocument.itemId);
+        if (!item || actorId !== item.ownerId) return json({ message: 'Document not found' }, 404);
+        if (path.endsWith('/download')) return request.respond({ status: 200, contentType: 'text/html', body: standaloneDocument.content });
+        if (path.endsWith('/messages')) return json({ items: [], has_more: false });
         if (method === 'PUT') {
           const payload = JSON.parse(request.postData());
-          assert.equal(payload.expected_version, versionFor(draft.id));
-          draft.content = payload.html;
-          advanceVersion(draft.id);
+          assert.equal(payload.expected_version, versionFor(standaloneDocument.id));
+          standaloneDocument.content = payload.html;
+          advanceVersion(standaloneDocument.id);
         }
-        return json({ review_case_id: draft.id, pdf_file_id: null, pdf_filename: null,
-          html_file_id: draft.fileId, html_filename: draft.source.filename, display_name: draft.source.title,
-          html: draft.content, html_version: versionFor(draft.id),
+        return json({ review_case_id: standaloneDocument.id,
+          html_file_id: standaloneDocument.fileId, html_filename: item.filename, display_name: item.title,
+          html: standaloneDocument.content, html_version: versionFor(standaloneDocument.id),
           created_at: createdAt, update_at: createdAt });
       }
-      if (method === 'GET' && [uploadedPairCasePath, uploadedPairHtmlPath, uploadedPairHistoryPath].includes(path)) {
-        if (actorId !== uploadedPair.review.ownerId) return json({ message: 'Case not found' }, 404);
-        if (path === uploadedPairHtmlPath) return request.respond({ status: 200, contentType: 'text/html', body: uploadedPairHtml });
-        if (path === uploadedPairHistoryPath) return json({ items: [], has_more: false });
-        return json({ review_case_id: uploadedPair.review.reviewCaseId,
-          pdf_file_id: uploadedPair.pdf.sourceId, pdf_filename: uploadedPair.pdf.filename,
-          html_file_id: uploadedPair.html.sourceId, html_filename: uploadedPair.html.filename,
-          html: uploadedPairHtml, html_version: versionFor(uploadedPair.review.reviewCaseId),
-          display_name: uploadedPair.review.title, created_at: createdAt, update_at: createdAt });
+      const privateReview = legacyPrivatePaths.get(path);
+      if (method === 'GET' && privateReview) {
+        const review = materials.find(item => item.id === privateReview.review.id);
+        if (actorId !== privateReview.review.ownerId || !review) return json({ message: 'Document not found' }, 404);
+        const content = privateReview === originalReviewed ? legacyHtml : memberLegacyHtml;
+        if (path.endsWith('/download')) return request.respond({ status: 200, contentType: 'text/html', body: content });
+        if (path.endsWith('/messages')) return json({ items: [{
+          review_case_id: review.htmlDocumentId, id: 'legacy-history', sequence: 1,
+          role: 'assistant', content: privateReview === originalReviewed ? legacyHistory : memberLegacyHistory, status: 'complete', created_at: createdAt,
+        }], has_more: false });
+        return json({ review_case_id: review.htmlDocumentId,
+          html_file_id: privateReview.html.sourceId, html_filename: privateReview.html.filename,
+          html: content, html_version: versionFor(review.htmlDocumentId),
+          display_name: review.title,
+          created_at: createdAt, update_at: createdAt });
       }
       if (path === '/api/library' && method === 'GET') {
+        if (failListingAfterDelete) {
+          failListingAfterDelete = false;
+          return json({ error: listingAfterDeleteError }, 503);
+        }
         const id = (url.searchParams.get('id') || '').trim();
         const title = (url.searchParams.get('title') || '').trim().toLowerCase();
         const uploader = (url.searchParams.get('uploader') || '').trim().toLowerCase();
@@ -240,57 +264,34 @@ try {
         const attempt = writes.filter(value => value === 'POST /api/library/files').length;
         if (attempt === 1) { await uploadFailure; return json({ message: 'Controlled upload failure; please retry.' }, 503); }
         const uploaded = attempt === 2
-          ? material('file:fixture-upload', 'file', 'only-upload.html', 'text/html', {
+          ? [material('file:fixture-upload', 'file', 'only-upload.html', 'text/html', {
               documentType: 'business', uploaderName: actorName, intakeSource: 'manual_upload',
-            })
-          : attempt === 3 ? { ...uploadedPair.review, documentType: 'contract', uploaderName: actorName }
-          : material('file:' + memberUploadHash, 'file', 'member-upload.html', 'text/html', {
+            })]
+          : attempt === 3 ? [sameNameUpload.pdf, sameNameUpload.html].map(item => ({
+              ...item, documentType: 'contract', uploaderName: actorName, intakeSource: 'manual_upload',
+            }))
+          : [material('file:' + memberUploadHash, 'file', 'member-upload.html', 'text/html', {
               ownerId: actorId, documentType: 'report', uploaderName: currentActorName(), intakeSource: 'manual_upload',
-            });
-        materials = [uploaded, ...materials];
-        return json({ items: [forActor(uploaded)], skipped: [] });
-      }
-      if (path.startsWith('/api/library/reviews/') && method === 'DELETE') {
-        const id = path.slice('/api/library/reviews/'.length);
-        const pair = [paired, uploadedPair, memberPair].find(pair => pair.review.id === id);
-        if (!pair) return json({ message: 'Unknown fixture review' }, 404);
-        if (!forActor(pair.review).canDeleteReview) return json({ message: 'Fixture review management denied' }, 403);
-        materials = materials.flatMap(item => item.id === pair.review.id ? [pair.pdf, pair.html] : [item]);
-        return json({ ok: true });
+            })];
+        materials = [...uploaded, ...materials];
+        return json({ items: uploaded.map(item => forActor(item)), skipped: [] });
       }
       if (path.startsWith('/api/library/items/')) {
         const download = path.endsWith('/download');
-        const opening = path.endsWith('/review') && method === 'POST';
         const savingHtml = path.endsWith('/html') && method === 'PUT';
-        const id = path.slice('/api/library/items/'.length).replace(/\/(download|review|html)$/, '');
-        const variants = [paired, uploadedPair, memberPair].flatMap(pair =>
-          materials.some(item => item.id === pair.review.id)
-            ? [pair.pdf, pair.html].map(file => ({ ...file, canRename: false, canDelete: false })) : []);
-        const draft = standaloneReviews.find(review => [review.sourceId, review.itemId].includes(id));
-        const item = materials.find(value => value.id === id) ?? variants.find(value => value.id === id)
-          ?? draft?.source;
+        const requestedId = path.slice('/api/library/items/'.length).replace(/\/(download|html)$/, '');
+        const id = [originalReviewed, memberReviewed].find(fixture => fixture.html.id === requestedId)?.review.id ?? requestedId;
+        const document = standaloneDocuments.find(value => value.itemId === id);
+        const item = materials.find(value => value.id === id);
         if (!item) return json({ error: 'Unknown fixture material' }, 404);
-        if (opening) {
-          if (!forActor(item).canEdit) return json({ message: 'Case unavailable' }, 403);
-          if (item.reviewCaseId) return json({ itemId: item.id });
-          if (!draft) return json({ message: 'Unknown standalone fixture' }, 404);
-          if (!draft.source) {
-            draft.source = item;
-            materials = materials.map(value => value.id === id ? {
-              ...item, id: draft.itemId, reviewCaseId: draft.id, canDelete: false, canDeleteReview: true,
-              files: [{ id: item.id, filename: item.filename, fileType: item.fileType, size: item.size }],
-            } : value);
-          }
-          return json({ itemId: draft.itemId });
-        }
         if (savingHtml) {
-          if (!item.reviewCaseId || !forActor(item).canEdit) return json({ message: 'Fixture edit denied' }, 403);
+          if (!item.htmlDocumentId || !forActor(item).canEdit) return json({ message: 'Fixture edit denied' }, 403);
           const { html, expected_version } = JSON.parse(request.postData());
-          assert.equal(expected_version, versionFor(item.reviewCaseId));
-          if (id === draft?.itemId) draft.content = html;
-          else if (id === uploadedPair.review.id) uploadedPairHtml = html;
-          else return json({ message: 'Unknown case' }, 404);
-          advanceVersion(item.reviewCaseId);
+          assert.equal(expected_version, versionFor(item.htmlDocumentId));
+          if (document) document.content = html;
+          else if (id === originalReviewed.review.id) legacyHtml = html;
+          else return json({ message: 'Unknown document' }, 404);
+          advanceVersion(item.htmlDocumentId);
           return json({ item: forActor(item), content: html });
         }
         if (method === 'PATCH') {
@@ -306,20 +307,26 @@ try {
         }
         if (method === 'DELETE') {
           if (!forActor(item).canDelete) return json({ message: 'Fixture deletion denied' }, 403);
-          materials = materials.filter(value => value.id !== id); return json({ ok: true });
+          if (id === standaloneUploadId) {
+            standaloneDeleteAttempts++;
+            if (standaloneDeleteAttempts === 1) return json({ error: standaloneDeleteError }, 409);
+            failListingAfterDelete = true;
+          }
+          materials = materials.filter(value => value.id !== id);
+          return request.respond({ status: 204 });
         }
         const extension = item.filename.slice(item.filename.lastIndexOf('.'));
         const name = item.title || item.filename;
         const downloadName = name.toLowerCase().endsWith(extension.toLowerCase()) ? name : name + extension;
-        const htmlContent = draft?.source ? draft.content
-          : [uploadedPair.review.id, uploadedPair.html.id].includes(id) ? uploadedPairHtml
-          : draft?.sourceId === memberUploadId ? draft.content : sourceHtml;
-        if (download) return request.respond({ status: 200, contentType: item.files ? 'text/html' : item.fileType,
+        const htmlContent = document ? document.content
+          : id === originalReviewed.review.id ? legacyHtml
+          : id === memberReviewed.review.id ? memberLegacyHtml : sourceHtml;
+        if (download) return request.respond({ status: 200, contentType: item.fileType,
           headers: { 'Content-Disposition': (url.searchParams.get('inline') === 'true' && item.fileType === 'application/pdf'
             ? "inline; filename*=UTF-8''" : "attachment; filename*=UTF-8''") + encodeURIComponent(downloadName) },
           body: item.fileType === 'application/pdf' ? '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF' : item.source === 'reference' ? text : htmlContent });
-        const content = item.fileType === 'text/html' || item.reviewCaseId ? htmlContent : item.source === 'reference' ? text : null;
-        return json({ item: forActor(item, { includeReviewCase: true }), content });
+        const content = item.fileType === 'text/html' ? htmlContent : item.source === 'reference' ? text : null;
+        return json({ item: forActor(item, { detail: true }), content });
       }
       unexpected.push(method + ' ' + path);
       return json({ error: 'Unexpected fixture API' }, 500);
@@ -409,7 +416,7 @@ try {
   }
   async function openLibraryReview(item) {
     const expectedPath = '/human-loop/' + encodeURIComponent(item.id);
-    await mousePress(row(item.id) + ' wt-button', workspaceAction(item));
+    await press(row(item.id), workspaceAction(item));
     const opened = await page.evaluate(() => window.__libraryOpened.at(-1));
     assert.deepEqual(opened, [expectedPath, '_blank', 'noopener,noreferrer']);
     assert.equal(new URL(page.url()).pathname, '/files-center', 'Opening a review must leave the Data Bank tab in place');
@@ -437,9 +444,9 @@ try {
     await page.waitForFunction(() => document.querySelector('[aria-label="文档保存状态"]')?.textContent.trim() === '已保存'
       && document.querySelector('.document-page__content-title wt-button[title="Save HTML"]')?.getAttribute('aria-busy') === 'false');
   }
-  async function openPdfFromHeader(pdfId, beforeRequests) {
+  async function openStandalonePdf(pdfId, beforeRequests) {
     const header = '.document-page__content-title';
-    const label = 'Open source PDF in a new tab';
+    const label = 'Open PDF in a new tab';
     const action = header + ' wt-button[aria-label="' + label + '"]';
     await page.waitForSelector(action + ':not([aria-disabled="true"])', { visible: true });
     await page.hover(action);
@@ -453,13 +460,17 @@ try {
       return tipBox && actionBox && headerBox && tipBox.right <= actionBox.left && tipBox.bottom <= headerBox.bottom;
     }, { timeout: 5000 }, header, action, visibleTooltip, label);
     await press(header, label);
-    const url = '/api/library/items/' + encodeURIComponent(pdfId) + '/download?inline=true';
+    const url = pdfPreviewPath(pdfId);
     assert.deepEqual(await page.evaluate(() => window.__libraryOpened), [[url, '_blank', 'noopener,noreferrer']]);
     assert.equal(await page.$('.library-material-review iframe, .library-material-review object, .library-material-review embed'), null,
-      'Source PDFs must not be embedded in the review body');
+      'The PDF workspace must open the document in a separate tab');
     const sourcePath = 'GET /api/library/items/' + pdfId;
     assert.ok(!requests.slice(beforeRequests).some(value => value.startsWith(sourcePath + '/download')),
-      'The review tab must not fetch the source PDF');
+      'The current tab must defer PDF downloads to the new tab');
+  }
+  async function assertNoPdfAction() {
+    assert.equal(await page.$('.document-page__content-title wt-button[aria-label*="PDF"]'), null,
+      'An HTML workspace must not offer an action for a PDF');
   }
   async function closeMaterialReview() {
     await page.evaluate(() => { window.close = () => { window.__libraryCloseRequested = true; }; });
@@ -550,7 +561,7 @@ try {
   const idCellWidth = await page.$eval('.ant-table-row td:first-child', cell => cell.getBoundingClientRect().width);
   assert.ok(Math.abs(idColumnWidth - idCellWidth) < 1, 'The ID header must align with its data cells');
   const idCellSelector = id => row(id) + ' td:first-child .library-record-id';
-  for (const id of [pdf.id, paired.review.id, reference.id, background.id]) {
+  for (const id of [pdf.id, originalPdf.id, originalReviewed.review.id, reference.id, background.id]) {
     assert.match(id, /^[0-9a-f]{12}$/);
     const idCell = await page.$eval(idCellSelector(id), element => {
       const { whiteSpace, textOverflow } = getComputedStyle(element);
@@ -561,20 +572,20 @@ try {
     });
     assert.deepEqual(idCell, { text: id, title: '', clips: false, whiteSpace: 'nowrap', textOverflow: 'ellipsis' });
   }
-  const reviewIdCell = idCellSelector(paired.review.id);
+  const reviewIdCell = idCellSelector(originalReviewed.review.id);
   assert.equal(await page.$eval(reviewIdCell, element => element.tabIndex), 0, 'ID tooltip must be reachable with Tab');
   await page.hover(reviewIdCell);
-  await waitForTooltip(paired.review.id);
+  await waitForTooltip(originalReviewed.review.id);
   await page.mouse.move(0, 0);
   await page.waitForSelector(visibleTooltip, { hidden: true });
   await page.focus(reviewIdCell);
-  await waitForTooltip(paired.review.id);
+  await waitForTooltip(originalReviewed.review.id);
   await page.$eval(reviewIdCell, element => element.blur());
   await page.waitForSelector(visibleTooltip, { hidden: true });
   assert.ok(['File Type', 'Type', 'Uploader', 'Source'].every(label => headers.includes(label)));
   assert.equal(headers.includes('来源'), false);
   const intakeSourceLabel = id => page.$eval(row(id) + ' .ant-tag', tag => tag.textContent.trim());
-  assert.equal(await intakeSourceLabel(paired.review.id), '已有文档同步');
+  assert.equal(await intakeSourceLabel(originalReviewed.review.id), '已有文档同步');
   assert.equal(await intakeSourceLabel(reference.id), '检索导入');
   assert.equal(await intakeSourceLabel(pdf.id), '来源未记录');
   assert.equal(await intakeSourceLabel(html.id), '来源未记录');
@@ -603,7 +614,7 @@ try {
   })));
   assert.ok(actionButtons.length > 0);
   for (const button of actionButtons) {
-    assert.ok(['编辑文档', '人工审核', '下载', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
+    assert.ok(['编辑文档', '人工审核', '预览', '下载', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
     assert.equal(button.text, '', 'Row actions must display icons without persistent labels');
     assert.equal(button.role, 'button');
     assert.equal(button.icon, true, 'An icon action must render its icon');
@@ -611,14 +622,14 @@ try {
   }
   const rowWorkspaceActions = await page.$$eval('.ant-table-row', rows => rows.map(row => ({
     id: row.dataset.rowKey,
-    actions: [...row.querySelectorAll('wt-button[aria-label="编辑文档"], wt-button[aria-label="人工审核"]')]
+    actions: [...row.querySelectorAll('wt-button[aria-label="编辑文档"], wt-button[aria-label="人工审核"], wt-button[aria-label="预览"]')]
       .map(button => button.getAttribute('aria-label')),
   })));
   assert.ok(rowWorkspaceActions.length > 0);
   for (const { id, actions } of rowWorkspaceActions) {
     const item = materials.find(item => item.id === id);
     assert.ok(item, 'Each rendered row must map to a fixture material');
-    assert.deepEqual(actions, [workspaceAction(item)], 'Each material must expose one action matching its edit permission');
+    assert.deepEqual(actions, [workspaceAction(item)], 'Each material must expose the action for its type and edit permission');
   }
   assert.equal(await page.$eval('.header-title', element => element.textContent), 'Data Bank');
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', element => element.getAttribute('aria-label')), 'Data Bank');
@@ -764,7 +775,7 @@ try {
   assert.equal(listingCount(), beforeSourceFilter, 'Checking intake sources must only update the draft');
   await waitForVisibleRows(reportMatch.id, uncategorizedMatch.id, contractMatch.id, syncedReportMatch.id);
   await applyFilter(sourceDialog, { intakeSources });
-  await waitForVisibleRows(pdf.id, html.id, otherReference.id, ...filterFillers.map(item => item.id), reportMatch.id, uncategorizedMatch.id);
+  await waitForVisibleRows(originalPdf.id, pdf.id, html.id, otherReference.id, ...filterFillers.map(item => item.id), reportMatch.id, uncategorizedMatch.id);
   await page.waitForSelector('.ant-pagination-item-1.ant-pagination-item-active');
   assert.equal(listingCount(), beforeSourceFilter + 1, 'Applying two intake sources must make one request and reset the page');
 
@@ -899,40 +910,29 @@ try {
   await Promise.all([waitForListing(), mousePress('button', '清除')]);
   await waitForVisibleRows(...baseMaterials.map(item => item.id));
 
-  await openRename(paired.review.id);
-  await enterRenameTitle('Renamed paired group');
+  await openRename(originalReviewed.review.id);
+  await enterRenameTitle('Renamed legacy HTML');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.library-rename-modal', { hidden: true });
-  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Renamed paired group'), {}, row(paired.review.id));
-  assert.deepEqual(materials.find(item => item.id === paired.review.id), { ...paired.review, title: 'Renamed paired group' }, 'Renaming a group must not change variant names, hashes, type or uploader');
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Renamed legacy HTML'), {}, row(originalReviewed.review.id));
+  assert.deepEqual(materials.find(item => item.id === originalReviewed.review.id), { ...originalReviewed.review, title: 'Renamed legacy HTML' });
+  assert.deepEqual(materials.find(item => item.id === originalPdf.id), originalPdf, 'Renaming HTML must leave the same-name PDF intact');
 
-  await waitRow(paired.review.id);
-  assert.equal(await page.$$eval('.ant-table-row', rows => rows.filter(row => row.cells[2]?.textContent.trim() === 'PDF / HTML').length), 1);
-  assert.equal(await page.$(row(paired.pdf.id)), null, 'A review pair must appear as one library entry');
-  assert.equal(await page.$(row(paired.html.id)), null, 'A review pair must not repeat its HTML as another entry');
-  assert.match(await page.$eval(row(paired.review.id), element => element.textContent), /PDF \/ HTML/);
-  const reviewActions = await page.$$eval(row(paired.review.id) + ' wt-button', buttons => buttons.map(button => button.getAttribute('aria-label')));
+  const fileTypeCell = id => page.$eval(row(id) + ' td:nth-child(3)', cell => cell.textContent.trim());
+  assert.equal(await fileTypeCell(originalReviewed.review.id), 'HTML');
+  assert.equal(await fileTypeCell(originalPdf.id), 'PDF');
+  assert.equal(await moreActionDisabled(originalPdf.id), 'false', 'The owner can manage the independent archived PDF');
+  assert.equal(await page.$(row(originalReviewed.html.id)), null, 'The current review HTML must appear only once');
+  const reviewActions = await page.$$eval(row(originalReviewed.review.id) + ' wt-button', buttons => buttons.map(button => button.getAttribute('aria-label')));
   assert.deepEqual(reviewActions, ['编辑文档', '下载', '更多操作']);
-  await press(row(paired.review.id), '编辑文档');
-  assert.deepEqual(await page.evaluate(() => window.__libraryOpened[0]), ['/human-loop/' + paired.review.id, '_blank', 'noopener,noreferrer']);
-  await mousePress(row(paired.review.id) + ' wt-button', '下载');
-  for (let attempt = 0; attempt < 100 && !existsSync(directory + 'Renamed paired group.html'); attempt++) await delay(100);
-  assert.equal(readFileSync(directory + 'Renamed paired group.html', 'utf8'), sourceHtml, 'The renamed review download must keep the HTML extension');
-  await chooseRowAction(paired.review.id, '删除审阅案例');
-  await page.waitForSelector('.ant-modal-confirm-content');
-  assert.match(await page.$eval('.ant-modal-confirm-content', element => element.textContent), /聊天.*资料库.*保留/);
-  await pressConfirmation('删除审阅案例');
-  await page.waitForSelector('.ant-modal-confirm', { hidden: true, timeout: 10000 });
-  await page.waitForSelector(row(paired.review.id), { hidden: true });
-  assert.equal(writes.filter(value => value === 'DELETE /api/library/reviews/' + paired.review.id).length, 1, 'Review deletion must submit the opaque shared item ID');
-  await waitRow(paired.pdf.id);
-  await waitRow(paired.html.id);
-  assert.equal(await page.$('.library-record-actions wt-button[aria-label="删除审阅案例"]'), null);
-  assert.ok(await page.$(row(paired.html.id) + ' wt-button[aria-label="编辑文档"]'), 'Unpaired HTML files must retain their edit entry');
-  await waitRow(pdf.id);
+  await press(row(originalReviewed.review.id), '编辑文档');
+  assert.deepEqual(await page.evaluate(() => window.__libraryOpened[0]), ['/human-loop/' + originalReviewed.review.id, '_blank', 'noopener,noreferrer']);
+  await mousePress(row(originalReviewed.review.id) + ' wt-button', '下载');
+  for (let attempt = 0; attempt < 100 && !existsSync(directory + 'Renamed legacy HTML.html'); attempt++) await delay(100);
+  assert.equal(readFileSync(directory + 'Renamed legacy HTML.html', 'utf8'), legacyHtml);
 
   const beforeStandaloneReviews = writes.length;
-  for (const [item, label] of [[html, '编辑文档'], [pdf, '人工审核']]) {
+  for (const [item, label] of [[html, '编辑文档'], [pdf, '预览']]) {
     const button = row(item.id) + ` wt-button[aria-label="${label}"]`;
     await page.hover(button);
     await waitForTooltip(label);
@@ -944,8 +944,20 @@ try {
     await page.waitForSelector(visibleTooltip, { hidden: true });
   }
   const beforePdf = requests.length;
-  await openReadOnlyReview(pdf);
-  await openPdfFromHeader(pdf.id, beforePdf);
+  const tabsBeforePdf = await page.evaluate(() => window.__libraryOpened.length);
+  await mousePress(row(pdf.id) + ' wt-button', '预览');
+  assert.deepEqual(await page.evaluate(count => window.__libraryOpened.slice(count), tabsBeforePdf), [
+    [pdfPreviewPath(pdf.id), '_blank', 'noopener,noreferrer'],
+  ], 'A Data Bank PDF action must open the inline PDF URL directly');
+  assert.equal(new URL(page.url()).pathname, '/files-center', 'The Data Bank must remain open in the current tab');
+  assert.equal(await page.$('.library-preview-modal, .library-material-review'), null);
+  assert.ok(!requests.slice(beforePdf).some(value => value.startsWith('GET /api/library/items/' + pdf.id)),
+    'PDF preview must defer fetching the file to its new tab');
+
+  const beforeBookmarkedPdf = requests.length;
+  await page.goto(origin + '/human-loop/' + encodeURIComponent(pdf.id), { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.library-material-review');
+  await openStandalonePdf(pdf.id, beforeBookmarkedPdf);
   await closeMaterialReview();
 
   await openReadOnlyReview(reference);
@@ -959,7 +971,7 @@ try {
   }
   assert.equal(await page.$$eval('.library-material-review__source dd', values => values.length), 5);
   assert.equal(sourceDetails.includes(otherReference.sourceId), false, 'The review must describe only the selected reference');
-  assert.equal(writes.length, beforeStandaloneReviews, 'Opening standalone reviews must not create or change cases');
+  assert.equal(writes.length, beforeStandaloneReviews, 'Opening previews must not create other records');
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
   await chooseRowAction(reference.id, '删除资料');
   await page.waitForSelector('.ant-modal-confirm-content');
@@ -1031,7 +1043,7 @@ try {
     .some(tooltip => tooltip.textContent === name), {}, actorName);
   await page.mouse.move(0, 0);
   await page.waitForSelector('.ant-tooltip:not(.ant-tooltip-hidden)', { hidden: true });
-  assert.equal(writes.some(value => value.startsWith('POST /api/review-cases')), false, 'A lone HTML material must not require or fabricate a PDF pair');
+  assert.equal(writes.some(value => value.startsWith('POST /api/review-cases')), false, 'Data Bank must open the HTML item directly');
   await press(row(standaloneUploadId), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [
     '/human-loop/' + encodeURIComponent(standaloneUploadId), '_blank', 'noopener,noreferrer',
@@ -1039,37 +1051,62 @@ try {
   await chooseRowAction(standaloneUploadId, '删除资料');
   await page.waitForSelector('.ant-modal-confirm');
   await pressConfirmation('删除资料');
-  await page.waitForSelector(row(standaloneUploadId), { hidden: true });
+  await page.waitForFunction(message => document.querySelector('.ant-modal-confirm-content')?.textContent.includes(message), {}, standaloneDeleteError);
+  await waitRow(standaloneUploadId);
+  assert.equal(standaloneDeleteAttempts, 1, 'A rejected deletion must keep the confirmation and the row');
+
+  const failedListAfterDelete = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/library' && response.status() === 503);
+  await pressConfirmation('删除资料');
+  await failedListAfterDelete;
+  assert.equal(standaloneDeleteAttempts, 2);
+  await page.waitForSelector('.ant-modal-confirm', { hidden: true });
+  await page.waitForFunction(message => document.querySelector('.library-feedback')?.textContent.includes(message), {}, listingAfterDeleteError);
+  assert.equal(await page.$(row(standaloneUploadId)), null, 'A completed deletion must remove the row even if the refreshed list is unavailable');
   await waitRow(pdf.id);
 
-  writeFileSync(directory + uploadedPair.pdf.filename, '%PDF-1.4\n%%EOF');
-  writeFileSync(directory + uploadedPair.html.filename, uploadedPairHtml);
+  await openIdFilter();
+  await page.type(idInput, standaloneUploadId);
+  await applyFilter(idDialog, { id: standaloneUploadId });
+  await waitForVisibleRows();
+  assert.equal(await page.$('.library-feedback'), null, 'The next successful list request must clear the refresh error');
+  await openIdFilter();
+  await Promise.all([waitForListing(), mousePress(idDialog + ' button', '清除')]);
+  await waitRow(pdf.id);
+
+  writeFileSync(directory + sameNameUpload.pdf.filename, '%PDF-1.4\n%%EOF');
+  writeFileSync(directory + sameNameUpload.html.filename, uploadedHtml);
   await press('.library-header-actions', 'Upload');
-  const pairUpload = await page.waitForSelector('.library-upload-modal input[type="file"]');
+  const batchUpload = await page.waitForSelector('.library-upload-modal input[type="file"]');
   assert.equal(await page.$('.library-upload-modal .ant-select-selection-item'), null, 'Success must clear the previous document type');
   await page.waitForFunction(() => document.querySelectorAll('.library-upload-modal .ant-upload-list-item').length === 0);
   assert.equal(await page.$$eval('.library-upload-modal .ant-upload-list-item', files => files.length), 0, 'Success must clear selected files');
-  await pairUpload.uploadFile(directory + uploadedPair.pdf.filename, directory + uploadedPair.html.filename);
+  await batchUpload.uploadFile(directory + sameNameUpload.pdf.filename, directory + sameNameUpload.html.filename);
   await page.waitForFunction(() => document.querySelectorAll('.library-upload-modal .ant-upload-list-item').length === 2);
   await chooseDocumentType('合同协议');
-  const [pairedUploadNotification] = await Promise.all([
-    waitForSuccessNotification(uploadSuccessMessage, standaloneUploadNotification),
+  const [batchUploadNotification] = await Promise.all([
+    waitForSuccessNotification('已将 2 份资料加入 Data Bank。', standaloneUploadNotification),
     press('.library-upload-modal', 'Upload'),
   ]);
-  await Promise.all([standaloneUploadNotification.dispose(), pairedUploadNotification.dispose()]);
+  await Promise.all([standaloneUploadNotification.dispose(), batchUploadNotification.dispose()]);
   await page.waitForSelector('.library-upload-modal', { hidden: true });
-  await waitRow(uploadedPair.review.id);
-  assert.equal(await page.$(row(uploadedPair.pdf.id)), null);
-  assert.equal(await page.$(row(uploadedPair.html.id)), null);
+  await waitRow(sameNameUpload.pdf.id);
+  await waitRow(sameNameUpload.html.id);
+  assert.notEqual(sameNameUpload.pdf.id, sameNameUpload.html.id);
+  assert.equal(await fileTypeCell(sameNameUpload.pdf.id), 'PDF');
+  assert.equal(await fileTypeCell(sameNameUpload.html.id), 'HTML');
   assert.equal(writes.filter(value => value === 'POST /api/library/files').length, 3);
-  assert.match(await page.$eval(row(uploadedPair.review.id), element => element.textContent), /合同协议/);
-  assert.equal(await intakeSourceLabel(uploadedPair.review.id), '手动上传');
-  assert.equal(await page.$eval(row(uploadedPair.review.id) + ' .library-record-uploader', element => element.textContent), actorName);
+  for (const file of [sameNameUpload.pdf, sameNameUpload.html]) {
+    assert.match(await page.$eval(row(file.id), element => element.textContent), /合同协议/);
+    assert.equal(await intakeSourceLabel(file.id), '手动上传');
+    assert.equal(await page.$eval(row(file.id) + ' .library-record-uploader', element => element.textContent), actorName);
+  }
+  assert.ok(materials.find(item => item.id === sameNameUpload.html.id).htmlDocumentId, 'HTML has a document identity immediately after upload');
   const forms = await page.evaluate(() => window.__libraryForms);
   assert.equal(forms.length, 3);
   assert.deepEqual(forms.map(fields => fields.filter(field => field.key === 'document_type').map(field => field.value)), [['business'], ['business'], ['contract']]);
   assert.deepEqual(forms.map(fields => fields.filter(field => field.key === 'files').map(field => field.value.filename)), [
-    ['only-upload.html'], ['only-upload.html'], [uploadedPair.pdf.filename, uploadedPair.html.filename],
+    ['only-upload.html'], ['only-upload.html'], [sameNameUpload.pdf.filename, sameNameUpload.html.filename],
   ]);
   assert.ok(forms.every(fields => fields.every(field => ['document_type', 'files'].includes(field.key))), 'Uploader identity must come from authenticated backend context, never form data');
   assert.deepEqual(errors, []);
@@ -1108,34 +1145,43 @@ try {
   await page.setViewport({ width: 1560, height: 1000 });
   await page.$eval(tableBody, table => { table.scrollLeft = 0; });
 
-  const uploadedPairWorkspace = '/human-loop/' + uploadedPair.review.id;
-  await press(row(uploadedPair.review.id), '编辑文档');
-  assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [
-    uploadedPairWorkspace, '_blank', 'noopener,noreferrer',
-  ], 'A newly uploaded pair must open the owner’s editor');
-  const beforeOwnerReview = requests.length;
-  await page.goto(origin + uploadedPairWorkspace, { waitUntil: 'domcontentloaded' });
-  await waitForEditableHtml(uploadedPairWorkspace, 'Uploaded review HTML');
-  assert.equal(await page.$('.library-material-review'), null, 'An owner following a short material link must reach the editor');
-  assert.ok(requests.slice(beforeOwnerReview).includes('GET /api/library/items/' + uploadedPair.review.id));
-  assert.ok(requests.slice(beforeOwnerReview).includes('GET ' + uploadedPairCasePath), 'The owner’s workspace must load the existing private case');
-  await openPdfFromHeader(uploadedPair.pdf.id, beforeOwnerReview);
+  await openLibraryReview(sameNameUpload.html);
+  const uploadedWorkspace = '/human-loop/' + sameNameUpload.html.id;
+  await waitForEditableHtml(uploadedWorkspace, 'Uploaded independent HTML');
+  await assertNoPdfAction();
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
-  await waitRow(uploadedPair.review.id);
+  await waitRow(sameNameUpload.html.id);
+  await chooseRowAction(sameNameUpload.pdf.id, '删除资料');
+  await pressConfirmation('删除资料');
+  await page.waitForSelector(row(sameNameUpload.pdf.id), { hidden: true });
+  await waitRow(sameNameUpload.html.id);
+  assert.ok(!materials.some(item => item.id === sameNameUpload.pdf.id), 'Deleting a PDF must retain the separately uploaded HTML');
+
+  const beforeOwnerReview = requests.length;
+  const legacyWorkspace = '/human-loop/' + originalReviewed.review.id;
+  await page.goto(origin + legacyWorkspace, { waitUntil: 'domcontentloaded' });
+  await waitForEditableHtml(legacyWorkspace, 'Legacy review HTML');
+  assert.equal(await page.$('.library-material-review'), null, 'An owner following a short material link must reach the editor');
+  assert.ok(requests.slice(beforeOwnerReview).includes('GET /api/library/items/' + originalReviewed.review.id));
+  assert.ok(requests.slice(beforeOwnerReview).includes('GET ' + legacyDocumentPath), 'The owner’s workspace must load the existing private document');
+  await assertNoPdfAction();
+  await page.waitForFunction(text => document.querySelector('.document-assistant')?.textContent.includes(text), {}, legacyHistory);
+  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  await waitRow(originalReviewed.review.id);
 
   // Keep the original filter/pagination fixtures stable, then introduce a second owner.
-  materials = [memberPair.review, memberDuplicatePdf, ...materials];
+  materials = [memberReviewed.review, memberPdf, memberDuplicatePdf, ...materials];
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitRow(memberPair.review.id);
+  await waitRow(memberReviewed.review.id);
   await waitRow(memberDuplicatePdf.id);
   assert.equal(memberDuplicatePdf.sourceId, pdf.sourceId);
   assert.notEqual(memberDuplicatePdf.id, pdf.id, 'The same content hash under two owners must produce two opaque row IDs');
   assert.ok(await page.$(row(pdf.id)));
-  assert.equal(await moreActionDisabled(memberPair.review.id), 'true', 'An ordinary member must see a disabled action for another owner’s group');
-  await page.waitForSelector(row(memberPair.review.id) + ' wt-button[aria-label="编辑文档"]');
+  assert.equal(await moreActionDisabled(memberReviewed.review.id), 'true', 'An ordinary member cannot manage another owner’s HTML');
+  await page.waitForSelector(row(memberReviewed.review.id) + ' wt-button[aria-label="编辑文档"]');
   assert.equal(await moreActionDisabled(memberDuplicatePdf.id), 'true');
-  assert.equal(await page.$eval(moreAction(memberPair.review.id), button => button.tabIndex), -1);
-  await page.click(moreAction(memberPair.review.id));
+  assert.equal(await page.$eval(moreAction(memberReviewed.review.id), button => button.tabIndex), -1);
+  await page.click(moreAction(memberReviewed.review.id));
   assert.equal(await page.$('.library-row-dropdown [role="menu"]'), null, 'Clicking the disabled action must not open a menu');
 
   async function changeIdentity(nextActorId, role = 'member', documentPermission = 'edit') {
@@ -1159,8 +1205,8 @@ try {
   releaseLateRename();
   assert.equal(materials.find(item => item.id === reference.id).title, reference.title, 'Changing identity must cancel the pending rename');
   await waitForVisibleRows(...materials.map(item => item.id));
-  assert.equal(await moreActionDisabled(memberPair.review.id), 'false', 'The new identity must manage its own group');
-  for (const item of [reference, pdf, html, uploadedPair.review]) {
+  assert.equal(await moreActionDisabled(memberReviewed.review.id), 'false', 'The new identity must manage its own HTML');
+  for (const item of [reference, pdf, html, originalReviewed.review, originalPdf]) {
     assert.ok(await page.$(row(item.id)), 'Changing accounts must retain shared material visibility');
     assert.equal(await moreActionDisabled(item.id), 'true', 'Read-only material must have a disabled more action');
   }
@@ -1168,31 +1214,26 @@ try {
   const sharedDownloadDirectory = directory + 'shared/';
   mkdirSync(sharedDownloadDirectory, { recursive: true });
   await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: sharedDownloadDirectory });
-  async function verifySharedPair(group, artifact) {
+  async function verifySharedLegacyHtml(review, artifact) {
     const beforeRequests = requests.length;
     const beforeWrites = writes.length;
-    await openReadOnlyReview(group);
+    await openReadOnlyReview(review);
     const htmlBody = '.library-material-review__content .ProseMirror';
-    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Uploaded review HTML'), {}, htmlBody);
-    assert.equal(await page.$eval('.document-page__content-title strong', element => element.textContent), group.title);
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Legacy review HTML'), {}, htmlBody);
+    assert.equal(await page.$eval('.document-page__content-title strong', element => element.textContent), review.title);
     assert.equal(await page.$eval(htmlBody, editor => editor.isContentEditable), false);
     assert.equal(await page.$('[contenteditable="true"]'), null);
     assert.equal(await page.$('.library-material-review__content script, .library-material-review__content img[src^="https:"]'), null);
     assert.equal(await page.evaluate(() => Boolean(window.__libraryInjected)), false);
-    assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档由其他用户上传，您暂无修改权限。');
+    assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档来自其他用户的工作区，您暂无修改权限。');
     assert.equal(await page.$('.document-assistant textarea, .document-assistant input, .document-assistant form'), null, 'The assistant must remain an inert read-only notice');
     assert.equal(await page.$$eval('button, wt-button', buttons => buttons.some(button => /^(Save|保存|保存文档|接受修改)$/.test(button.textContent.trim()))), false);
-    const htmlVariant = group.files.find(file => file.fileType === 'text/html');
-    const pdfVariant = group.files.find(file => file.fileType === 'application/pdf');
-    assert.match(htmlVariant.id, /^[0-9a-f]{12}$/);
-    assert.match(pdfVariant.id, /^[0-9a-f]{12}$/);
-    assert.notEqual(htmlVariant.id, pdfVariant.id, 'File variants must have distinct public IDs');
-    assert.ok(requests.slice(beforeRequests).includes('GET /api/library/items/' + group.id), 'A shared pair must read its HTML and version from one Library snapshot');
-    assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + htmlVariant.id), 'Reading a paired snapshot must not race a separate HTML variant request');
-    assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + pdfVariant.id), 'The shared review must not query PDF detail');
-    assert.equal(requests.slice(beforeRequests).some(value => /\/api\/(files|review-cases|ai-editor|legal|citations)(?:\/|\?|$)/.test(value)), false, 'Shared reviews must not read private case, chat or AI endpoints');
+    assert.ok(requests.slice(beforeRequests).includes('GET /api/library/items/' + review.id), 'A shared editor must read its HTML and version from one Library snapshot');
+    assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + originalReviewed.html.id), 'Reading an HTML review must not request the underlying file separately');
+    assert.ok(!requests.slice(beforeRequests).includes('GET /api/library/items/' + originalPdf.id), 'The shared review must not query PDF detail');
+    assert.equal(requests.slice(beforeRequests).some(value => /\/api\/(files|review-cases|html-documents|ai-editor|legal|citations)(?:\/|\?|$)/.test(value)), false, 'Shared reviews must not read private case, chat or AI endpoints');
     assert.equal(writes.length, beforeWrites, 'Shared review must be read-only');
-    await openPdfFromHeader(pdfVariant.id, beforeRequests);
+    await assertNoPdfAction();
     await page.screenshot({ path: directory + artifact + '-desktop.png', fullPage: true, waitForFonts: false });
     if (artifact === 'data-bank-shared-member') {
       await page.setViewport({ width: 390, height: 844 });
@@ -1203,20 +1244,27 @@ try {
       await page.setViewport({ width: 1560, height: 1000 });
     }
     await press('.document-page__content-title', '下载资料');
-    const downloadName = group.title.endsWith('.html') ? group.title : group.title + '.html';
+    const downloadName = review.title.endsWith('.html') ? review.title : review.title + '.html';
     for (let attempt = 0; attempt < 100 && !existsSync(sharedDownloadDirectory + downloadName); attempt++) await delay(100);
-    assert.equal(readFileSync(sharedDownloadDirectory + downloadName, 'utf8'), uploadedPairHtml, 'Shared group downloads must contain the HTML and retain the current title');
+    assert.equal(readFileSync(sharedDownloadDirectory + downloadName, 'utf8'), legacyHtml, 'Shared HTML downloads must contain the HTML and retain the current title');
     await closeMaterialReview();
   }
-  await verifySharedPair(uploadedPair.review, 'data-bank-shared-member');
-  await openReadOnlyReview(html);
-  assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), 'Renamed standalone');
-  await page.waitForFunction(() => document.querySelector('.library-material-review__content .ProseMirror')?.textContent.includes('Read-only library content'));
-  assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档来自其他用户的工作区，您暂无修改权限。');
-  assert.equal(await page.$('.library-material-review__content script, .library-material-review__content img[src^="https:"]'), null);
-  assert.equal(await page.evaluate(() => Boolean(window.__libraryInjected)), false);
-  assert.equal(await page.$eval('.library-material-review__content .ProseMirror', editor => editor.isContentEditable), false);
-  await closeMaterialReview();
+  await verifySharedLegacyHtml(materials.find(item => item.id === originalReviewed.review.id), 'data-bank-shared-member');
+  const standaloneDocument = standaloneDocuments.find(document => document.itemId === html.id);
+  const trustedContent = standaloneDocument.content;
+  standaloneDocument.content = sourceHtml;
+  try {
+    await openReadOnlyReview(html);
+    assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), 'Renamed standalone');
+    await page.waitForFunction(() => document.querySelector('.library-material-review__content .ProseMirror')?.textContent.includes('Read-only library content'));
+    assert.equal(await page.$eval('.document-assistant .ant-empty-description', element => element.textContent), '这份文档来自其他用户的工作区，您暂无修改权限。');
+    assert.equal(await page.$('.library-material-review__content script, .library-material-review__content img[src^="https:"]'), null);
+    assert.equal(await page.evaluate(() => Boolean(window.__libraryInjected)), false);
+    assert.equal(await page.$eval('.library-material-review__content .ProseMirror', editor => editor.isContentEditable), false);
+    await closeMaterialReview();
+  } finally {
+    standaloneDocument.content = trustedContent;
+  }
 
   writeFileSync(directory + 'member-upload.html', '<p>Member-owned shared upload</p>');
   await press('.library-header-actions', 'Upload');
@@ -1232,62 +1280,66 @@ try {
   await changeIdentity(originalActorId);
   await waitRow(memberUploadId);
   assert.equal(await moreActionDisabled(memberUploadId), 'true', 'The previous owner can read a new member upload without gaining management');
-  assert.equal(await moreActionDisabled(uploadedPair.review.id), 'false');
+  assert.equal(await moreActionDisabled(originalReviewed.review.id), 'false');
   assert.ok(await page.$(row(pdf.id)));
   assert.ok(await page.$(row(memberDuplicatePdf.id)), 'Identical content under different owners must remain separate after identity changes');
 
-  const reopenedPath = '/human-loop/' + htmlReviewItemId;
+  const reopenedPath = '/human-loop/' + html.id;
   await openLibraryReview(html);
   await waitForEditableHtml(reopenedPath, 'Standalone HTML in Human Loop');
   assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), 'Renamed standalone');
   assert.ok(await page.$('.document-assistant textarea'));
-  await saveHtmlFromEditor(' edited and saved', '/api/review-cases/' + htmlReviewId + '/html');
+  await saveHtmlFromEditor(' edited and saved', '/api/html-documents/' + html.htmlDocumentId + '/html');
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
-  await waitRow(htmlReviewItemId);
-  await press(row(htmlReviewItemId), '编辑文档');
+  await waitRow(html.id);
+  await press(row(html.id), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [reopenedPath, '_blank', 'noopener,noreferrer']);
   await page.goto(origin + reopenedPath, { waitUntil: 'domcontentloaded' });
   await waitForEditableHtml(reopenedPath, 'edited and saved');
-  await page.goto(origin + '/human-loop/' + encodeURIComponent(html.id), { waitUntil: 'domcontentloaded' });
-  await waitForEditableHtml(reopenedPath, 'edited and saved');
+  const legacyPrivateWorkspace = '/human-loop/' + originalReviewed.review.htmlDocumentId;
+  await page.goto(origin + legacyPrivateWorkspace, { waitUntil: 'domcontentloaded' });
+  await waitForEditableHtml(legacyPrivateWorkspace, 'Legacy review HTML');
+  await page.waitForFunction(text => document.querySelector('.document-assistant')?.textContent.includes(text), {}, legacyHistory);
+  const legacyMaterialWorkspace = '/human-loop/' + originalReviewed.html.id;
+  await page.goto(origin + legacyMaterialWorkspace, { waitUntil: 'domcontentloaded' });
+  await waitForEditableHtml(legacyMaterialWorkspace, 'Legacy review HTML');
   await page.goto(origin + '/human-loop/material/' + encodeURIComponent(html.id), { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => location.pathname === '/files-center');
-  await waitRow(htmlReviewItemId);
+  await waitRow(html.id);
 
   await changeIdentity(adminActorId, 'admin');
-  await waitRow(uploadedPair.review.id);
-  assert.equal(await moreActionDisabled(uploadedPair.review.id), 'false', 'Administrators must receive management actions on shared materials');
-  const groupBeforeAdminRename = materials.find(item => item.id === uploadedPair.review.id);
-  await openRename(uploadedPair.review.id);
-  await enterRenameTitle('Admin named shared group');
+  await waitRow(originalReviewed.review.id);
+  assert.equal(await moreActionDisabled(originalReviewed.review.id), 'false', 'Administrators must receive management actions on shared materials');
+  const reviewBeforeAdminRename = materials.find(item => item.id === originalReviewed.review.id);
+  await openRename(originalReviewed.review.id);
+  await enterRenameTitle('Admin named shared HTML');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.library-rename-modal', { hidden: true });
-  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Admin named shared group'), {}, row(uploadedPair.review.id));
-  const groupAfterAdminRename = materials.find(item => item.id === uploadedPair.review.id);
-  assert.deepEqual(groupAfterAdminRename, { ...groupBeforeAdminRename, title: 'Admin named shared group' }, 'Administrator rename must retain owner, uploader, type and variant metadata');
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Admin named shared HTML'), {}, row(originalReviewed.review.id));
+  const reviewAfterAdminRename = materials.find(item => item.id === originalReviewed.review.id);
+  assert.deepEqual(reviewAfterAdminRename, { ...reviewBeforeAdminRename, title: 'Admin named shared HTML' });
   const beforeAdminReview = requests.length;
-  await openLibraryReview(groupAfterAdminRename);
-  const adminPairPath = '/human-loop/' + encodeURIComponent(uploadedPair.review.id);
-  await waitForEditableHtml(adminPairPath, 'Uploaded review HTML');
-  assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), groupAfterAdminRename.title);
-  await openPdfFromHeader(uploadedPair.pdf.id, beforeAdminReview);
-  await saveHtmlFromEditor(' paired edit by admin', '/api/library/items/' + uploadedPair.review.id + '/html');
+  await openLibraryReview(reviewAfterAdminRename);
+  await waitForEditableHtml(legacyWorkspace, 'Legacy review HTML');
+  assert.equal(await page.$eval('.document-page__content-title strong', heading => heading.textContent), reviewAfterAdminRename.title);
+  await assertNoPdfAction();
+  await saveHtmlFromEditor(' legacy edit by admin', '/api/library/items/' + originalReviewed.review.id + '/html');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitForEditableHtml(adminPairPath, 'paired edit by admin');
+  await waitForEditableHtml(legacyWorkspace, 'legacy edit by admin');
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
   await waitRow(memberUploadId);
 
   const memberUploadRow = materials.find(item => item.id === memberUploadId);
   await openLibraryReview(memberUploadRow);
-  const adminStandalonePath = '/human-loop/' + encodeURIComponent(memberReviewItemId);
+  const adminStandalonePath = '/human-loop/' + encodeURIComponent(memberUploadId);
   await waitForEditableHtml(adminStandalonePath, 'Member-owned shared upload');
-  await saveHtmlFromEditor(' standalone edit by admin', '/api/library/items/' + memberReviewItemId + '/html');
+  await saveHtmlFromEditor(' standalone edit by admin', '/api/library/items/' + memberUploadId + '/html');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForEditableHtml(adminStandalonePath, 'standalone edit by admin');
-  assert.ok(requests.slice(beforeAdminReview).every(value => !/\/api\/(files|review-cases|ai-editor)(?:\/|\?|$)/.test(value)),
+  assert.ok(requests.slice(beforeAdminReview).every(value => !/\/api\/(files|review-cases|html-documents|ai-editor)(?:\/|\?|$)/.test(value)),
     'Admin must never use the original owner’s private files, case or chat endpoints');
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
-  await waitRow(memberReviewItemId);
+  await waitRow(memberUploadId);
   await chooseRowAction(memberDuplicatePdf.id, '删除资料');
   await page.waitForSelector('.ant-modal-confirm-content');
   await pressConfirmation('删除资料');
@@ -1295,19 +1347,73 @@ try {
   assert.ok(await page.$(row(pdf.id)), 'Administrator deletion must only remove the selected owner’s copy');
   assert.equal(materials.find(item => item.id === pdf.id).ownerId, originalActorId);
   await changeIdentity(memberActorId);
-  await waitRow(memberReviewItemId);
-  await press(row(memberReviewItemId), '编辑文档');
-  const memberWorkspace = '/human-loop/' + memberReviewItemId;
+  await waitRow(memberUploadId);
+  await press(row(memberUploadId), '编辑文档');
+  const memberWorkspace = '/human-loop/' + memberUploadId;
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened.at(-1)), [memberWorkspace, '_blank', 'noopener,noreferrer']);
   await page.goto(origin + memberWorkspace, { waitUntil: 'domcontentloaded' });
   await waitForEditableHtml(memberWorkspace, 'standalone edit by admin');
   assert.ok(await page.$('.document-assistant textarea'), 'Owner must retain access to their assistant');
+
+  const memberLegacyWorkspace = '/human-loop/' + memberReviewed.review.id;
+  await page.goto(origin + memberLegacyWorkspace, { waitUntil: 'domcontentloaded' });
+  await waitForEditableHtml(memberLegacyWorkspace, 'Member legacy review HTML');
+  await page.waitForFunction(text => document.querySelector('.document-assistant')?.textContent.includes(text), {}, memberLegacyHistory);
+  await assertNoPdfAction();
+  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  await press(row(memberReviewed.review.id), '更多操作');
+  await page.waitForSelector(actionMenu, { visible: true });
+  const reviewMenuItems = actionMenu + ' [role="menuitem"]';
+  assert.deepEqual(
+    await page.$$eval(reviewMenuItems, items => items.map(item => item.textContent.trim())),
+    ['重命名', '删除资料'],
+  );
+  await mousePress(reviewMenuItems, '删除资料');
+  await page.waitForSelector('.ant-modal-confirm-content');
+  assert.match(await page.$eval('.ant-modal-confirm-content', element => element.textContent), /该文档的聊天记录也会永久删除/);
+  const deletedReviewedHtml = page.waitForResponse(response => response.request().method() === 'DELETE'
+    && new URL(response.url()).pathname === '/api/library/items/' + memberReviewed.review.id);
+  await pressConfirmation('删除资料');
+  assert.equal((await deletedReviewedHtml).status(), 204);
+  await page.waitForSelector('.ant-modal-confirm', { hidden: true });
+  await page.waitForSelector(row(memberReviewed.review.id), { hidden: true });
+  await waitRow(memberPdf.id);
+  assert.equal(await fileTypeCell(memberPdf.id), 'PDF');
+  assert.equal(await page.$(row(memberReviewed.html.id)), null, 'Deleting reviewed HTML must not restore the underlying HTML row');
+  const retainedPdfPath = '/api/library/items/' + memberPdf.id + '/download';
+  const deletedPaths = [
+    '/api/library/items/' + memberReviewed.review.id,
+    '/api/library/items/' + memberReviewed.html.id,
+    memberDocumentPath, memberHistoryPath, memberHtmlPath,
+  ];
+  assert.deepEqual(await page.evaluate(async paths => Promise.all(paths.map(async path => (await fetch(path)).status)),
+    [...deletedPaths, retainedPdfPath]), [404, 404, 404, 404, 404, 200]);
+
+  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  await changeIdentity(originalActorId);
+  const versionBeforePdfDelete = versionFor(originalReviewed.review.htmlDocumentId);
+  await chooseRowAction(originalPdf.id, '删除资料');
+  await page.waitForSelector('.ant-modal-confirm-content');
+  assert.match(await page.$eval('.ant-modal-confirm-content', element => element.textContent), /archived\.pdf/);
+  const deletedPdf = page.waitForResponse(response => response.request().method() === 'DELETE'
+    && new URL(response.url()).pathname === '/api/library/items/' + originalPdf.id);
+  await pressConfirmation('删除资料');
+  assert.equal((await deletedPdf).status(), 204);
+  await page.waitForSelector('.ant-modal-confirm', { hidden: true });
+  await page.waitForSelector(row(originalPdf.id), { hidden: true });
+  await waitRow(originalReviewed.review.id);
+  await page.goto(origin + legacyWorkspace, { waitUntil: 'domcontentloaded' });
+  await waitForEditableHtml(legacyWorkspace, 'legacy edit by admin');
+  await page.waitForFunction(text => document.querySelector('.document-assistant')?.textContent.includes(text), {}, legacyHistory);
+  await assertNoPdfAction();
+  assert.equal(versionFor(originalReviewed.review.htmlDocumentId), versionBeforePdfDelete);
+
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  const privateRequests = requests.filter(value => /\/api\/(files|review-cases|ai-editor|legal|citations)(?:\/|\?|$)/.test(value));
-  const uploadedPairPrivateRequests = [uploadedPairCasePath, uploadedPairHtmlPath, uploadedPairHistoryPath].map(path => 'GET ' + path);
-  assert.ok(privateRequests.every(value => standaloneReviews.some(review => value.includes(review.id) || value.includes(review.fileId))
-    || uploadedPairPrivateRequests.includes(value.split('?')[0])), 'Only the owner’s HTML and paired workspaces may call private document APIs');
+  const privateRequests = requests.filter(value => /\/api\/(files|review-cases|html-documents|ai-editor|legal|citations)(?:\/|\?|$)/.test(value));
+  const legacyPrivateRequests = [...legacyPrivatePaths.keys()].map(path => 'GET ' + path);
+  assert.ok(privateRequests.every(value => standaloneDocuments.some(document => value.includes(document.id) || value.includes(document.fileId))
+    || legacyPrivateRequests.includes(value.split('?')[0])), 'Only the owner’s HTML workspaces may call private document APIs');
   assert.equal(sourceDigest(), startingSourceDigest, 'The fixture source must not change while its browser run is in progress');
   console.log('PASS: Data Bank shared visibility, admin HTML editing via Human Loop, private owner assistant, scoped shared downloads and read-only reviews, identity cancellation, rename, filters, upload metadata and responsive layout.');
   console.log('Artifacts: ' + directory);

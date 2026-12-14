@@ -1,4 +1,4 @@
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import type { DocumentListState } from "@/types/documents";
 import type { LibraryList, LibraryQuery } from "@/types/library";
 import { libraryApi } from "@/services/library-api";
@@ -22,7 +22,18 @@ const initialState: DocumentListState & { requestId?: string } = {
 const filesCenterSlice = createSlice({
   name: "filesCenter",
   initialState,
-  reducers: {},
+  reducers: {
+    removeDeletedRow(state, action: PayloadAction<string>) {
+      const removed = state.tabledata?.find(item => item.id === action.payload);
+      if (removed) {
+        state.tabledata = state.tabledata?.filter(item => item.id !== removed.id);
+        state.total = Math.max(0, state.total - 1);
+      }
+      // A list request started before the deletion can still contain the row.
+      state.requestId = undefined;
+      state.loading = false;
+    },
+  },
   extraReducers: builder => {
     builder
       .addCase(fetchFileList.pending, (state, action) => {
@@ -49,4 +60,5 @@ const filesCenterSlice = createSlice({
   },
 });
 
+export const { removeDeletedRow } = filesCenterSlice.actions;
 export default filesCenterSlice.reducer;

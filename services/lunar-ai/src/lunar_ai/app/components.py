@@ -23,10 +23,16 @@ class Context:
             role: copy.deepcopy(settings.role_config(role)) for role in ("search", "studio")
         }
         self.capacity = asyncio.Semaphore(settings.concurrency)
+        self.library_retrieval_capacity = asyncio.Semaphore(min(2, settings.concurrency))
         self.model_capacities = {
             "search": asyncio.Semaphore(settings.search_model_concurrency),
             "studio": asyncio.Semaphore(settings.concurrency),
         }
+
+    def capacity_for(self, operation):
+        if operation == "search.library_retrieve":
+            return self.library_retrieval_capacity
+        return self.capacity
 
     def model(self, role):
         if role not in ("search", "studio"):

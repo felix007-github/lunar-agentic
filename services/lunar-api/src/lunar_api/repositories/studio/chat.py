@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.studio.errors import ServiceError
-from lunar_api.repositories.documents.store import ReviewCaseNotFound
+from lunar_api.repositories.documents.store import HtmlDocumentNotFound
 from lunar_api.schemas.documents.chat import ChatMessageWrite
 from lunar_api.schemas.studio.contracts import validate
 from lunar_api.storage.database import DATABASE_ERRORS
@@ -19,7 +19,7 @@ class LocalChatStore:
     async def call(self, operation, *args, **kwargs):
         try:
             return await run_blocking(operation, *args, **kwargs)
-        except ReviewCaseNotFound:
+        except HtmlDocumentNotFound:
             raise ServiceError(404, "chat-storage-unavailable", "文档不存在。") from None
         except _STORAGE_ERRORS:
             raise ServiceError(
@@ -46,14 +46,27 @@ class LocalChatStore:
         value = await self.call(self.store.get_chat_message, document, message)
         return None if value is None else self.message(value, document)
 
-    async def save(self, document, message, value):
+    @staticmethod
+    def write_body(value):
         try:
-            body = ChatMessageWrite.model_validate(
+            return ChatMessageWrite.model_validate(
                 {key: value[key] for key in ("role", "content", "status", "metadata_json")}
-            )
+            ).model_dump()
         except (KeyError, ValidationError):
             raise ServiceError(400, "invalid-chat-request", "聊天记录格式无效。") from None
+
+    async def save(self, document, message, value):
         saved = await self.call(
-            self.store.save_chat_message, document, message, **body.model_dump()
+            self.store.save_chat_message, document, message, **self.write_body(value)
         )
         return self.message(saved, document)
+
+    async def finish_with_run(self, document, messages, runs, request_id, result):
+        def persist(connection):
+            for identity, value in messages:
+                saved = self.store.save_chat_message(
+                    document, identity, connection=connection, **self.write_body(value)
+                )
+                self.message(saved, document)
+
+        await self.call(runs.finish, request_id, result=result, persist_chat=persist)

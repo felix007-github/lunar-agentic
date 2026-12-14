@@ -81,10 +81,12 @@ try{
   await vite.listen();const origin=new URL(vite.resolvedUrls.local[0]).origin;
   const backendOptions={mode:'studio',origin,port:apiPort,providerUrl:core.url,dataDir:directory+'api'};
   backend=await startLunarApiFixture(backendOptions);
-  const files=new FormData();files.append('files',new Blob(['%PDF-1.4\n%%EOF'],{type:'application/pdf'}),'Synthetic.pdf');files.append('files',new Blob([html],{type:'text/html'}),'Large contract.html');
-  const uploaded=await backend.fetch(apiUrl+'/api/files',{method:'POST',headers:{Origin:origin},body:files}).then(response=>response.json());
-  const saved=await backend.fetch(apiUrl+'/api/review-cases',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({pdf_file_id:uploaded.files.find(file=>file.file_type==='application/pdf').file_id,html_file_id:uploaded.files.find(file=>file.file_type==='text/html').file_id})}).then(response=>response.json());
-  documentId=saved.review_case_id;assert.ok(documentId);
+  const files=new FormData();files.append('document_type','contract');files.append('files',new Blob([html],{type:'text/html'}),'Large contract.html');
+  const upload=await backend.fetch(apiUrl+'/api/library/files',{method:'POST',headers:{Origin:origin},body:files});
+  assert.equal(upload.status,201,await upload.clone().text());
+  const {items:[uploaded]}=await upload.json();
+  const {item}=await read(apiUrl+'/api/library/items/'+uploaded.id);
+  documentId=item.htmlDocumentId;assert.ok(documentId);
   browser=await puppeteer.launch({headless:'shell',timeout:120000});
   const studio=await browser.newPage(),errors=[],uiPosts=[];
   studio.on('dialog', dialog => {
@@ -95,8 +97,8 @@ try{
   studio.setDefaultTimeout(60000);
   studio.on('pageerror',error=>errors.push(error.message));
   await studio.setViewport({width:1600,height:1100});
-  studio.on('request',request=>{if(new URL(request.url()).pathname===`/api/review-cases/${documentId}/html`&&request.method()==='PUT')uiPosts.push(request.method());});
-  await studio.goto(origin+'/human-loop/'+documentId,{waitUntil:'domcontentloaded'});
+  studio.on('request',request=>{if(new URL(request.url()).pathname===`/api/html-documents/${documentId}/html`&&request.method()==='PUT')uiPosts.push(request.method());});
+  await studio.goto(origin+'/human-loop/'+uploaded.id,{waitUntil:'domcontentloaded'});
   await studio.waitForSelector('.ProseMirror');
   await summary(studio);
   await eventually(()=>{assert.ok(requests.some(request=>request.requestMode==='summary-chunk'));});

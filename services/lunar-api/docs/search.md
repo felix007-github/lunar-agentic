@@ -37,7 +37,7 @@ Search 是 [Lunar API](../README.md) 中负责 Assistant 的业务模块。前�
 | `GET /api/legal/conversations/{id}` | 读取会话 |
 | `PATCH /api/legal/conversations/{id}` | 重命名会话，名称 1–100 字符 |
 | `DELETE /api/legal/conversations/{id}` | 删除对话、消息及关联请求记录 |
-| `POST /api/legal/chat` | 生成回复，支持 SSE |
+| `POST /api/legal/chat` | 生成回复，支持 SSE。保存后 `done` 返回 `conversationId`、`requestId` 和 `cached`，客户端可按请求读取已保存的会话 |
 | `GET /api/legal/chat/requests/{id}` | 按请求读取对应会话 |
 
 从仓库根目录运行 `uv run lunar-dev` 启动 API、AI 和前端，运行 `uv run scripts/postgres.py test` 执行独立 PostgreSQL 验证。浏览器验证见 [前端开发](../../../docs/development/frontend.md)。
