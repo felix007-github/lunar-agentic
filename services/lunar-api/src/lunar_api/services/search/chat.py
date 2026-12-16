@@ -1,8 +1,10 @@
 import asyncio
 import copy
+from functools import partial
 from time import monotonic
 
 from anyio import CancelScope
+from lunar_ai.services.search.pageindex import is_pageindex_question
 from lunar_ai.services.search.summary import summary_markdown
 
 from lunar_api.common.blocking import run_blocking
@@ -194,7 +196,14 @@ class ChatAgent:
                     "aliases":self.company_aliases.as_dict()}) if remote is not None
                     else validate_plan(parsed,**plan_options,company_aliases=self.company_aliases))
                 trace[0]['output']['plan']=plan
-            if plan['mode']=='library_contract':
+            scoped_contract = (
+                plan['mode'] == 'library_contract'
+                and not plan['counterparty']
+                and self.library_snapshot is not None
+                and self.library_validate is not None
+                and is_pageindex_question(question)
+            )
+            if plan['mode']=='library_contract' and not scoped_contract:
                 await notify('stage',{'text':'正在 Data Bank 中查找合同并核对原文…'})
                 started=monotonic()
                 async def complete_contract(inputs):
@@ -214,9 +223,13 @@ class ChatAgent:
                 })
                 result.update(task=task,trace=trace,messages=messages,raw=raw,
                     text=summary_markdown(result['summary']),kind='library_contract')
-            elif plan['mode']=='library_qa':
+            elif plan['mode']=='library_qa' or scoped_contract:
                 if self.library_snapshot is None or self.library_validate is None:
                     raise ServiceError(503,'资料库全文问答尚未配置。')
+                snapshot = (
+                    partial(self.library_snapshot, require_explicit_contract=True)
+                    if scoped_contract else self.library_snapshot
+                )
                 await notify('stage',{'text':'正在检索 Data Bank 原文并核对引用…'})
                 started=monotonic()
                 async def complete_library(inputs):
@@ -224,7 +237,7 @@ class ChatAgent:
                     calls+=1
                     return await asyncio.wait_for(self.provider.complete(inputs),90)
                 result=await answer_library_question(
-                    self.library_snapshot,self.library_validate,question,complete_library,
+                    snapshot,self.library_validate,question,complete_library,
                     remote=getattr(self.provider,'capability',None),
                     search_terms=plan.get('searchTerms', ()),
                 )
@@ -237,7 +250,8 @@ class ChatAgent:
                               'retrieval':result.get('retrieval',{})},
                 })
                 result.update(task=task,trace=trace,messages=messages,raw=raw,
-                    text=summary_markdown(result['summary']),kind='library_document')
+                    text=summary_markdown(result['summary']),
+                    kind='library_contract' if scoped_contract else 'library_document')
                 result.setdefault('evaluation',{'passed':True,'checks':[
                     {'id':'source-snapshot','label':'原文引用与当前资料版本一致','passed':True},
                 ],'score':1})

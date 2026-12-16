@@ -7,6 +7,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.limits import RequestSizeLimit
+from lunar_api.repositories.search.execution_log import ConversationCreateTiming
 from lunar_api.services.auth import SESSION_COOKIE
 from lunar_api.storage.database import DATABASE_ERRORS
 
@@ -38,18 +39,31 @@ class AuthenticationMiddleware:
         if method == "OPTIONS" or not (api or path in _DOCUMENTATION):
             return await self.app(scope, receive, send)
 
+        timing = None
+        if method == "POST" and path == "/api/legal/conversations":
+            timing = ConversationCreateTiming()
+            scope.setdefault("state", {})["conversation_create_timing"] = timing
+
         started = False
 
         async def private_send(message):
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
+                if timing is not None:
+                    timing.status_code = message["status"]
                 headers = MutableHeaders(scope=message)
                 headers["Cache-Control"] = "private, no-store"
                 headers["Pragma"] = "no-cache"
                 headers.add_vary_header("Cookie")
                 headers["X-Content-Type-Options"] = "nosniff"
             await send(message)
+            if (
+                timing is not None
+                and message["type"] == "http.response.body"
+                and not message.get("more_body")
+            ):
+                timing.finish()
 
         if method not in {"GET", "HEAD"} and Headers(scope=scope).get("origin") not in self.origins:
             return await JSONResponse({"error": "请从本平台页面发起操作。"}, status_code=403)(
@@ -65,6 +79,8 @@ class AuthenticationMiddleware:
             return await JSONResponse({"error": "登录服务暂不可用，请稍后重试。"}, status_code=503)(
                 scope, receive, private_send
             )
+        if timing is not None:
+            timing.mark("first_auth")
         if user is None:
             return await JSONResponse(
                 {"error": "请先登录。", "code": "authentication-required"}, status_code=401
@@ -73,10 +89,14 @@ class AuthenticationMiddleware:
         if api and not (path == "/api/auth" or path.startswith("/api/auth/")):
             try:
                 await self.tenants.application_for(user)
+                if timing is not None:
+                    timing.mark("workspace")
                 # A cold workspace can wait for another initialization and open
                 # pools/clients. A logout or account revocation committed while
                 # it waited must take effect before the business handler runs.
                 user = await run_blocking(self.auth.authenticate, token)
+                if timing is not None:
+                    timing.mark("reauth")
                 if user is None:
                     return await JSONResponse(
                         {"error": "请先登录。", "code": "authentication-required"}, status_code=401

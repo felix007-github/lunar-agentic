@@ -36,6 +36,7 @@ export interface LibraryItem {
   canEdit: boolean;
   canOpenPrivateWorkspace: boolean;
   htmlVersion?: string;
+  pdfVersion?: string;
 }
 
 export interface LibraryQuery {

@@ -58,6 +58,13 @@ BLOCKS = {
     "tr",
     "hr",
 }
+_SUPPLEMENTAL_SECTIONS = {
+    "case_summary",
+    "point_of_law",
+    "pol_summary",
+    "reference_sentences",
+    "summary",
+}
 CSP = (
     "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
     "img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; "
@@ -164,6 +171,7 @@ class TextBlock:
     text: str
     spans: list[tuple[int, int] | None] = field(repr=False)
     heading: bool = False
+    supplemental: bool = False
 
     def parts(self, start, end):
         if not 0 <= start < end <= len(self.text):
@@ -200,6 +208,7 @@ class TextIndex(HTMLParser):
         self.skipped = 0
         self.include_citations = include_citations
         self.heading = False
+        self.supplemental = False
         self.existing = 0
         self.existing_ids = set()
         self.feed(source)
@@ -222,13 +231,17 @@ class TextIndex(HTMLParser):
                     "".join(self.characters),
                     self.spans,
                     self.heading,
+                    self.supplemental,
                 )
             )
         self.characters, self.spans = [], []
 
     def append(self, value, span):
         if not self.characters:
-            self.heading = any(tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, _ in self.stack)
+            self.heading = any(
+                tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, _, _ in self.stack
+            )
+            self.supplemental = bool(self.stack and self.stack[-1][2])
         for char in value:
             if char.isspace():
                 if not self.characters or self.characters[-1] == " ":
@@ -244,7 +257,8 @@ class TextIndex(HTMLParser):
         attributes = dict(attrs)
         if tag in BLOCKS and not self.skipped:
             self.flush()
-        existing = (attributes.get("data-type") or "").strip().lower() == "citation"
+        data_type = (attributes.get("data-type") or "").strip().lower().replace("-", "_")
+        existing = data_type == "citation"
         skip = (
             tag in {"head", "script", "style", "title", "template", "svg", "math"}
             or (existing and not self.include_citations)
@@ -267,7 +281,10 @@ class TextIndex(HTMLParser):
             if not self.skipped and not self.include_citations:
                 self.flush()
         if tag not in VOID:
-            self.stack.append((tag, skip))
+            supplemental = bool(self.stack and self.stack[-1][2]) or (
+                tag in BLOCKS and data_type in _SUPPLEMENTAL_SECTIONS
+            )
+            self.stack.append((tag, skip, supplemental))
             if len(self.stack) > 512:
                 raise ServiceError(413, "HTML 嵌套层级过深，请整理后上传。")
             self.skipped += skip

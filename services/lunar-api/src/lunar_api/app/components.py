@@ -18,6 +18,7 @@ from lunar_api.runtime.search import resources as search_resources
 from lunar_api.runtime.studio import resources as studio_resources
 from lunar_api.services.citations.reader import CitationDocumentReader
 from lunar_api.services.conversations import ConversationService
+from lunar_api.services.library.preindex import LibraryPreindex
 from lunar_api.services.library.service import LibraryService
 from lunar_api.services.library.shared import SharedLibraryCatalog
 from lunar_api.storage.database import PostgresDatabase
@@ -47,8 +48,18 @@ class PlatformComponents:
                 self.database,
                 session_hours=settings.auth_session_hours,
                 cookie_secure=settings.auth_cookie_secure,
+                registration_enabled=settings.auth_registration_enabled,
             )
             self.shared_library = SharedLibraryCatalog(settings, self.database)
+            self.shared_library.preindex = LibraryPreindex(
+                self.shared_library,
+                overrides.get("library_preindex_client")
+                or AIClient(
+                    base_url=settings.search_config.get("LUNAR_AI_URL"),
+                    token=settings.search_config.get("LUNAR_AI_TOKEN"),
+                    timeout=15,
+                ),
+            )
             self._edit_lease_events = EditLeaseEvents(self.database.dsn)
             self.tenants = TenantApplications(
                 settings,
@@ -73,6 +84,7 @@ class PlatformComponents:
             await run_blocking(self.shared_library.migrate_existing_documents)
             await stack.enter_async_context(self._edit_lease_events.lifespan())
             await stack.enter_async_context(self.tenants.lifespan())
+            await stack.enter_async_context(self.shared_library.preindex.lifespan())
             yield
 
 

@@ -2,7 +2,7 @@ export type * from '@mache-hangar/lunar-editor-core/utils/types';
 import type { RichEditorNodeClickDetail } from '@mache-hangar/lunar-editor-core/utils/types';
 
 export type RichEditorTarget = RichEditorNodeClickDetail |
-  ((root: HTMLElement) => HTMLElement | undefined);
+  ((root: HTMLElement) => HTMLElement | Range | undefined);
 
 export type ReviewChangeAction = 'accept' | 'reject';
 

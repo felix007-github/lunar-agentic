@@ -3,8 +3,73 @@ from contextlib import suppress
 
 from fastapi.responses import StreamingResponse
 
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
 from lunar_api.common.protocol import event
+from lunar_api.repositories.search.execution_log import search_event
+from lunar_api.storage.database import DATABASE_ERRORS
+
+_PUBLIC_ASSISTANT_FIELDS = (
+    "id",
+    "role",
+    "content",
+    "status",
+    "createdAt",
+    "requestId",
+    "kind",
+    "summary",
+    "sources",
+    "attachmentContext",
+    "materialContext",
+    "materialClarification",
+    "attachmentClarification",
+)
+# Match the browser's SSE event size limit. Large answers can use the receipt lookup.
+_MAX_COMPLETION_BYTES = 2_000_000
+
+
+def _completion_receipt(result, chat_id, request_id):
+    receipt = {"conversationId": chat_id, "requestId": request_id, "cached": result["cached"]}
+    conversation = result.get("conversation")
+    if not isinstance(conversation, dict) or conversation.get("id") != chat_id:
+        return receipt
+    messages = conversation.get("messages")
+    if not isinstance(messages, list):
+        return receipt
+    assistant = next(
+        (
+            message
+            for message in reversed(messages)
+            if isinstance(message, dict)
+            and message.get("requestId") == request_id
+            and message.get("role") == "assistant"
+            and message.get("status") == "complete"
+            and isinstance(message.get("content"), str)
+        ),
+        None,
+    )
+    if assistant is None:
+        return receipt
+    final_receipt = {
+        **receipt,
+        "assistantMessage": {
+            key: assistant[key] for key in _PUBLIC_ASSISTANT_FIELDS if key in assistant
+        },
+    }
+    if len(event("done", final_receipt).encode("utf-8")) <= _MAX_COMPLETION_BYTES:
+        return final_receipt
+    return receipt
+
+
+def _is_current_session(reauthenticate, actor):
+    try:
+        current = reauthenticate()
+    except DATABASE_ERRORS:
+        return False
+    return current is not None and (current["id"], current["storagePrefix"]) == (
+        actor["id"],
+        actor["storagePrefix"],
+    )
 
 
 class ReservedStreamingResponse(StreamingResponse):
@@ -28,6 +93,8 @@ async def chat_response(
     lease,
     attachment_id=None,
     clarification_request_id=None,
+    actor=None,
+    reauthenticate=None,
 ):
     """Keep this conversation reserved through streaming and disconnected cancellation."""
 
@@ -47,14 +114,14 @@ async def chat_response(
                     attachment_id=attachment_id,
                     clarification_request_id=clarification_request_id,
                 )
-                await emit(
-                    "done",
-                    {
-                        "conversationId": chat_id,
-                        "requestId": request_id,
-                        "cached": result["cached"],
-                    },
-                )
+                receipt = _completion_receipt(result, chat_id, request_id)
+                if "assistantMessage" in receipt and (
+                    reauthenticate is None
+                    or actor is None
+                    or not await run_blocking(_is_current_session, reauthenticate, actor)
+                ):
+                    del receipt["assistantMessage"]
+                await emit("done", receipt)
             except ServiceError as error:
                 if asyncio.current_task().cancelling():
                     raise asyncio.CancelledError() from error
@@ -71,6 +138,10 @@ async def chat_response(
             while True:
                 kind, value = await queue.get()
                 yield event(kind, value)
+                if kind == "done":
+                    search_event(
+                        "stream.done", request_id, chat_id, inlineAnswer="assistantMessage" in value
+                    )
                 if kind in ("done", "error"):
                     break
         finally:

@@ -1,0 +1,10 @@
+import hashlib
+
+
+def rag_quote_id(chunk_id: str, quote: str, *, first: bool) -> str:
+    """Keep the original ID for one quote and distinguish further quotes in the same chunk."""
+    identifier = f"rag:{chunk_id}"
+    if first:
+        return identifier
+    digest = hashlib.sha256(quote.encode("utf-8")).hexdigest()[:12]
+    return f"{identifier}:{digest}"

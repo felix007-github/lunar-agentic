@@ -31,7 +31,7 @@ const vite = await createServer({
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   appType: 'custom', configFile: false, logLevel: 'error', esbuild: { jsx: 'automatic' },
   optimizeDeps: { noDiscovery: true }, root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 const { AuthProvider } = await vite.ssrLoadModule('/src/auth/AuthProvider.tsx');
 const { AuthContext } = await vite.ssrLoadModule('/src/auth/AuthContext.ts');
@@ -48,9 +48,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 function Probe() { latest = useContext(AuthContext); return null; }
-async function mount(user = alice) {
+const openRegistration = async () => ({ setupRequired: false, registrationEnabled: true });
+async function mount(user = alice, status = openRegistration) {
   authApi.me = async () => user;
-  authApi.status = async () => ({ setupRequired: false, registrationEnabled: true });
+  authApi.status = status;
   const container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -90,6 +91,26 @@ test('only the newest focus validation can select the account identity', async (
   assert.equal(latest.user.id, bob.id, 'An older /me response must not restore the previous account');
 });
 
+test('failure to read signup policy never enables signup or blocks existing accounts from signing in', async () => {
+  await mount(null, async () => { throw new AuthRequestError(503, 'Registration status unavailable'); });
+  assert.equal(latest.phase, 'anonymous');
+  assert.equal(latest.registration, null);
+  authApi.login = async () => ({ user: bob });
+  await act(async () => latest.login({ username: 'bob', password: 'example-only' }));
+  assert.equal(latest.user?.id, bob.id);
+});
+
+test('an expired session waits for current signup policy instead of opening registration', async () => {
+  await mount();
+  const policy = deferred();
+  authApi.status = () => policy.promise;
+  await act(async () => { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)); });
+  assert.equal(latest.phase, 'anonymous');
+  assert.equal(latest.registration, null);
+  await act(async () => { policy.resolve({ setupRequired: false, registrationEnabled: false }); });
+  assert.equal(latest.registration?.registrationEnabled, false);
+});
+
 test('background validation does not race a pending logout', async () => {
   await mount();
   const leave = deferred();
@@ -102,6 +123,7 @@ test('background validation does not race a pending logout', async () => {
   await act(async () => { leave.resolve(); await departing; });
   assert.equal(checksWhileLeaving, 0);
   assert.equal(latest.phase, 'anonymous');
+  assert.equal(latest.registration?.registrationEnabled, true);
 });
 
 test('a new login waits for the old logout cookie response and keeps its identity', async () => {

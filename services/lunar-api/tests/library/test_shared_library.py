@@ -1,5 +1,6 @@
 """Shared documents use public IDs while application workloads remain owner-scoped."""
 
+import asyncio
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -17,6 +18,7 @@ from lunar_api.repositories.library import contract_index
 from lunar_api.repositories.library.contract_index import _search_key
 from lunar_api.runtime.tenancy import user_settings
 from lunar_api.services.library import shared as shared
+from lunar_api.services.library.preindex import LibraryPreindex, retrieval_document
 from lunar_api.services.library.service import LibraryService
 from lunar_api.services.library.shared import SharedLibraryCatalog
 from lunar_api.storage.database import PostgresConnection, PostgresDatabase
@@ -116,6 +118,68 @@ def environment(tmp_path_factory):
     finally:
         catalog.close()
         member_database.close()
+
+
+def test_commit_preindexes_the_same_current_version_as_qa_and_excludes_private_html(environment):
+    env = environment
+
+    async def scenario():
+        calls = asyncio.Queue()
+
+        class Client:
+            async def call(self, operation, payload, *, enforce_request_limit):
+                assert operation == "search.library_preindex" and enforce_request_limit
+                await calls.put(payload)
+                return {"status": "ready"}
+
+        preindex = env.catalog.preindex = LibraryPreindex(env.catalog, Client())
+        view = env.catalog.for_user(env.member, env.member_library)
+        async with preindex.lifespan():
+            raw, _ = env.member_store.save_file("private.html", "text/html", b"<p>Private body</p>")
+            private = env.member_store.create_html_document(raw["id"])
+            env.catalog.record_change(env.member["id"], [f"html:{private['id']}"])
+            item = uploaded(view, env.member)
+            first = await asyncio.wait_for(calls.get(), 10)
+            updated = view.detail(item["id"])["item"]
+            local_id = env.catalog.resolve_identity(item["id"])[1]
+            env.member_store.update_html_document(
+                local_id.split(":")[1],
+                "<p>New published text</p>",
+                expected_version=updated["htmlVersion"],
+            )
+            env.catalog.record_change(env.member["id"], [local_id])
+            latest = await asyncio.wait_for(calls.get(), 10)
+            qa = env.catalog.retrieval_snapshot(f"资料 ID：{item['id']} 的内容")
+            assert first["documents"][0]["itemId"] == item["id"]
+            assert first["documents"][0]["revision"] != latest["documents"][0]["revision"]
+            assert latest["scope"] == latest["libraryScope"] == qa["library_scope"]
+            assert latest["documents"] == [retrieval_document(qa["documents"][0])]
+
+    asyncio.run(scenario())
+
+
+def test_preindex_old_acknowledgement_cannot_remove_a_new_save(environment):
+    env = environment
+    preindex = LibraryPreindex(env.catalog, None)
+    preindex._initialize()
+    owner_id, local_id = env.owner["id"], "html:fixture"
+    preindex._enqueue(owner_id, [local_id, local_id])
+    original = preindex._claim()
+    assert original[:2] == (owner_id, local_id) and preindex._claim() is None
+
+    preindex._enqueue(owner_id, [local_id])
+    preindex._finish(original, None)
+    current = preindex._claim()
+    assert current[:2] == original[:2] and current[2] != original[2]
+    preindex._finish(current, 20 * 60)
+    assert preindex._claim() is None
+
+    restarted = LibraryPreindex(env.catalog, None)
+    restarted._initialize()
+    pending = restarted._claim()
+    assert pending[:2] == current[:2]
+    restarted._finish(pending, None)
+    assert restarted._claim() is None
 
 
 def test_same_file_hash_and_reference_id_keep_each_owners_names_metadata_and_content(environment):

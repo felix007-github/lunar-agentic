@@ -44,6 +44,7 @@ class AuthService:
         *,
         session_hours: int = 24,
         cookie_secure: bool = False,
+        registration_enabled: bool = True,
         clock=None,
         limits=None,
     ):
@@ -52,27 +53,37 @@ class AuthService:
         self.repository = AuthRepository(database)
         self.session_hours = session_hours
         self.cookie_secure = cookie_secure
+        self.registration_enabled = registration_enabled
         self._clock = clock or (lambda: datetime.now(UTC))
         self.limits = limits or AttemptLimits()
         self._dummy_hash = dummy_password_hash()
         self._accounts = UserAccounts(self.repository, self._require_session)
 
     def status(self):
-        return {"setupRequired": self.repository.count() == 0, "registrationEnabled": True}
+        return {
+            "setupRequired": self.repository.count() == 0,
+            "registrationEnabled": self.registration_enabled,
+        }
 
     def ensure_local_admin(self):
         """Seed an empty local development workspace, never reset existing users."""
+        return self.initialize_first_admin("admin", "Abc123", "管理员")
+
+    def initialize_first_admin(self, username, password, display_name=None):
+        """Claim an empty workspace without opening registration or issuing a session."""
         if self.repository.count():
             return None
-        encoded = hash_password("Abc123")
+        username = validate_username(username)
+        display_name = validate_display_name(display_name, username)
+        encoded = hash_password(validate_password(password))
         with self.repository.transaction() as db:
             if self.repository.count(connection=db):
                 return None
             row = self.repository.create_user(
                 db,
                 uuid4().hex,
-                "admin",
-                "管理员",
+                username,
+                display_name,
                 encoded,
                 "admin",
                 self.repository.database.schema_prefix,
@@ -98,6 +109,8 @@ class AuthService:
     def register(
         self, username, password, display_name=None, *, client_key="", previous_token=None
     ):
+        if not self.registration_enabled:
+            raise ServiceError(403, "当前环境已关闭公开注册，请联系管理员开通账号。")
         username = validate_username(username)
         self.limits.consume("register", client_key, username)
         password = validate_password(password)

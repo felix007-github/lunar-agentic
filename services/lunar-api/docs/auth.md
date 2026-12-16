@@ -6,9 +6,9 @@ Auth 是 Lunar API 进程内的公共能力。`services/auth/service.py` 管理�
 
 密码校验和哈希由 [`common/auth/passwords.py`](../src/lunar_api/common/auth/passwords.py) 提供，会话令牌校验与摘要位于 [`common/auth/tokens.py`](../src/lunar_api/common/auth/tokens.py)。
 
-用户可以自行注册。账号为 3—32 位，以英文字母开头，可使用字母、数字和 `._-`，保存时统一小写。注册、管理员创建账号、用户改密和管理员重置时，新密码需为 6—128 个 Unicode 字符，使用 Argon2id 加盐哈希。本地开发可按下节规则初始化默认管理员。
+本地开发支持自行注册。设置 `LUNAR_PUBLIC_ORIGIN` 后，公开注册关闭，账号由管理员开通。账号为 3—32 位，以英文字母开头，可使用字母、数字和 `._-`，保存时统一小写。注册、管理员创建账号、用户改密和管理员重置时，新密码需为 6—128 个 Unicode 字符，使用 Argon2id 加盐哈希。
 
-原工作区归首个账号：启用本地初始化时由默认管理员认领；未启用时由空库首个注册账号原子获得管理员角色，并沿用已迁移数据的原 PostgreSQL 前缀和文件目录。后续账号使用服务端生成的独立业务前缀、文件根和可选 Qdrant collection，私有工作区从空开始，同时可以浏览已有的共享 Data Bank。切换角色不改变数据归属；管理员可管理账号及共享资料，不因此获得他人的聊天、运行记录或私有编辑工作区读取权。
+首位管理员沿用原 PostgreSQL 前缀和文件目录。本地可以使用默认账号或空库的首个注册账号认领原工作区。生产环境沿用已有账号，空账号库通过终端初始化首位管理员，步骤见[单团队内网试点](../../../docs/deployment/INTRANET_PILOT.md#开通账号)。后续账号使用服务端生成的独立业务前缀、文件根和可选 Qdrant collection，私有工作区从空开始，同时可以浏览已有的共享 Data Bank。切换角色不改变数据归属。管理员可管理账号及共享资料，私有聊天、运行记录及编辑工作区仍按账号隔离。
 
 Data Bank 对所有登录用户开放资料读取和下载。重命名和删除资料仅限资料归属用户或当前管理员。服务端从认证注册表映射查询归属，按每次请求的当前身份校验管理权限。PDF 按资料 ID 独立删除。删除 HTML 资料时一并删除对应的文档聊天和编辑锁。账号停用后，其已有共享资料仍可读取。
 
@@ -28,8 +28,8 @@ Data Bank 对所有登录用户开放资料读取和下载。重命名和删除�
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| `GET /api/auth/status` | 无需登录；`setupRequired` 表示尚无用户，`registrationEnabled=true` |
-| `POST /api/auth/register` | 无需登录；注册并登录，仅用户表为空时成为管理员，不能自选角色 |
+| `GET /api/auth/status` | 公开状态查询。`setupRequired` 表示尚无用户，`registrationEnabled` 表示当前是否开放公开注册 |
+| `POST /api/auth/register` | 本地模式公开注册并登录。首位账号成为管理员，后续账号为普通用户。生产模式返回 403 |
 | `POST /api/auth/login` | 无需登录；验证账号密码并建立登录会话 |
 | `GET /api/auth/me` | 获取当前用户公开资料，未登录为 401 |
 | `POST /api/auth/session/renew` | 页面发生用户操作时续期当前会话及 Cookie，使用原令牌，过期或已撤销时返回 401 |

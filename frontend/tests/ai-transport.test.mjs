@@ -10,7 +10,7 @@ const vite = await createServer({
   logLevel: "error",
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL("..", import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
   ssr: { noExternal: ["@mache-hangar/lunar-editor-core"] },
 });
 const {

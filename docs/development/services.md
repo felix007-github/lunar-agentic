@@ -45,7 +45,7 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 
 ## 登录、权限与排查
 
-未登录访问业务页面会进入前端 `/login`。`uv run lunar-dev` 默认在空用户库创建 `admin` / `Abc123` 并沿用现有数据；已有账号时不新增或重置。可用 `--no-local-admin` 关闭初始化；直接启动 API 默认关闭，规则见 [Auth 本地默认管理员](../../services/lunar-api/docs/auth.md#本地默认管理员)。未启用时，空库首个注册账号成为管理员；后续账号私有工作区从空开始，但可浏览和下载共享 Data Bank。归属用户或当前管理员可管理共享资料，原案例、聊天和运行记录仍私有。业务 API、SSE、下载及 Swagger/OpenAPI 均要求登录，`/health` 仍公开；注册状态及注册、登录、退出允许匿名调用，写请求仍要求允许的 `Origin`，CORS 预检不读取业务数据。
+未登录访问业务页面会进入前端 `/login`。`uv run lunar-dev` 默认在空用户库创建 `admin` / `Abc123` 并沿用现有数据；已有账号时不新增或重置。可用 `--no-local-admin` 关闭初始化；直接启动 API 默认关闭，规则见 [Auth 本地默认管理员](../../services/lunar-api/docs/auth.md#本地默认管理员)。本地未启用初始化时，空库首个注册账号成为管理员。后续账号私有工作区从空开始，可以浏览和下载共享 Data Bank。归属用户或当前管理员可管理共享资料，原案例、聊天和运行记录仍私有。业务 API、SSE、下载及 Swagger/OpenAPI 均要求登录。注册状态、登录、退出和开发模式的注册允许匿名调用，写请求仍要求允许的 `Origin`。生产模式关闭公开注册。
 
 公开注册、管理员创建账号和改密要求 6—128 个字符。会话使用 HttpOnly Cookie，`AUTH_SESSION_HOURS` 默认 `24` 小时，用户操作触发闲置期限续期。`AUTH_COOKIE_SECURE=false` 用于本地 HTTP，经 HTTPS 提供页面时应设为 `true`。退出撤销当前会话，为当前账号改密撤销其他会话。管理员重置其他账号的密码、停用账号或变更角色都会撤销目标账号全部会话。重新启用账号需要建立新会话。
 
@@ -62,7 +62,7 @@ Lunar API 的 Swagger 位于 `http://127.0.0.1:8000/docs`，只读健康入口�
 
 HTTP 契约、账号规则和实现边界以 [Auth 说明](../../services/lunar-api/docs/auth.md)为准；前端会话同步见[前端开发说明](frontend.md)。
 
-日常开发使用前端同源 `/api` 代理，并保持浏览器主机名一致，`localhost` 和 `127.0.0.1` 的 Cookie 不互通。当前 Settings 与 HTTP 策略只允许配置端口下的本机 HTTP 来源和 Host；HTTPS 或远程部署还需相应的来源、代理及 Host 设计，不能仅修改 `AUTH_COOKIE_SECURE` 或监听地址。
+日常开发使用前端同源 `/api` 代理，并保持浏览器主机名一致，`localhost` 和 `127.0.0.1` 的 Cookie 不互通。内网部署由同机 TLS 代理提供站点，并在 API 配置 `LUNAR_PUBLIC_ORIGIN` 启用生产 HTTPS 及账号策略。完整步骤见[单团队内网试点](../deployment/INTRANET_PILOT.md)。
 
 ## 配置与数据
 

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import math
+from contextlib import nullcontext
 from urllib.parse import quote
 
 import httpx
@@ -39,8 +40,10 @@ class CachedEmbeddings:
         self.namespace = settings.embedding_namespace
         # Shared across index and search requests, not one semaphore per document.
         self.capacity = asyncio.Semaphore(settings.ai_embedding_concurrency)
+        # A large background document cannot take the slot reserved for question embeddings.
+        self.background_capacity = asyncio.Semaphore(max(1, settings.ai_embedding_concurrency - 1))
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str], *, background=False) -> list[list[float]]:
         if not texts:
             return []
         hashes = [hashlib.sha256(text.encode()).hexdigest() for text in texts]
@@ -53,7 +56,7 @@ class CachedEmbeddings:
         async def worker() -> None:
             for offset in batches:
                 batch = missing[offset : offset + size]
-                vectors = await self._request([text for _, text in batch])
+                vectors = await self._request([text for _, text in batch], background=background)
                 entries = dict(zip((key for key, _ in batch), vectors, strict=True))
                 await asyncio.to_thread(self.storage.put_embeddings, self.namespace, entries)
                 cached.update(entries)
@@ -73,7 +76,7 @@ class CachedEmbeddings:
             raise
         return validate_vectors([cached[key] for key in hashes], len(texts))
 
-    async def _request(self, texts: list[str]) -> list[list[float]]:
+    async def _request(self, texts: list[str], *, background=False) -> list[list[float]]:
         settings = self.settings
         endpoint = str(settings.ai_embedding_endpoint).rstrip("/")
         key = settings.ai_embedding_api_key
@@ -88,9 +91,10 @@ class CachedEmbeddings:
                 "input": texts,
                 "encoding_format": "float",
             }
+        background_slot = self.background_capacity if background else nullcontext()
         for attempt in range(settings.ai_embedding_max_retries + 1):
             try:
-                async with self.capacity:
+                async with background_slot, self.capacity:
                     response = await self.client.post(
                         endpoint,
                         json=payload,

@@ -22,16 +22,22 @@ export function LibraryMaterialPreview({
   onClose,
   editPresence,
   contractCitation,
+  workspaceNotice,
 }: Readonly<{
   detail: LibraryItemContent;
   onClose: () => void;
   editPresence?: ReactNode;
   contractCitation?: ContractCitation;
+  workspaceNotice?: ReactNode;
 }>) {
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const { isResizing, layoutStyle, resizerProps } = useAssistantPanelResize({ layoutRef, editorColumnRef });
   const isPdf = item.fileType === "application/pdf";
+  const pdfCitation = isPdf && contractCitation?.page !== undefined
+    ? { page: contractCitation.page, quote: contractCitation.quote }
+    : undefined;
+  const pdfUrl = libraryApi.pdfPreviewUrl(item.id, pdfCitation?.page);
   const hasHtml = hasReviewableHtml(item);
   const sharedPermissionMessage = item.intakeSource === "manual_upload"
     ? "这份文档由其他用户上传，您暂无修改权限。"
@@ -51,6 +57,7 @@ export function LibraryMaterialPreview({
     layoutStyle={layoutStyle}
     isAssistantResizing={isResizing}
     resizerProps={resizerProps}
+    workspaceNotice={workspaceNotice}
     workspaceHeader={<EditorHeader title={title} canSave={false} saving={false}
       editPresence={editPresence}
       onClose={onClose} onSave={noop}
@@ -59,7 +66,7 @@ export function LibraryMaterialPreview({
           trigger={["hover", "focus"]} getPopupContainer={trigger => trigger.ownerDocument.body}>
           <span className="library-material-review__pdf-action">
             <UiButton aria-label="Open PDF in a new tab" plain size="medium"
-              onPress={() => window.open(libraryApi.pdfPreviewUrl(item.id), "_blank", "noopener,noreferrer")}
+              onPress={() => window.open(pdfUrl, "_blank", "noopener,noreferrer")}
               style={{ width: "32px", height: "32px", padding: 0, justifyContent: "center" }}>
               <WtIcon slot="before" name="file_document_filled" size="20px" aria-hidden="true" />
             </UiButton>
@@ -73,7 +80,14 @@ export function LibraryMaterialPreview({
       chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={assistantMessage} />} />}
     editor={<section ref={editorColumnRef} className="document-page__editor library-material-review" aria-label="资料原文（只读）">
       <div className="library-material-review__content">
-        {isPdf ? null
+        {isPdf ? pdfCitation && <div className="library-material-review__pdf">
+          <section className="library-material-review__pdf-evidence" aria-label="PDF 引用依据">
+            <h2>原文依据 · 第 {pdfCitation.page} 页</h2>
+            <blockquote>{pdfCitation.quote}</blockquote>
+          </section>
+          <iframe className="library-material-review__pdf-frame" src={pdfUrl}
+            title={`PDF 原文，第 ${pdfCitation.page} 页`} referrerPolicy="no-referrer" />
+        </div>
           : !content?.trim() ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该资料暂无正文" />
           : hasHtml ? <CitationPreview html={content} onSelect={noop} contractCitation={contractCitation} />
           : <pre className="library-material-review__text">{content}</pre>}

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
 import { ConfigProvider } from 'antd';
 import { workspaceTheme } from '../assets/styles/workspace-theme';
-import { errorText } from '../services/operations-api';
+import { errorText, LEGAL_API } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
 import { ComposerToolsMenu } from '../components/assistant/ComposerToolsMenu';
 import { SearchMessageCard } from '../components/chat/SearchMessageCard';
@@ -14,11 +14,48 @@ import { messageNavigationEntries } from '../models/message-navigation';
 import { readConversationPreference, writeBookmarks, writeConversationPreference } from '../models/search-preferences';
 import { UiButton } from '../components/common/UiButton';
 import { citationsApi } from '../services/citations-api';
-import { streamChat } from '../services/search-stream.mjs';
+import { committedAssistantMessage, streamChat } from '../services/search-stream.mjs';
 import type { AssistantAiStatus, ChatState, Conversation, Message } from '../types/search';
 
 type FilePreview = { id: string; open: boolean };
-type ChatCompletion = { conversation: Conversation } | { conversationId: string; requestId: string };
+type ChatCompletion = { conversation: Conversation } | {
+  conversationId: string; requestId: string; assistantMessage?: Message;
+};
+type CreationTiming = { startedAt: number; returnedAt: number };
+type AnswerTiming = {
+  requestId: string;
+  submittedAt: number;
+  requestAt?: number;
+  doneAt?: number;
+  creation?: CreationTiming;
+};
+
+function browserTime() { return performance.now(); }
+
+function writeCreationTiming(node: HTMLParagraphElement, timing: CreationTiming) {
+  const { dataset } = node;
+  dataset.answerCreateAwaitMs = String(Math.round(timing.returnedAt - timing.startedAt));
+  const url = new URL(LEGAL_API + '/conversations', document.baseURI);
+  if (url.origin !== window.location.origin) return;
+  const entries = performance.getEntriesByName(url.href, 'resource') as PerformanceResourceTiming[];
+  const resource = entries.filter(entry =>
+    entry.initiatorType === 'fetch' && entry.fetchStart >= timing.startedAt - 1 &&
+    entry.responseEnd <= timing.returnedAt + 1 && entry.requestStart > 0 &&
+    entry.fetchStart <= entry.requestStart && entry.requestStart <= entry.responseStart &&
+    entry.responseStart <= entry.responseEnd,
+  ).at(-1);
+  if (!resource) return;
+  const { fetchStart, requestStart, responseStart, responseEnd } = resource;
+  dataset.answerCreateNetworkQueueMs = String(Math.round(requestStart - fetchStart));
+  dataset.answerCreateDnsMs = String(Math.round(resource.domainLookupEnd - resource.domainLookupStart));
+  dataset.answerCreateConnectMs = String(Math.round(resource.connectEnd - resource.connectStart));
+  dataset.answerCreateTtfbMs = String(Math.round(responseStart - requestStart));
+  dataset.answerCreateFetchMs = String(Math.round(responseEnd - fetchStart));
+  dataset.answerCreateFetchEpochMs = String(Math.round(performance.timeOrigin + fetchStart));
+  dataset.answerCreateRequestEpochMs = String(Math.round(performance.timeOrigin + requestStart));
+  dataset.answerCreateResponseEpochMs = String(Math.round(performance.timeOrigin + responseStart));
+  dataset.answerCreateEndEpochMs = String(Math.round(performance.timeOrigin + responseEnd));
+}
 
 const aiStatusText = {
   checking: '正在探测助手服务…',
@@ -58,6 +95,8 @@ export function AssistantPage() {
   }, []);
   const busyRef = useRef(true);
   const lifetime = useRef<AbortController | undefined>(undefined);
+  const answerTiming = useRef<AnswerTiming | undefined>(undefined);
+  const statusNode = useRef<HTMLParagraphElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -141,6 +180,34 @@ export function AssistantPage() {
     else if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [conversation]);
 
+  useLayoutEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const timing = answerTiming.current;
+    const node = statusNode.current;
+    if (!timing || !node || !conversation?.messages.some(message =>
+      message.role === 'assistant' && message.requestId === timing.requestId && message.status === 'complete',
+    )) return;
+
+    const displayedAt = browserTime();
+    node.dataset.answerDisplayMs = String(Math.round(displayedAt - timing.submittedAt));
+    node.dataset.answerStartEpochMs = String(Math.round(performance.timeOrigin + timing.submittedAt));
+    node.dataset.answerDisplayEpochMs = String(Math.round(performance.timeOrigin + displayedAt));
+    if (timing.creation) writeCreationTiming(node, timing.creation);
+    if (timing.requestAt !== undefined) {
+      node.dataset.answerRequestMs = String(Math.round(timing.requestAt - timing.submittedAt));
+      if (timing.doneAt !== undefined) {
+        node.dataset.answerStreamMs = String(Math.round(timing.doneAt - timing.requestAt));
+        node.dataset.answerDoneEpochMs = String(Math.round(performance.timeOrigin + timing.doneAt));
+      }
+      const url = new URL(searchApi.chatEndpoint, document.baseURI).href;
+      const resource = performance.getEntriesByName(url, 'resource').at(-1) as PerformanceResourceTiming | undefined;
+      if (resource && resource.fetchStart >= timing.requestAt && resource.requestStart >= resource.fetchStart) {
+        node.dataset.answerNetworkQueueMs = String(Math.round(resource.requestStart - resource.fetchStart));
+      }
+    }
+    answerTiming.current = undefined;
+  }, [conversation]);
+
   useEffect(() => {
     const messages = scroll.current?.querySelector('#messages');
     if (!messages) return;
@@ -192,13 +259,18 @@ export function AssistantPage() {
     let acknowledged = false;
     follow.current = true;
     setConversation({ ...chat, messages });
+    const timing = import.meta.env.DEV ? answerTiming.current : undefined;
+    if (timing) answerTiming.current = { ...timing, requestAt: browserTime() };
     try {
       const completion = await streamChat(searchApi.chatEndpoint, payload, (kind: string, value: { text: string }) => {
         if (signal?.aborted) return;
         if (kind === 'stage') { setStatus(value.text); pending.stage = value.text; }
         if (kind === 'delta') { pending.content += value.text; pending.status = 'streaming'; }
         setConversation(current => current?.id === chat.id ? { ...current, messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId ? { ...pending } : message) } : current);
-      }, signal) as ChatCompletion;
+      }, signal, timing && (() => {
+        const current = answerTiming.current;
+        if (current?.requestId === requestId) answerTiming.current = { ...current, doneAt: browserTime() };
+      })) as ChatCompletion;
       if (signal?.aborted) return;
       let saved: Conversation;
       if ('conversation' in completion) {
@@ -206,7 +278,10 @@ export function AssistantPage() {
       } else {
         if (completion.conversationId !== chat.id || completion.requestId !== requestId) throw new Error('回复确认与当前请求不匹配。');
         acknowledged = true;
-        saved = await searchApi.forRequest(requestId, signal);
+        const answer = committedAssistantMessage(completion, requestId);
+        saved = answer
+          ? { ...chat, messages: [...messages.slice(0, -1), answer] }
+          : await searchApi.forRequest(requestId, signal);
       }
       if (signal?.aborted) return;
       if (!applyHistory(saved)) throw new Error('无法确认本轮回复，请刷新会话查看。');
@@ -231,6 +306,7 @@ export function AssistantPage() {
     }
   }
   async function send(choice?: { message: Message; index: number }) {
+    const submittedAt = import.meta.env.DEV ? browserTime() : 0;
     const clarificationRequestId = choice?.message.requestId;
     const clarification = choice?.message.materialClarification ?? choice?.message.attachmentClarification;
     if (choice && (!clarificationRequestId || choice.message !== conversation?.messages.at(-1) ||
@@ -239,9 +315,26 @@ export function AssistantPage() {
     if (busyRef.current || !text || !canSend) return;
     await action(async () => {
       const requestId = crypto.randomUUID();
+      if (import.meta.env.DEV) {
+        answerTiming.current = { requestId, submittedAt };
+        const attributes = statusNode.current?.dataset;
+        if (attributes) {
+          for (const key of Object.keys(attributes)) {
+            if (key.startsWith('answer')) delete attributes[key];
+          }
+        }
+      }
       setStatus('正在理解问题并整理回复…');
       let chat = conversation;
-      if (!currentId) { chat = await searchApi.createConversation(lifetime.current?.signal); remember(chat.id); }
+      if (!currentId) {
+        const startedAt = import.meta.env.DEV ? browserTime() : undefined;
+        chat = await searchApi.createConversation(lifetime.current?.signal);
+        const timing = answerTiming.current;
+        if (startedAt !== undefined && timing?.requestId === requestId) {
+          timing.creation = { startedAt, returnedAt: browserTime() };
+        }
+        remember(chat.id);
+      }
       if (lifetime.current?.signal.aborted || !chat) return;
       if (!choice) setInput('');
       await streamReply(chat, requestId, {
@@ -355,7 +448,7 @@ export function AssistantPage() {
       </div>
       <div className="composer-wrap">
         <div className="composer-status">
-          <p id="status" role="status" aria-live="polite">{status}</p>
+          <p id="status" ref={statusNode} role="status" aria-live="polite">{status}</p>
           <nav className="composer-navigation mobile-only" aria-label="会话操作">
             <UiButton plain id="history-toggle" aria-label="打开会话列表" aria-expanded={sidebar} aria-controls="conversations" onPress={() => setSidebar(!sidebar)}>会话</UiButton>
             <UiButton plain id="new-chat-mobile" disabled={busy} onPress={newChat}>新建</UiButton>

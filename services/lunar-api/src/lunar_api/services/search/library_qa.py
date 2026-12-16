@@ -1,8 +1,11 @@
 """Authorize a shared Data Bank snapshot and verify every returned source against it."""
 
 import math
+import re
 
+from lunar_ai.common.search.citations import rag_quote_id
 from lunar_ai.common.search.errors import ServiceError as EngineError
+from lunar_ai.common.search.payment import is_focused_spoken_payment
 from lunar_ai.errors import AIServiceError
 from lunar_ai.services.search.library_answers import answer_library_question as engine_answer
 from lunar_ai.services.search.library_retrieval import DataBankRetrieval, check_snapshot_capacity
@@ -10,14 +13,34 @@ from lunar_ai.services.search.source_location import locate_sources
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.library.preindex import retrieval_document
+
+_ORIGINAL_TEXT = re.compile(
+    r"原文|正文|原句|逐字|\b(?:verbatim|direct quot(?:e|es|ation|ations))\b|"
+    r"\b(?:original|exact) (?:wording|text|sentence|sentences|passage|passages)\b",
+    re.IGNORECASE,
+)
+
+
+class _InvalidEvidence(ServiceError):
+    pass
 
 
 def _invalid():
-    return ServiceError(502, "资料库检索返回的原文依据无效，请重试。")
+    return _InvalidEvidence(502, "资料库检索返回的原文依据无效，请重试。")
+
+
+def _model_call_count(result):
+    calls = result.get("_modelCalls", 0)
+    return calls if type(calls) is int and calls >= 0 else 0
 
 
 def _validate_hits(retrieval, documents):
-    if not isinstance(retrieval, dict) or retrieval.get("mode") not in ("lexical", "hybrid"):
+    if not isinstance(retrieval, dict) or retrieval.get("mode") not in (
+        "lexical",
+        "hybrid",
+        "pageindex",
+    ):
         raise _invalid()
     hits = retrieval.get("hits")
     if not isinstance(hits, list) or len(hits) > 100:
@@ -89,13 +112,18 @@ def _sources(result, chunks, documents):
         }
         return []
     by_document = {document["itemId"]: document for document in documents}
-    located, seen = [], set()
+    located, seen_ids, seen_chunks, seen_quotes = [], set(), set(), set()
     for source in sources:
         if not isinstance(source, dict) or not isinstance(source.get("id"), str):
             raise _invalid()
         identifier = source["id"]
-        hit = chunks.get(identifier.removeprefix("rag:")) if identifier.startswith("rag:") else None
-        if hit is None or identifier in seen:
+        if not identifier.startswith("rag:") or identifier in seen_ids:
+            raise _invalid()
+        chunk_id = identifier.removeprefix("rag:")
+        if chunk_id not in chunks:
+            chunk_id = chunk_id.rpartition(":")[0]
+        hit = chunks.get(chunk_id)
+        if hit is None:
             raise _invalid()
         document = by_document[hit["itemId"]]
         quote = source.get("text")
@@ -107,6 +135,8 @@ def _sources(result, chunks, documents):
             or len("".join(quote.split())) < 6
             or quote not in hit["text"]
             or source.get("locationQuote", quote) != quote
+            or (chunk_id, quote) in seen_quotes
+            or identifier != rag_quote_id(chunk_id, quote, first=chunk_id not in seen_chunks)
         ):
             raise _invalid()
         block_id = hit["blockIds"][0]
@@ -133,34 +163,89 @@ def _sources(result, chunks, documents):
         if len(resolved) != 1 or not isinstance(resolved[0].get("location"), dict):
             raise _invalid()
         located.extend(resolved)
-        seen.add(identifier)
+        seen_ids.add(identifier)
+        seen_chunks.add(chunk_id)
+        seen_quotes.add((chunk_id, quote))
     for point in summary["points"]:
         if (
             not isinstance(point, dict)
             or not isinstance(point.get("text"), str)
             or not isinstance(point.get("citationIds"), list)
             or not point["citationIds"]
-            or any(identifier not in seen for identifier in point["citationIds"])
+            or any(identifier not in seen_ids for identifier in point["citationIds"])
         ):
             raise _invalid()
     return located
 
 
-async def answer_library_question(snapshot, validate, question, complete, *, remote=None, search_terms=()):
+async def answer_library_question(
+    snapshot, validate, question, complete, *, remote=None, search_terms=()
+):
     """Keep authorization and publication checks outside the AI execution service."""
     options = {"search_terms": search_terms} if search_terms else {}
     authorized = await run_blocking(snapshot, question, **options)
     documents = authorized["documents"]
-    retrieval_terms = dict.fromkeys((*search_terms, *authorized.get("recovery_terms", ())))
+    body_only = bool(_ORIGINAL_TEXT.search(question))
+    # Keep the full authorized blocks for citation occurrence and adjacent text.
+    # Retrieval receives only the eligible text within the same candidate set.
+    retrieval_documents = [
+        retrieval_document(document, body_only=body_only) for document in documents
+    ]
+    selected_terms = authorized.get("query_terms", search_terms)
+    retrieval_terms = dict.fromkeys((*selected_terms, *authorized.get("recovery_terms", ())))
     payload = {
         "scope": authorized["scope"],
-        "documents": documents,
+        "documents": retrieval_documents,
         "query": "\n".join((question, *retrieval_terms)),
         "limit": 12,
     }
+    library_scope = authorized.get("library_scope")
+    if library_scope is not None:
+        payload["libraryScope"] = library_scope
+    lexical_evidence_terms = authorized.get("lexical_evidence_terms", [])
+    if lexical_evidence_terms:
+        payload["lexicalEvidenceTerms"] = lexical_evidence_terms
+    payment_section_recovery = is_focused_spoken_payment(question)
+    if payment_section_recovery:
+        payload["paymentSectionRecovery"] = True
+
+    model_calls = 0
+
+    async def checked_answer(retrieval):
+        nonlocal model_calls
+        chunks = _validate_hits(retrieval, retrieval_documents)
+        model_calls += _model_call_count(retrieval)
+        await run_blocking(validate, documents)
+        can_fallback = remote is not None and retrieval["mode"] == "pageindex"
+        try:
+            result = (
+                await remote(
+                    "search.library_answer", {"question": question, "retrieval": retrieval}
+                )
+                if remote is not None
+                else await engine_answer(question, retrieval, complete)
+            )
+        except AIServiceError as error:
+            if not can_fallback or error.status != 502 or error.code != "invalid-library-answer":
+                raise
+            # This error is raised only after a model call failed answer validation.
+            model_calls += 1
+            return None, []
+        if not isinstance(result, dict):
+            raise _invalid()
+        model_calls += _model_call_count(result)
+        try:
+            return result, _sources(result, chunks, documents)
+        except _InvalidEvidence:
+            if not can_fallback:
+                raise
+            return None, []
+
+    fallback_reason = None
     try:
         check_snapshot_capacity(
-            len(documents), (len(block["text"]) for doc in documents for block in doc["blocks"])
+            len(retrieval_documents),
+            (len(block["text"]) for doc in retrieval_documents for block in doc["blocks"]),
         )
         await run_blocking(validate, documents)
         if remote is not None:
@@ -169,27 +254,31 @@ async def answer_library_question(snapshot, validate, question, complete, *, rem
             # Only explicit test/in-process providers use this path. Production
             # requests always execute through the bound, authenticated AI RPC.
             retrieval = await DataBankRetrieval().retrieve(
-                payload["scope"], documents, payload["query"], limit=payload["limit"]
+                payload["scope"],
+                retrieval_documents,
+                payload["query"],
+                limit=payload["limit"],
+                payment_section_recovery=payment_section_recovery,
+                library_scope=library_scope,
+                lexical_evidence_terms=lexical_evidence_terms,
             )
-        chunks = _validate_hits(retrieval, documents)
-        await run_blocking(validate, documents)
-        result = (
-            await remote("search.library_answer", {"question": question, "retrieval": retrieval})
-            if remote is not None
-            else await engine_answer(question, retrieval, complete)
-        )
+        result, sources = await checked_answer(retrieval)
+        if remote is not None and retrieval["mode"] == "pageindex" and not sources:
+            # Revalidate before reusing the same authorized candidates on the mixed path.
+            await run_blocking(validate, documents)
+            retrieval = await remote("search.library_retrieve", {**payload, "strategy": "hybrid"})
+            if isinstance(retrieval, dict) and retrieval.get("mode") == "pageindex":
+                raise _invalid()
+            result, sources = await checked_answer(retrieval)
+            fallback_reason = "pageindex_no_verified_answer"
     except (EngineError, AIServiceError) as error:
         raise ServiceError(error.status, error.message) from error
-    if not isinstance(result, dict):
-        raise _invalid()
-    sources = _sources(result, chunks, documents)
     # A rename, type change, save or delete during either AI call invalidates
     # the turn rather than publishing a citation for a different current body.
     await run_blocking(validate, documents)
     if authorized.get("prefiltered"):
         result["summary"]["limitations"] += (
-            " 本轮根据问题筛选了资料，结果仅覆盖入选资料。"
-            "可指定资料 ID 或完整名称继续查找。"
+            " 本轮根据问题筛选了资料，结果仅覆盖入选资料。可指定资料 ID 或完整名称继续查找。"
         )
     unreadable = authorized.get("unreadable", [])
     if unreadable:
@@ -197,12 +286,16 @@ async def answer_library_question(snapshot, validate, question, complete, *, rem
             f" 另有 {len(unreadable)} 份资料暂无可读取正文，未纳入全文检索；"
             "可打开原件或补充带文字的 HTML。"
         )
+    retrieval_metadata = {
+        key: retrieval[key]
+        for key in ("mode", "indexId", "namespace", "documentCount", "chunkCount", "fallbackReason")
+        if key in retrieval
+    }
+    if fallback_reason is not None:
+        retrieval_metadata["fallbackReason"] = fallback_reason
     return {
         **result,
+        "_modelCalls": model_calls,
         "sources": sources,
-        "retrieval": {
-            key: retrieval[key]
-            for key in ("mode", "indexId", "namespace", "documentCount", "chunkCount")
-            if key in retrieval
-        },
+        "retrieval": retrieval_metadata,
     }

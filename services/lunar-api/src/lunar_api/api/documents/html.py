@@ -36,11 +36,11 @@ from lunar_api.schemas.documents.html import (
 router = APIRouter(tags=["html-documents"])
 
 
-def _invalidate_library(request: Request) -> None:
+def _record_library_change(request: Request, document_id: str) -> None:
     catalog = getattr(request.app.state, "shared_library", None)
     actor = getattr(request.state, "user", None)
     if catalog is not None and actor is not None:
-        catalog.invalidate(actor["id"])
+        catalog.record_change(actor["id"], [f"html:{document_id}"])
 
 
 @router.get("", response_model=HtmlDocumentList)
@@ -69,7 +69,7 @@ def create_html_document(
         raise HTTPException(status_code=404, detail=f"Unknown file: {exc.args[0]}") from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    _invalidate_library(request)
+    _record_library_change(request, row["id"])
     return HtmlDocument(
         review_case_id=row["id"],
         html_file_id=row["html_file_id"],
@@ -123,7 +123,7 @@ def update_html_document(
         ) from None
     except InvalidHtml as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    _invalidate_library(request)
+    _record_library_change(request, html_document_id)
     return HtmlDocumentSnapshot(**_list_item(row).model_dump(), html=row["html"])
 
 
@@ -218,7 +218,7 @@ def delete_html_document(
         raise HTTPException(
             status_code=404, detail=f"Unknown HTML document: {html_document_id}"
         ) from None
-    _invalidate_library(request)
+    _record_library_change(request, html_document_id)
     return Response(status_code=204)
 
 

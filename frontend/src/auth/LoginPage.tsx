@@ -10,16 +10,23 @@ import { useAuth } from "./useAuth";
 export function LoginPage() {
   const auth = useAuth();
   const [query] = useSearchParams();
-  const registering = query.get("mode") === "register";
-  const prefillLocalLogin = import.meta.env.DEV && !registering;
+  const wantsRegistration = query.get("mode") === "register";
+  const registrationEnabled = auth.registration?.registrationEnabled;
+  const registering = registrationEnabled === true && wantsRegistration;
+  const { hostname, origin, protocol } = window.location;
+  const prefillLocalLogin = import.meta.env.DEV && !wantsRegistration && protocol === "http:"
+    && (hostname === "127.0.0.1" || hostname === "localhost");
   const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const canSubmit = auth.phase === "anonymous" && !busy;
-  const next = safeReturnPath(query.get("next"), window.location.origin);
+  const next = safeReturnPath(query.get("next"), origin);
   const modeQuery = new URLSearchParams({ next, ...(registering ? {} : { mode: "register" }) });
 
   if (auth.phase === "authenticated" && auth.user) return <Navigate to={next} replace />;
+  if (wantsRegistration && registrationEnabled === false) {
+    return <Navigate to={"/login?" + new URLSearchParams({ next })} replace />;
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,7 +82,8 @@ export function LoginPage() {
           <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
           <AuthStatus />
         </form>
-        <p className="auth-switch">{registering ? "已有账号？" : "还没有账号？"}<Link id="auth-switch-mode" to={"/login?" + modeQuery} onClick={() => setError("")}>{registering ? "返回登录" : "创建账号"}</Link></p>
+        {registrationEnabled === true && <p className="auth-switch">{registering ? "已有账号？" : "还没有账号？"}<Link id="auth-switch-mode" to={"/login?" + modeQuery} onClick={() => setError("")}>{registering ? "返回登录" : "创建账号"}</Link></p>}
+        {registrationEnabled === false && <p className="auth-switch">账号由管理员开通，请使用已分配的账号登录。</p>}
         <p className="auth-privacy">对话和会话附件按账号隔离。</p>
       </section>
       <span className="auth-page-caption" aria-hidden="true">A space for focused work.</span>

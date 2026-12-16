@@ -121,6 +121,13 @@ class Provider:
         except AIServiceError as error:
             if library_retrieval and error.status == 413:
                 raise ServiceError(413, LIBRARY_CAPACITY_MESSAGE) from None
+            if (
+                operation == "search.library_answer"
+                and error.status == 502
+                and error.code == "invalid-library-answer"
+            ):
+                # The caller can retry a PageIndex answer that lacked valid original evidence.
+                raise
             raise failure(error) from None
 
     async def complete(self, messages):

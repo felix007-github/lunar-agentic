@@ -7,6 +7,7 @@ import { DocumentLayout } from "@/layouts/DocumentLayout";
 import { HumanLoopLayout } from "@/layouts/HumanLoopLayout";
 
 const DocumentLibraryPage = lazy(() => import("@/pages/DocumentLibraryPage"));
+const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
 const UserManagementPage = lazy(() => import("@/auth/UserManagementPage"));
 const DocumentWorkspacePage = lazy(() => import("@/pages/DocumentWorkspacePage"));
 const AssistantLayout = lazy(() => import("@/layouts/AssistantLayout"));
@@ -34,7 +35,11 @@ const router = createBrowserRouter([
       {
         element: <RequireAuth fallback={null} />,
         children: [
-          { index: true, element: <Navigate to="/files-center" replace /> },
+          {
+            index: true,
+            element: <DocumentLayout><DashboardPage /></DocumentLayout>,
+            handle: { title: "Dashboard" },
+          },
           {
             path: "files-center",
             element: <DocumentLayout><DocumentLibraryPage /></DocumentLayout>,

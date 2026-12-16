@@ -69,7 +69,7 @@ python -m unittest discover -s scripts/tests -v
 
 ## Data Bank 问答评测
 
-Data Bank 检索回归使用 `uv run --locked scripts/evaluate_rag.py`，参数见 `--help`。默认只读取仓库内的合成评测资料，调用实际检索代码做离线排序和来源定位检查；失败返回非零退出码，pre-commit 会运行同一入口。真实 Embedding 与模型测评需显式选择 live 模式，离线替身结果不代表实际语义问答质量。指标与运行边界见 [Data Bank RAG](../docs/DATA_BANK_RAG.md) 和[评测说明](../evals/data-bank/README.md)。
+Data Bank 检索回归使用 `uv run --locked scripts/evaluate_rag.py`。离线默认验证混合检索，pre-commit 使用同一入口。使用 `--retrieval-mode lexical`、`--retrieval-mode hybrid` 或 `--retrieval-mode pageindex` 单独验收，评测发生回退时返回非零退出码。真实 Embedding 与模型测评需显式选择 live 模式。指标与运行边界见 [Data Bank RAG](../docs/DATA_BANK_RAG.md) 和[评测说明](../evals/data-bank/README.md)。
 
 ## 清理依赖与缓存
 

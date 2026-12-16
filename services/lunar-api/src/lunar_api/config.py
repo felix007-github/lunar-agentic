@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from lunar_ai.config import public_model_config, public_service_config
 from lunar_ai.integrations.models.config import load_config
@@ -31,6 +33,32 @@ def repository_root() -> Path | None:
 def resolve_path(value: str | Path, base: Path) -> Path:
     path = Path(value).expanduser()
     return (path if path.is_absolute() else base / path).resolve()
+
+
+def _public_https_origin(value: str) -> str | None:
+    value = value.strip()
+    if not value:
+        return None
+    error = "LUNAR_PUBLIC_ORIGIN must be one HTTPS origin with a domain and optional port."
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError as exc:
+        raise ValueError(error) from exc
+    domain = url.hostname or ""
+    authority = domain if port is None else f"{domain}:{port}"
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if (
+        url.scheme != "https"
+        or url.netloc.lower() != authority
+        or len(domain) > 253
+        or not re.fullmatch(rf"{label}(?:\.{label})*", domain)
+        or url.path not in ("", "/")
+        or port == 0
+        or any(char.isspace() or char in "?#" for char in value)
+    ):
+        raise ValueError(error)
+    return f"https://{domain}" if port in (None, 443) else f"https://{authority}"
 
 
 class Settings:
@@ -61,7 +89,11 @@ class Settings:
         self.auth_session_hours = int(values.get("AUTH_SESSION_HOURS", 24))
         if not 1 <= self.auth_session_hours <= 168:
             raise ValueError("AUTH_SESSION_HOURS must be between 1 and 168.")
-        cookie_secure = values.get("AUTH_COOKIE_SECURE", "false").lower()
+        self.public_origin = _public_https_origin(values.get("LUNAR_PUBLIC_ORIGIN", ""))
+        self.auth_registration_enabled = self.public_origin is None
+        cookie_secure = values.get(
+            "AUTH_COOKIE_SECURE", "true" if self.public_origin else "false"
+        ).lower()
         if cookie_secure not in ("true", "false"):
             raise ValueError("AUTH_COOKIE_SECURE must be true or false.")
         self.auth_cookie_secure = cookie_secure == "true"
@@ -69,6 +101,10 @@ class Settings:
         if local_admin not in ("true", "false"):
             raise ValueError("AUTH_LOCAL_ADMIN must be true or false.")
         self.auth_local_admin = local_admin == "true"
+        if self.public_origin and (not self.auth_cookie_secure or self.auth_local_admin):
+            raise ValueError(
+                "LUNAR_PUBLIC_ORIGIN requires AUTH_COOKIE_SECURE=true and AUTH_LOCAL_ADMIN=false."
+            )
         if self.database_url and not self.database_url.startswith(("postgresql://", "postgres://")):
             raise ValueError("DATABASE_URL must use PostgreSQL.")
         self.host = host or values.get("HOST", "127.0.0.1")
@@ -83,11 +119,15 @@ class Settings:
         if self.host != "127.0.0.1" or not all(
             1 <= number <= 65535 for number in (self.port, self.frontend_port)
         ):
-            raise ValueError("The local platform requires 127.0.0.1 and valid API/frontend ports.")
-        self.origins = [
-            f"http://127.0.0.1:{self.frontend_port}",
-            f"http://localhost:{self.frontend_port}",
-        ]
+            raise ValueError("Lunar API requires 127.0.0.1 and valid API/frontend ports.")
+        self.origins = (
+            [self.public_origin]
+            if self.public_origin
+            else [
+                f"http://127.0.0.1:{self.frontend_port}",
+                f"http://localhost:{self.frontend_port}",
+            ]
+        )
         self.data_bank_company_name = values.get("DATA_BANK_COMPANY_NAME", "lunar科技公司").strip()
         self.data_bank_company_aliases = CompanyAliases.from_json(
             values.get("DATA_BANK_COMPANY_ALIASES", "{}")

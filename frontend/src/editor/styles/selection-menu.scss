@@ -75,3 +75,8 @@
     outline: 2px solid var(--document-accent, #1e4db7);
   }
 }
+
+.lunar-editor__document .rich-editor__selection-link-target[data-search-citation-highlight] {
+  animation: none;
+  background-color: rgb(255 214 10 / 45%);
+}

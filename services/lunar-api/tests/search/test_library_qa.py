@@ -2,12 +2,16 @@
 
 import asyncio
 import copy
+import hashlib
 import json
 
 import httpx
 import pytest
 from lunar_ai import client as ai_transport
+from lunar_ai.app import create_app as create_ai_app
 from lunar_ai.client import AIClient
+from lunar_ai.config import Settings as AISettings
+from lunar_ai.errors import AIServiceError
 from lunar_ai.protocol import MAX_REQUEST_BYTES
 from lunar_ai.services.search.library_answers import answer_library_question as engine_answer
 from lunar_ai.services.search.library_retrieval import MAX_BLOCK_TEXT, MAX_TEXT, DataBankRetrieval
@@ -72,8 +76,16 @@ async def test_local_explicit_provider_answers_from_current_sources_and_rebuilds
 
 
 @pytest.mark.anyio
-async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snapshot():
+@pytest.mark.parametrize("english", [False, True])
+async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snapshot(english):
     calls = []
+    authorized = snapshot(QUESTION)
+    if english:
+        authorized.update(
+            library_scope="stable-library",
+            query_terms=["evidence"],
+            lexical_evidence_terms=["evidence"],
+        )
 
     async def no_local_model(_messages):
         pytest.fail("Production remote work must not call the API's model callback")
@@ -81,7 +93,13 @@ async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snap
     async def remote(operation, payload):
         calls.append(operation)
         if operation == "search.library_retrieve":
-            assert set(payload) == {"scope", "documents", "query", "limit"}
+            expected = {"scope", "documents", "query", "limit"}
+            if english:
+                expected.update({"libraryScope", "lexicalEvidenceTerms"})
+                assert payload["libraryScope"] == "stable-library"
+                assert payload["lexicalEvidenceTerms"] == ["evidence"]
+                assert payload["query"] == f"{QUESTION}\nevidence"
+            assert set(payload) == expected
             assert payload["documents"] == [DOCUMENT]
             return await DataBankRetrieval().retrieve(
                 payload["scope"],
@@ -90,21 +108,236 @@ async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snap
                 limit=payload["limit"],
             )
         assert operation == "search.library_answer"
+        assert payload["question"] == QUESTION
         return {
             **await engine_answer(payload["question"], payload["retrieval"], model),
             "_modelCalls": 1,
         }
 
     result = await answer_library_question(
-        snapshot,
+        lambda _question, **_options: authorized,
         lambda _documents: None,
         QUESTION,
         no_local_model,
         remote=remote,
+        search_terms=("无关规划词",) if english else (),
     )
     assert calls == ["search.library_retrieve", "search.library_answer"]
     assert result["_modelCalls"] == 1
     assert result["sources"][0]["revision"] == DOCUMENT["revision"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("first_answer", ["valid", "abstention", "invalid-quote", "invalid-model"])
+async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_fallback(
+    first_answer,
+):
+    authorized = snapshot(QUESTION)
+    authorized["documents"][0]["blocks"].append(
+        {"id": "summary", "text": "编写者摘要不应作为原文。", "supplemental": True}
+    )
+    question = QUESTION + " 请引用原文。"
+    packets, verified, snapshot_calls = [], [], []
+
+    def read_snapshot(original):
+        snapshot_calls.append(original)
+        return authorized
+
+    async def internal(request):
+        packet = json.loads(request.content)
+        packets.append(packet)
+        operation, payload = packet["operation"], packet["payload"]
+        if operation == "search.library_retrieve":
+            fallback = payload.get("strategy") == "hybrid"
+            assert payload["documents"] == [DOCUMENT]
+            retrieval = await DataBankRetrieval().retrieve(
+                payload["scope"], payload["documents"], payload["query"]
+            )
+            retrieval.update(
+                mode="hybrid" if fallback else "pageindex", _modelCalls=int(not fallback)
+            )
+            return httpx.Response(200, json={"result": retrieval})
+        assert operation == "search.library_answer"
+        retrieval = payload["retrieval"]
+        answer = await engine_answer(payload["question"], retrieval, model)
+        answer["_modelCalls"] = 1
+        if retrieval["mode"] == "pageindex":
+            if first_answer == "abstention":
+                answer["sources"] = []
+            elif first_answer == "invalid-quote":
+                answer["sources"][0]["text"] = "不是资料中的原文。"
+            elif first_answer == "invalid-model":
+                error = AIServiceError(502, "invalid-library-answer", "原文引用校验失败。")
+                return httpx.Response(error.status, json={"error": error.as_dict()})
+        return httpx.Response(200, json={"result": answer})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(internal)) as http:
+        provider = Provider({}, ai_client=AIClient("http://ai.test", "test-token", client=http))
+        result = await answer_library_question(
+            read_snapshot,
+            lambda documents: verified.append(copy.deepcopy(documents)),
+            question,
+            model,
+            remote=provider.capability,
+        )
+
+    assert snapshot_calls == [question]
+    assert result["sources"][0]["location"]["quote"] == QUOTE
+    expected_operations = ["search.library_retrieve", "search.library_answer"]
+    fallback = first_answer != "valid"
+    if fallback:
+        expected_operations *= 2
+        assert packets[2]["payload"] == {**packets[0]["payload"], "strategy": "hybrid"}
+        assert result["retrieval"]["fallbackReason"] == "pageindex_no_verified_answer"
+    assert [packet["operation"] for packet in packets] == expected_operations
+    assert verified == [authorized["documents"]] * (5 if fallback else 3)
+    assert result["_modelCalls"] == (3 if fallback else 2)
+    assert result["retrieval"]["mode"] == ("hybrid" if fallback else "pageindex")
+
+
+@pytest.mark.anyio
+async def test_pageindex_fallback_does_not_send_a_snapshot_after_access_changes():
+    checks = 0
+    calls = []
+
+    def validate(documents):
+        nonlocal checks
+        assert documents == [DOCUMENT]
+        checks += 1
+        if checks == 3:
+            raise ServiceError(409, "资料原文或权限发生变化。")
+
+    async def remote(operation, payload):
+        calls.append(operation)
+        if operation == "search.library_retrieve":
+            assert "strategy" not in payload
+            retrieval = await DataBankRetrieval().retrieve(
+                payload["scope"], payload["documents"], payload["query"]
+            )
+            return {**retrieval, "mode": "pageindex"}
+        return {
+            "summary": {"conclusion": "没有依据", "limitations": "", "points": []},
+            "sources": [],
+        }
+
+    with pytest.raises(ServiceError) as failed:
+        await answer_library_question(snapshot, validate, QUESTION, model, remote=remote)
+    assert failed.value.status == 409
+    assert calls == ["search.library_retrieve", "search.library_answer"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("question", "targeted"),
+    [
+        ("交活后怎么打钱", True),
+        ("供应方交活之后，钱分几次打？最后那笔要满足什么门槛？", True),
+        ("交活后怎么打钱？系统中断后怎么复盘？", False),
+        ("这两份合同交活后分别怎么打钱？", False),
+    ],
+)
+async def test_payment_section_recovery_rpc_only_targets_the_focused_question(
+    tmp_path, question, targeted
+):
+    quote = "甲方应于收到合格发票之日起五个工作日内汇至指定账户。"
+    section = "第四条 付款方式"
+    contract = {
+        **DOCUMENT,
+        "title": "技术服务协议",
+        "documentType": "contract",
+        "blocks": [
+            {
+                "id": f"acceptance-{index}",
+                "text": f"交付后由专员验收交付成果并签署验收单。批次 {index}。",
+                "section": "第三条 交付验收",
+            }
+            for index in range(16)
+        ]
+        + [
+            {"id": "payment-heading", "text": section, "section": section},
+            {"id": "payment-clause", "text": quote, "section": section},
+        ],
+    }
+    terms = ("付款", "支付", "交付", "验收")
+    query = "\n".join((question, *terms))
+    baseline = await DataBankRetrieval().retrieve("authorized-library", [contract], query)
+    packets, verified = [], []
+
+    def authorized(original, *, search_terms):
+        assert original == question
+        assert search_terms == terms
+        return {
+            "scope": "authorized-library",
+            "documents": [contract],
+            "prefiltered": True,
+            "recovery_terms": terms,
+        }
+
+    class AnswerModel:
+        async def complete(self, messages):
+            request = json.loads(messages[-1]["content"])
+            assert request["question"] == question
+            assert len(request["evidence"]) == 12
+            payment = [hit for hit in request["evidence"] if hit["blockIds"] == ["payment-clause"]]
+            if not targeted:
+                assert request["evidence"] == baseline["hits"]
+                return json.dumps({"answer": "资料不足。", "citations": []})
+            (hit,) = payment
+            return json.dumps(
+                {
+                    "answer": "收到合格发票后五个工作日内汇款。",
+                    "citations": [{"chunkId": hit["chunkId"], "quote": quote}],
+                },
+                ensure_ascii=False,
+            )
+
+    async def observe(request):
+        packets.append(json.loads(request.content))
+
+    async def no_local_model(_messages):
+        pytest.fail("The authenticated AI RPC should answer the question")
+
+    token = "payment-section-retrieval-test-token"
+    settings = AISettings(
+        env_file=tmp_path / "missing.env",
+        environ={"LUNAR_AI_TOKEN": token, "STUDIO_RETRIEVAL_PROVIDER": "none"},
+    )
+    app = create_ai_app(settings, overrides={"models": {"search": AnswerModel()}})
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), event_hooks={"request": [observe]}
+        ) as client:
+            provider = await Provider(
+                {}, ai_client=AIClient("http://ai.test", token, client=client)
+            ).bind_ai()
+            result = await answer_library_question(
+                authorized,
+                lambda documents: verified.append(copy.deepcopy(documents)),
+                question,
+                no_local_model,
+                remote=provider.capability,
+                search_terms=terms,
+            )
+
+    assert [packet["operation"] for packet in packets] == [
+        "system.identity",
+        "search.library_retrieve",
+        "search.library_answer",
+    ]
+    retrieval = packets[1]["payload"]
+    assert retrieval["limit"] == 12
+    assert retrieval["documents"] == [contract]
+    assert retrieval["query"] == query
+    assert verified == [[contract]] * 3
+    if targeted:
+        assert retrieval["paymentSectionRecovery"] is True
+        (source,) = result["sources"]
+        assert source["revision"] == contract["revision"]
+        assert source["blockIds"] == ["payment-clause"]
+        assert source["location"]["quote"] == quote
+    else:
+        assert "paymentSectionRecovery" not in retrieval
+        assert result["sources"] == [] and result["evaluation"]["abstained"]
 
 
 @pytest.mark.anyio
@@ -212,6 +445,7 @@ async def test_library_qa_rejects_snapshot_overflow_before_remote_request(overfl
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["hybrid", "pageindex"])
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -223,7 +457,7 @@ async def test_library_qa_rejects_snapshot_overflow_before_remote_request(overfl
         ("score", float("nan")),
     ],
 )
-async def test_invalid_or_cross_scope_hits_never_reach_the_answer_model(field, value):
+async def test_invalid_or_cross_scope_hits_never_reach_the_answer_model(field, value, mode):
     async def remote(operation, payload):
         assert operation == "search.library_retrieve", "Invalid hits must stop before generation"
         retrieval = await DataBankRetrieval().retrieve(
@@ -232,6 +466,7 @@ async def test_invalid_or_cross_scope_hits_never_reach_the_answer_model(field, v
             payload["query"],
         )
         retrieval["hits"][0][field] = value
+        retrieval["mode"] = mode
         return retrieval
 
     with pytest.raises(ServiceError) as failed:
@@ -364,6 +599,76 @@ async def test_short_or_unlocatable_quotes_fail_closed(text, quote, question):
             remote=remote,
         )
     assert failed.value.status == 502
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tampering", [None, "wrong-digest", "repeat-quote", "repeat-id"])
+async def test_recovery_objective_quotes_share_a_chunk_but_have_distinct_verified_ids(tampering):
+    quote_rto = "The recovery time objective is two hours."
+    quote_rpo = "The recovery point objective is twenty-four hours."
+    document = {**DOCUMENT, "blocks": [{"id": "b000001", "text": f"{quote_rto} {quote_rpo}"}]}
+    question = "What are the recovery time objective and recovery point objective?"
+
+    async def remote(operation, payload):
+        if operation == "search.library_retrieve":
+            return await DataBankRetrieval().retrieve(
+                payload["scope"], payload["documents"], payload["query"], limit=payload["limit"]
+            )
+        (hit,) = payload["retrieval"]["hits"]
+        first = f"rag:{hit['chunkId']}"
+        quote_two = quote_rto if tampering == "repeat-quote" else quote_rpo
+        digest = hashlib.sha256(quote_two.encode("utf-8")).hexdigest()[:12]
+        second = f"{first}:{digest}"
+        if tampering == "wrong-digest":
+            second = f"{first}:000000000000"
+        if tampering == "repeat-id":
+            second = first
+        citations = [(first, quote_rto), (second, quote_two)]
+        return {
+            "summary": {
+                "conclusion": "The recovery time and recovery point have different targets.",
+                "points": [
+                    {"text": quote, "citationIds": [identifier]} for identifier, quote in citations
+                ],
+                "limitations": "",
+            },
+            "sources": [
+                {
+                    "id": identifier,
+                    "itemId": document["itemId"],
+                    "revision": document["revision"],
+                    "blockIds": ["b000001"],
+                    "text": quote,
+                }
+                for identifier, quote in citations
+            ],
+        }
+
+    async def answer():
+        return await answer_library_question(
+            lambda _question: {"scope": "scope", "documents": [document]},
+            lambda _documents: None,
+            question,
+            model,
+            remote=remote,
+        )
+
+    if tampering:
+        with pytest.raises(ServiceError) as failed:
+            await answer()
+        assert failed.value.status == 502
+    else:
+        result = await answer()
+        first, second = result["sources"]
+        assert second["id"].startswith(first["id"] + ":")
+        assert [source["location"]["quote"] for source in result["sources"]] == [
+            quote_rto,
+            quote_rpo,
+        ]
+        assert [point["citationIds"] for point in result["summary"]["points"]] == [
+            [first["id"]],
+            [second["id"]],
+        ]
 
 
 @pytest.mark.anyio

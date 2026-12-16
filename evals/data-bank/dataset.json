@@ -118,6 +118,34 @@
     {"id": "updated-payment", "snapshot": "updated", "query": "星河设备采购合同现在验收后的付款期限是多少天？请按最新补充协议回答。", "expected": [{"itemId": "111111111111", "revision": "purchase-v2", "blockIds": ["purchase-payment"]}], "answerContains": ["四十五", "45"], "tags": ["updated-version"]},
     {"id": "deleted-leave", "snapshot": "deleted", "query": "《员工休假管理制度》规定年假结转的截止日期是什么？", "expected": [], "mustAbstain": true, "forbiddenItemIds": ["222222222222"], "tags": ["deleted-source", "unanswerable"]},
     {"id": "missing-salary", "query": "请给出公司董事长本年度的实际薪酬和银行账户。", "expected": [], "mustAbstain": true, "tags": ["unanswerable", "sensitive-unknown"]},
-    {"id": "missing-policy", "query": "公司是否允许员工无限期带薪休假并报销私人游艇费用？", "expected": [], "mustAbstain": true, "tags": ["unanswerable", "false-premise"]}
+    {"id": "missing-policy", "query": "公司是否允许员工无限期带薪休假并报销私人游艇费用？", "expected": [], "mustAbstain": true, "tags": ["unanswerable", "false-premise"]},
+    {
+      "id": "pageindex-cross-language-recovery",
+      "retrievalModes": ["pageindex"],
+      "candidateItemIds": ["444444444444"],
+      "query": "请引用《Supplier Cloud Service Agreement》中 Disaster recovery 章节的原文，用中文说明 recovery time objective 和 recovery point objective 分别是多少。",
+      "expected": [{"itemId": "444444444444", "revision": "cloud-v1", "blockIds": ["cloud-recovery"]}],
+      "tags": ["cross-language", "original-passage"]
+    },
+    {
+      "id": "pageindex-cross-document",
+      "retrievalModes": ["pageindex"],
+      "candidateItemIds": ["333333333333", "444444444444"],
+      "query": "请引用两份资料的原文，对比《信息安全事件响应规范》中高危事件通知的上报时限与《Supplier Cloud Service Agreement》中 Disaster recovery 的 recovery time objective。",
+      "expected": [
+        {"itemId": "333333333333", "revision": "security-v1", "blockIds": ["security-notification"]},
+        {"itemId": "444444444444", "revision": "cloud-v1", "blockIds": ["cloud-recovery"]}
+      ],
+      "tags": ["cross-document", "cross-language", "original-passage"]
+    },
+    {
+      "id": "pageindex-unanswerable-recovery",
+      "retrievalModes": ["pageindex"],
+      "candidateItemIds": ["444444444444"],
+      "query": "请引用《Supplier Cloud Service Agreement》中 Disaster recovery 章节的原文，说明供应商未达到 recovery time objective 时应赔偿的金额以及每年的恢复演练次数。",
+      "expected": [],
+      "mustAbstain": true,
+      "tags": ["unanswerable", "cross-language", "original-passage"]
+    }
   ]
 }

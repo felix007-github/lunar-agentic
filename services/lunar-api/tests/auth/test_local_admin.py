@@ -1,5 +1,6 @@
 """Explicit local bootstrap never resets accounts or weakens normal password rules."""
 
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
@@ -7,8 +8,10 @@ from threading import Barrier
 import pytest
 from tests.database import database_for
 
+from lunar_api.app import bootstrap
 from lunar_api.common.auth.passwords import verify_password
 from lunar_api.common.errors import ServiceError
+from lunar_api.config import Settings
 from lunar_api.services.auth.service import AuthService
 
 PASSWORD = "Updated local password 123!"
@@ -35,6 +38,41 @@ def test_empty_local_bootstrap_claims_original_workspace_without_logging_in(serv
     with closing(service.repository.connect()) as connection:
         assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
     assert service.login("admin", "Abc123").user["id"] == created["id"]
+
+
+def test_operator_init_admin_uses_hidden_input_without_resetting_existing_user(
+    service, monkeypatch, capsys
+):
+    database = service.repository.database
+    settings = Settings(
+        database_url=database.dsn,
+        database_schema_prefix=database.schema_prefix,
+        env_file=None,
+        environ={},
+    )
+    monkeypatch.setattr(bootstrap, "Settings", lambda: settings)
+    monkeypatch.setattr(sys, "argv", ["lunar-api", "--init-admin", "pilot-admin"])
+    inputs = iter([PASSWORD, PASSWORD, "Replacement password", "Replacement password"])
+    monkeypatch.setattr(bootstrap, "getpass", lambda _: next(inputs))
+
+    bootstrap.main()
+    output = capsys.readouterr()
+    assert output.out == "Administrator pilot-admin created.\n"
+    assert PASSWORD not in output.out + output.err
+    original = service.repository.by_username("pilot-admin")
+    assert original["role"] == "admin"
+    assert original["storage_prefix"] == database.schema_prefix
+    with closing(service.repository.connect()) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+
+    with pytest.raises(SystemExit) as failed:
+        bootstrap.main()
+    assert failed.value.code == 2
+    assert "account table is not empty" in capsys.readouterr().err
+    assert service.repository.count() == 1
+    assert (
+        service.repository.by_username("pilot-admin")["password_hash"] == original["password_hash"]
+    )
 
 
 def test_simultaneous_local_bootstraps_create_one_original_workspace_owner(service):

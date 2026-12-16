@@ -7,14 +7,19 @@ import json
 import re
 import threading
 import unicodedata
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from itertools import zip_longest
 
+from lunar_ai.common.search.payment import PAYMENT_EVIDENCE, has_spoken_payment
+from lunar_ai.common.search.recovery import comparison_query_parts, recovery_evidence_groups
 from psycopg import Error, sql
 
 from lunar_api.common.citation_html import index_html
 from lunar_api.common.company_aliases import CompanyAliases, normalize_company
 from lunar_api.common.errors import ServiceError
+from lunar_api.common.pdf_text import pdf_file_version, read_pdf_blocks
 from lunar_api.repositories.documents.store import FileNotFoundInStore
 
 _SCHEMA = """
@@ -37,7 +42,7 @@ _MAX_QA_BYTES = 8 * 1024 * 1024
 _MAX_QA_TERMS = 48
 _MAX_QA_RECOVERY_CANDIDATES = 3
 _MAX_QA_RECOVERY_BYTES = 2 * 1024 * 1024
-_INDEX_VERSION = "ascii-v2:"
+_INDEX_VERSION = "ascii-v3:"
 _PUBLIC_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _LABELED_ID = re.compile(
     r"(?:资料\s*ID|文档\s*ID|合同\s*ID|\bID)\s*(?:[:：#=]|为|是)?\s*[“\"]?([a-z0-9_:/.-]+)",
@@ -58,14 +63,38 @@ _QUERY_FILLER = re.compile(
 _QUERY_STOP_WORDS = frozenset(
     "an and are at by can do does for from how in is of on or the to what when which with".split()
 )
-_PAYMENT_SPOKEN = re.compile(
-    r"打钱|打款|给钱|付钱|(?:把钱|把款)(?:打给|转给)|"
-    r"(?:钱|款)\s*(?:要|该|得)?\s*"
-    r"(?:分(?:几|多少|[一二三四五六七八九十两0-9]+)(?:次|笔|期)|怎么|何时|啥时候|什么时候)\s*"
-    r"(?:打款|转账|[打付转](?=$|[，。！？?!、；;\s呢吗呀吧]))"
+_ENGLISH_SOURCE = re.compile(
+    r"(?:英文|英语)(?:原文|原件|原始资料|资料|文档|文件|报告|判决|案例)|"
+    r"\benglish(?:[ -]language)? (?:originals?|reports?|texts?|sources?|documents?)\b"
 )
+_ENGLISH_REPORT = re.compile(r"(?:英文|英语)报告|\benglish(?:[ -]language)? reports?\b")
+_BILINGUAL_SOURCE = re.compile(
+    r"中英文|中英原文|中英双语|中英对照|中文\s*(?:和|及|与|、|/)\s*英文|"
+    r"英文\s*(?:和|及|与|、|/)\s*中文|\b(?:chinese and english|english and chinese|bilingual)\b"
+)
+_EXCLUDED_ENGLISH = re.compile(r"(?:不要|不用|无需|不需要|排除)(?:使用|引用|查找)?\s*(?:英文|英语)")
+_ENGLISH_WORD = re.compile(r"[a-z][a-z0-9]*(?:[-'][a-z0-9]+)*")
+_ENGLISH_FILLER = _QUERY_STOP_WORDS | frozenset(
+    "about all also any be could did english explain find give help include list locate look "
+    "may me mention original please quote report reports say search show source sources tell text "
+    "their them there these they this use used using was were would you".split()
+)
+_EVIDENCE_QUESTION = re.compile(
+    r"证据|举证|证明责任|\b(?:evidence|evidentiary|proof|testimony|admissibility)\b"
+)
+_EVIDENCE_TERMS = (
+    "evidence",
+    "burden of proof",
+    "standard of proof",
+    "onus of proof",
+    "evidentiary",
+    "testimony",
+    "admissibility",
+    "exhibit",
+)
+# Require some original prose rather than a translated title or an isolated English keyword.
+_ENGLISH_PROSE = r"[A-Za-z]{2,}([[:space:][:punct:]]+[A-Za-z]{2,}){2}"
 _DELIVERY_SPOKEN = re.compile(r"交活|(?:干|做)完活|活(?:干|做)完|完工以后")
-_PAYMENT_EVIDENCE = ("付款", "支付", "尾款", "预付款", "分期结算")
 _DELIVERY_EVIDENCE = ("交付", "验收")
 
 
@@ -113,19 +142,81 @@ def _question_terms(question: str, search_terms=()) -> dict[str, int]:
     return primary
 
 
+def _english_question(question: str, search_terms):
+    """Recognize English source requests before considering model-proposed terms."""
+    text = unicodedata.normalize("NFKC", question[:640]).casefold()
+    if _BILINGUAL_SOURCE.search(text) or _EXCLUDED_ENGLISH.search(text):
+        return None
+    words = _ENGLISH_WORD.findall(text)
+    english_only = not any(char.isalpha() and not char.isascii() for char in text) and (
+        len(words) > 1 or bool(_EVIDENCE_QUESTION.search(text))
+    )
+    if not _ENGLISH_SOURCE.search(text) and not english_only:
+        return None
+
+    terms = {}
+    literal_terms = _literal_evidence_terms(text)
+    evidence = bool(literal_terms) or _EVIDENCE_QUESTION.search(text) is not None
+    if evidence:
+        terms.update(dict.fromkeys(_EVIDENCE_TERMS, 8))
+    if re.search(r"法院|法庭|法官|\b(?:court|judge|tribunal)\b", text):
+        terms.update(dict.fromkeys(("court", "judge", "tribunal"), 5))
+    for phrase in search_terms:
+        phrase = unicodedata.normalize("NFKC", phrase).casefold()
+        # A mixed-language planner phrase is not an English source constraint.
+        if any(char.isalpha() and not char.isascii() for char in phrase):
+            continue
+        english_words = _ENGLISH_WORD.findall(phrase)
+        words_in_phrase = [
+            word for word in english_words if len(word) > 1 and word not in _ENGLISH_FILLER
+        ]
+        if words_in_phrase:
+            # Preserve word separators so the later retrieval layer receives natural phrases.
+            terms.setdefault(" ".join(english_words), 6)
+            for word in words_in_phrase:
+                terms.setdefault(word, 4)
+    for word in words:
+        if len(word) > 1 and word not in _ENGLISH_FILLER:
+            terms.setdefault(word, 4)
+    terms = dict(list(terms.items())[:_MAX_QA_TERMS])
+    required = _EVIDENCE_TERMS if evidence else tuple(terms)
+    lexical_evidence = (literal_terms or _EVIDENCE_TERMS) if evidence else ()
+    return terms, required, bool(_ENGLISH_REPORT.search(text)), lexical_evidence
+
+
+def _literal_evidence_terms(text: str):
+    return tuple(
+        term
+        for term in _EVIDENCE_TERMS
+        if re.search(rf"(?<![a-z0-9_]){re.escape(term)}(?![a-z0-9_])", text)
+    )
+
+
 def _colloquial_recovery(question: str) -> tuple[dict[str, int], tuple[str, ...]]:
     """Use explicit colloquial cues to look for a small set of formal terms."""
     text = unicodedata.normalize("NFKC", question[:640])
     delivery = bool(_DELIVERY_SPOKEN.search(text))
-    if _PAYMENT_SPOKEN.search(text):
-        terms = dict.fromkeys(_PAYMENT_EVIDENCE, 6)
+    if has_spoken_payment(text):
+        terms = dict.fromkeys(PAYMENT_EVIDENCE, 6)
         terms.update(dict.fromkeys(("分期", "结算"), 2))
         if delivery:
             terms.update(dict.fromkeys(_DELIVERY_EVIDENCE, 3))
-        return terms, _PAYMENT_EVIDENCE
+        return terms, PAYMENT_EVIDENCE
     if delivery:
         return dict.fromkeys(_DELIVERY_EVIDENCE, 6), _DELIVERY_EVIDENCE
     return {}, ()
+
+
+def _supplemental_queries(question, spoken_recovery):
+    queries = [spoken_recovery] if spoken_recovery[0] else []
+    for part in comparison_query_parts(question):
+        if not recovery_evidence_groups(part):
+            terms = _question_terms(part)
+            if terms:
+                queries.append((terms, tuple(terms)))
+    for terms in recovery_evidence_groups(question):
+        queries.append((dict.fromkeys(terms, 6), terms))
+    return queries
 
 
 def _take_qa_rows(rows, limit: int, byte_budget: int) -> dict[tuple[str, str], int]:
@@ -175,6 +266,22 @@ class _Source:
     @property
     def is_contract(self):
         return self.item.get("documentType") == "contract" and self.html_id is not None
+
+    @property
+    def is_pdf_contract(self):
+        return (
+            self.item.get("documentType") == "contract"
+            and self.item["source"] == "file"
+            and self.item["fileType"] == "application/pdf"
+        )
+
+    @property
+    def contract_review_version(self):
+        if self.is_contract:
+            return self.item["htmlVersion"]
+        if self.is_pdf_contract:
+            return pdf_file_version(self.item["sourceId"])
+        return None
 
     @property
     def snapshot_revision(self):
@@ -342,21 +449,36 @@ class ContractIndex:
             if error.status in (400, 413):
                 return []
             raise
-        section = ""
+        section = body_section = ""
         blocks = []
         for block in extracted.blocks:
             if block.heading:
                 section = block.text
-            blocks.append({"id": block.id, "text": block.text, "section": section})
+                if not block.supplemental:
+                    body_section = section
+            value = {
+                "id": block.id,
+                "text": block.text,
+                "section": section if block.supplemental else body_section,
+            }
+            if block.supplemental:
+                value["supplemental"] = True
+            blocks.append(value)
         return blocks
 
-    def _refresh(self, db, sources, *, include_related=False):
+    def _refresh(self, db, sources, *, include_related=False, complete=True):
+        statement = (
+            "SELECT owner_id,local_id,revision,names,is_contract,modified_at "
+            "FROM data_bank_contracts"
+        )
+        if complete:
+            rows = db.execute(statement)
+        else:
+            (key,) = sources
+            rows = db.execute(statement + " WHERE owner_id=? AND local_id=?", key)
         current = {
             (owner_id, local_id): (revision, names, is_contract, modified_at)
-            for owner_id, local_id, revision, names, is_contract, modified_at in db.execute(
-                "SELECT owner_id,local_id,revision,names,is_contract,modified_at "
-                "FROM data_bank_contracts"
-            )
+            for owner_id, local_id, revision, names, is_contract, modified_at in rows
         }
         removals = list(current.keys() - sources.keys())
         replacements = []
@@ -414,6 +536,8 @@ class ContractIndex:
             if not related and not refreshed.is_contract:
                 continue
             item_id = self.catalog.ids.ids_for(owner_id, [local_id])[local_id]
+            for block in blocks:
+                block.pop("supplemental", None)
             item = {"itemId": item_id, "title": current["title"], "blocks": blocks}
             if related:
                 item["documentType"] = current.get("documentType")
@@ -514,14 +638,31 @@ class ContractIndex:
         total = rows[0][3] - (len(rows) - len(items)) if rows else 0
         return {"items": items, "total": total}
 
-    def _rank_qa_rows(self, db, terms, limit, *, required=()):
-        if not terms:
+    def _rank_qa_rows(self, db, terms, limit, *, required=(), english=False, source_keys=None):
+        if not terms or (source_keys is not None and not source_keys):
             return []
-        patterns = [f"%{_search_key(term)}%" for term in terms]
-        eligible = [f"%{_search_key(term)}%" for term in required] if required else patterns
+        patterns = [f"%{_search_key(_normalized(term))}%" for term in terms]
+        eligible = (
+            [f"%{_search_key(_normalized(term))}%" for term in required] if required else patterns
+        )
+        filters = ""
+        parameters = [patterns, list(terms.values()), eligible, not required, eligible]
+        if english:
+            filters += """
+                AND EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(blocks) AS block
+                    WHERE block->>'text' ~ ?
+                )
+            """
+            parameters.append(_ENGLISH_PROSE)
+        if source_keys is not None:
+            filters += """
+                AND (owner_id, local_id) IN (SELECT * FROM unnest(?::text[], ?::text[]))
+            """
+            parameters.extend(map(list, zip(*source_keys, strict=True)))
         # The encoded empty body is "u". Keep title-only matches behind readable evidence.
         return db.execute(
-            """
+            f"""
             WITH ranked AS MATERIALIZED (
                 SELECT owner_id, local_id, modified_at, body <> 'u' AS readable,
                        (SELECT sum(term.weight * (
@@ -529,7 +670,8 @@ class ContractIndex:
                             CASE WHEN body LIKE term.pattern THEN 1 ELSE 0 END))
                         FROM unnest(?::text[], ?::int[]) AS term(pattern, weight)) AS score
                 FROM data_bank_contracts
-                WHERE body LIKE ANY(?::text[]) OR (?::boolean AND names LIKE ANY(?::text[]))
+                WHERE (body LIKE ANY(?::text[]) OR (?::boolean AND names LIKE ANY(?::text[])))
+                {filters}
                 ORDER BY readable DESC, score DESC, modified_at DESC, owner_id, local_id
                 LIMIT ?
             )
@@ -538,29 +680,39 @@ class ContractIndex:
             ORDER BY ranked.readable DESC, ranked.score DESC, ranked.modified_at DESC,
                      ranked.owner_id, ranked.local_id
             """,
-            (patterns, list(terms.values()), eligible, not required, eligible, limit),
+            (*parameters, limit),
         ).fetchall()
 
-    def _qa_candidates(self, db, question, search_terms, recovery):
+    def _qa_candidates(self, db, terms, recovery, *, required=(), english=False, source_keys=None):
         primary = self._rank_qa_rows(
-            db, _question_terms(question, search_terms), _MAX_QA_CANDIDATES * 2
+            db,
+            terms,
+            _MAX_QA_CANDIDATES * 2,
+            required=required,
+            english=english,
+            source_keys=source_keys,
         )
-        selected = _take_qa_rows(primary, _MAX_QA_CANDIDATES, _MAX_QA_BYTES)
-        recovery_terms, required = recovery
-        if not recovery_terms:
-            return list(selected)
+        if not recovery:
+            return list(_take_qa_rows(primary, _MAX_QA_CANDIDATES, _MAX_QA_BYTES))
 
-        # Read only qualifying metadata in the second pass. Reserve a few slots
-        # for new evidence, then fill the rest from the original ranked list.
+        # Interleave the extra facets so one objective cannot consume every reserved slot.
         limit = min(_MAX_QA_RECOVERY_CANDIDATES, _MAX_QA_CANDIDATES)
-        recovered = self._rank_qa_rows(db, recovery_terms, limit * 2, required=required)
+        recovered = [
+            self._rank_qa_rows(
+                db,
+                recovery_terms,
+                limit * 2,
+                required=recovery_required,
+                english=english,
+                source_keys=source_keys,
+            )
+            for recovery_terms, recovery_required in recovery
+        ]
         supplemental = _take_qa_rows(
-            (row for row in recovered if row[:2] not in selected),
+            (row for tier in zip_longest(*recovered) for row in tier if row is not None),
             limit,
             min(_MAX_QA_RECOVERY_BYTES, _MAX_QA_BYTES),
         )
-        if not supplemental:
-            return list(selected)
         merged = [(owner, item, size) for (owner, item), size in supplemental.items()]
         merged.extend(primary)
         return list(_take_qa_rows(merged, _MAX_QA_CANDIDATES, _MAX_QA_BYTES))
@@ -584,7 +736,38 @@ class ContractIndex:
             (owners, items),
         ).fetchall()
 
-    def snapshot(self, question: str = "", *, search_terms=()) -> dict:
+    def _snapshot_metadata(self, owner_id, source):
+        local_id = source.item["id"]
+        return {
+            "itemId": self.catalog.ids.ids_for(owner_id, [local_id])[local_id],
+            "title": source.item["title"],
+            "revision": source.snapshot_revision,
+            "documentType": source.item.get("documentType"),
+        }
+
+    def preindex_snapshot(self, owner_id, local_id):
+        """Read one current published version using the same identity as QA."""
+        owners = self.catalog._owners(owner_id)
+        library = self.catalog._library_for(owners[0]) if owners else None
+        item = library.list_item(local_id) if library is not None else None
+        if item is None:
+            return None
+        source = _Source(owners[0], item)
+        if not self._published(source):
+            return None
+        key = owner_id, item["id"]
+        with self._transaction() as db:
+            self._refresh(db, {key: source}, include_related=True, complete=False)
+            rows = self._snapshot_rows(db, [key])
+        if not rows or not rows[0][3]:
+            return None
+        document = {**self._snapshot_metadata(owner_id, source), "blocks": rows[0][3]}
+        self.validate_snapshot([document])
+        return self._scope(), document
+
+    def snapshot(
+        self, question: str = "", *, search_terms=(), require_explicit_contract=False
+    ) -> dict:
         """Read authorized text for exact selections or ranked query candidates.
 
         Only library-pinned resources enter this snapshot. Private conversation
@@ -592,14 +775,48 @@ class ContractIndex:
         Existing content rows are reused; only changed content is parsed again.
         """
         with self._transaction() as db:
-            sources = self._sources()
+            all_sources = self._sources()
+            sources = (
+                {key: source for key, source in all_sources.items() if source.is_contract}
+                if require_explicit_contract
+                else all_sources
+            )
             selection = self._selected_sources(question, sources)
+            if require_explicit_contract and selection is None:
+                selection = "title", set()
             prefiltered = selection is None and bool(question.strip())
-            recovery = _colloquial_recovery(question) if prefiltered else ({}, ())
-            self._refresh(db, sources, include_related=True)
+            english = _english_question(question, search_terms) if prefiltered else None
+            spoken_recovery = (
+                _colloquial_recovery(question) if prefiltered and english is None else ({}, ())
+            )
+            recovery = (
+                _supplemental_queries(question, spoken_recovery)
+                if prefiltered and not (english and english[3])
+                else []
+            )
+            self._refresh(db, all_sources, include_related=True)
             keys = sorted(selection[1]) if selection is not None else None
-            if prefiltered:
-                keys = self._qa_candidates(db, question, search_terms, recovery)
+            if english is not None:
+                terms, required, reports_only, _ = english
+                report_keys = (
+                    [
+                        key
+                        for key, source in sources.items()
+                        if source.item.get("documentType") == "report"
+                    ]
+                    if reports_only
+                    else None
+                )
+                keys = self._qa_candidates(
+                    db,
+                    terms,
+                    recovery,
+                    required=required,
+                    english=True,
+                    source_keys=report_keys,
+                )
+            elif prefiltered:
+                keys = self._qa_candidates(db, _question_terms(question, search_terms), recovery)
             rows = self._snapshot_rows(db, keys)
         documents, unreadable = [], []
         for owner_id, local_id, revision, blocks in rows:
@@ -618,31 +835,35 @@ class ContractIndex:
                 or latest.snapshot_revision != source.snapshot_revision
             ):
                 raise ServiceError(409, "资料在建立检索快照时已变化，请重新提问。")
-            public_id = self.catalog.ids.ids_for(owner_id, [local_id])[local_id]
-            metadata = {
-                "itemId": public_id,
-                "title": current["title"],
-                "revision": latest.snapshot_revision,
-                "documentType": current.get("documentType"),
-            }
+            metadata = self._snapshot_metadata(owner_id, latest)
             if blocks:
                 documents.append({**metadata, "blocks": blocks})
             else:
                 unreadable.append({**metadata, "fileType": current["fileType"]})
-        scope = self._scope()
+        library_scope = self._scope()
+        scope = library_scope
         if keys is not None:
             # Keep different shortlists in separate bounded AI cache slots.
             # Repeated questions over the same set reuse the corpus; revision
             # changes are still part of the AI's snapshot identity.
             candidate_ids = sorted(document["itemId"] for document in documents)
             scope = hashlib.sha256(json.dumps([scope, candidate_ids]).encode()).hexdigest()
+        # Explicit document selection still carries literal terms into passage ranking.
+        evidence_terms = english[3] if english else ()
+        if selection is not None:
+            evidence_terms = _literal_evidence_terms(
+                unicodedata.normalize("NFKC", question[:640]).casefold()
+            )
         return {
             "scope": scope,
+            "library_scope": library_scope,
             "documents": documents,
             "unreadable": unreadable,
             "selection": selection[0] if selection is not None else None,
             "prefiltered": prefiltered,
-            "recovery_terms": list(recovery[0]),
+            "recovery_terms": list(spoken_recovery[0]),
+            **({"query_terms": list(english[0])} if english is not None else {}),
+            **({"lexical_evidence_terms": list(evidence_terms)} if evidence_terms else {}),
         }
 
     def _scope(self):
@@ -665,18 +886,70 @@ class ContractIndex:
         except FileNotFoundInStore:
             return False
 
+    def published_contract_documents(self) -> Iterator[dict | None]:
+        """Read one published contract at a time without refreshing the Search index."""
+        for (owner_id, _), source in self._sources().items():
+            if source.item.get("documentType") != "contract":
+                continue
+            blocks = self._contract_review_blocks(source)
+            yield self._contract_review_snapshot(owner_id, source, blocks) if blocks else None
+
+    def published_contract_metadata(self) -> Iterator[dict]:
+        """List the current source identities for authorized history without reading HTML."""
+        for (owner_id, _), source in self._sources().items():
+            if source.contract_review_version is not None:
+                yield self._contract_review_metadata(owner_id, source)
+
+    def published_contract_document(self, item_id: str, version: str) -> dict:
+        key = self.catalog.resolve_identity(item_id)
+        source = self._current_source(key) if key is not None else None
+        if source is None or source.contract_review_version is None or not self._published(source):
+            raise ServiceError(404, "找不到这份合同的风险依据。")
+        if source.contract_review_version != version:
+            raise ServiceError(409, "合同版本已更新，请回到 Dashboard 刷新依据。")
+        return self._contract_review_snapshot(key[0], source, self._contract_review_blocks(source))
+
+    def _contract_review_blocks(self, source):
+        if source.is_contract:
+            return self._blocks(source) or []
+        if not source.is_pdf_contract:
+            return []
+        library = self.catalog._library_for(source.owner)
+        if library is None:
+            return []
+        file_id = source.item["sourceId"]
+        try:
+            return read_pdf_blocks(library.documents.file_path(file_id), file_id)
+        except FileNotFoundInStore:
+            return []
+
+    def _contract_review_snapshot(self, owner_id, source, blocks):
+        return {**self._contract_review_metadata(owner_id, source), "blocks": blocks}
+
+    def _contract_review_metadata(self, owner_id, source):
+        return {
+            **self._snapshot_metadata(owner_id, source),
+            "ownerId": owner_id,
+            "documentId": source.item.get("htmlDocumentId") or source.item["sourceId"],
+            "fileType": source.item["fileType"],
+            "version": source.contract_review_version,
+        }
+
+    def _current_source(self, key):
+        owner_id, local_id = key
+        owners = self.catalog._owners(owner_id)
+        library = self.catalog._library_for(owners[0]) if owners else None
+        item = library.list_item(local_id) if library is not None else None
+        return _Source(owners[0], item) if item is not None else None
+
     def validate_snapshot(self, documents) -> None:
         """Recheck the account registry and uncached current library metadata."""
         for document in documents:
             key = self.catalog.resolve_identity(document["itemId"])
-            if key is None:
-                raise ServiceError(409, "引用资料已变化或删除，请重新提问。")
-            owner_id, local_id = key
-            owners = self.catalog._owners(owner_id)
-            library = self.catalog._library_for(owners[0]) if owners else None
-            item = library.list_item(local_id) if library is not None else None
-            if item is None:
-                raise ServiceError(409, "引用资料已变化或删除，请重新提问。")
-            source = _Source(owners[0], item)
-            if not self._published(source) or source.snapshot_revision != document["revision"]:
+            source = self._current_source(key) if key is not None else None
+            if (
+                source is None
+                or not self._published(source)
+                or source.snapshot_revision != document["revision"]
+            ):
                 raise ServiceError(409, "引用资料已变化或删除，请重新提问。")

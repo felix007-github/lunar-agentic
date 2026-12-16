@@ -94,9 +94,13 @@ const json = (response, value, status = 200) => {
 };
 let aiStatusProbe = Promise.resolve('ready');
 const unavailableReceipts = new Set();
+const citationLeaseRequests = [];
 const api = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
+    if (url.pathname.startsWith(contractItemPath + '/edit-lease')) {
+      citationLeaseRequests.push(url.pathname);
+    }
     const account = componentAuthResponse(url.pathname, request.method);
     if (account) return json(response, account);
     if (url.pathname === '/api/legal/state') return json(response, {
@@ -331,9 +335,19 @@ try {
     }, {}, paymentAmount, stage);
     await highlightVisible();
     assert.equal(contractTab.url(), ui + sourceHref, 'opening the HTML editor retains the citation URL');
+    assert.deepEqual(citationLeaseRequests, [], 'opening a citation does not acquire or watch the edit lease');
     if (canEditContract) {
       await contractTab.reload({ waitUntil: 'domcontentloaded' });
       await highlightVisible();
+      assert.deepEqual(citationLeaseRequests, [], 'reloading a citation still reads without an edit lease');
+      const acquireRequest = contractTab.waitForRequest(request =>
+        request.method() === 'POST' && new URL(request.url()).pathname === contractItemPath + '/edit-lease');
+      await contractTab.locator('::-p-text(编辑原文)').click();
+      assert.equal(JSON.parse((await acquireRequest).postData()).acquire, true, 'the explicit edit action acquires the lease');
+      await highlightVisible();
+      assert.equal(contractTab.url(), ui + sourceHref);
+    } else {
+      assert.equal(await contractTab.$('::-p-text(编辑原文)'), null, 'viewers cannot request an edit lease');
     }
     await contractTab.close();
   }

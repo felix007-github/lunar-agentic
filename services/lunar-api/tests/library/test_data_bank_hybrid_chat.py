@@ -85,7 +85,8 @@ def test_authenticated_cross_document_qa_preserves_sources_history_and_sse(tmp_p
             if stream:
                 packets = response.text.replace("\r\n", "\n").split("\n\n")
                 packet = next(packet for packet in packets if packet.startswith("event: done\n"))
-                assert json.loads(packet.split("data: ", 1)[1]) == {
+                receipt = json.loads(packet.split("data: ", 1)[1])
+                assert {key: receipt[key] for key in ("conversationId", "requestId", "cached")} == {
                     "conversationId": conversation["id"],
                     "requestId": request_id,
                     "cached": False,
@@ -103,6 +104,8 @@ def test_authenticated_cross_document_qa_preserves_sources_history_and_sse(tmp_p
             assert saved.status_code == 200, saved.text
             assert saved.json()["id"] == conversation["id"]
             answer = saved.json()["messages"][-1]
+            if stream:
+                assert receipt["assistantMessage"] == answer
             assert answer["kind"] == "library_document"
             assert answer["requestId"] == request_id
             assert {

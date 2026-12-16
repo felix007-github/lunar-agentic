@@ -12,6 +12,7 @@ from typing import Literal, get_args
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
+from lunar_api.common.pdf_text import pdf_file_version
 from lunar_api.repositories.documents.store import (
     FileNotFoundInStore,
     HtmlDocumentNotFound,
@@ -105,7 +106,7 @@ class LibraryService:
 
     @staticmethod
     def _file_item(row):
-        return {
+        item = {
             "id": "file:" + row["id"],
             "source": "file",
             "sourceId": row["id"],
@@ -117,6 +118,9 @@ class LibraryService:
             "updatedAt": row.get("update_at") or row["created_at"],
             "canDelete": True,
         } | _provenance(row)
+        if row["file_type"] == "application/pdf":
+            item["pdfVersion"] = pdf_file_version(row["id"])
+        return item
 
     @staticmethod
     def _format_html_item(document, file):

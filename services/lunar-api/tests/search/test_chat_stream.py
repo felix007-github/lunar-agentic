@@ -3,7 +3,7 @@ import json
 import unittest
 from uuid import uuid4
 
-from lunar_api.api.search.stream import chat_response
+from lunar_api.api.search.stream import _completion_receipt, chat_response
 from lunar_api.common.concurrency import ConversationLocks
 from lunar_api.services.search.chat import ChatAgent
 from lunar_api.services.search.projection import AnswerProjection
@@ -23,6 +23,40 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(projection.feed('{"mode":"library_material","query":"合同 付款"}'), "")
         projection = AnswerProjection()
         self.assertEqual(projection.feed('```json\n{"content":"你好","mode":"reply"}\n```'), "你好")
+
+    def test_completion_receipt_only_exposes_the_matching_saved_message(self):
+        message = {
+            "id": "assistant:request",
+            "requestId": "request",
+            "role": "assistant",
+            "status": "complete",
+            "content": "已核对的回答",
+            "attachmentContext": {
+                "id": "attachment",
+                "filename": "report.html",
+                "revision": 2,
+                "blockIds": ["b1"],
+            },
+        }
+        result = {
+            "cached": True,
+            "conversation": {
+                "id": "conversation",
+                "messages": [
+                    {**message, "raw": "private"},
+                    {**message, "requestId": "latest", "content": "另一轮回复"},
+                ],
+            },
+        }
+        assert _completion_receipt(result, "conversation", "request")["assistantMessage"] == message
+        for chat_id, request_id in (("unrelated", "request"), ("conversation", "unrelated")):
+            assert _completion_receipt(result, chat_id, request_id) == {
+                "conversationId": chat_id,
+                "requestId": request_id,
+                "cached": True,
+            }
+        result["conversation"]["messages"][0]["content"] = "大" * 700_000
+        assert "assistantMessage" not in _completion_receipt(result, "conversation", "request")
 
 
 class StreamTests(AssistantChatTestCase):
@@ -48,12 +82,14 @@ class StreamTests(AssistantChatTestCase):
         kind, value = events[-1]
         self.assertEqual(kind, "done")
         self.assertEqual(
-            value, {"conversationId": cid, "requestId": payload["requestId"], "cached": False}
+            {key: value[key] for key in ("conversationId", "requestId", "cached")},
+            {"conversationId": cid, "requestId": payload["requestId"], "cached": False},
         )
         saved = await self.client.get("/api/legal/chat/requests/" + payload["requestId"])
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()["messages"][-1]["content"], REPLY)
         self.assertEqual(saved.json()["messages"][-1]["status"], "complete")
+        self.assertNotIn("assistantMessage", value)
         self.assertEqual(len(self.provider.calls), 1)
         again = await self.client.post("/api/legal/chat", json=payload, headers=headers)
         self.assertIn('"cached": true', again.text)
@@ -85,14 +121,52 @@ class StreamTests(AssistantChatTestCase):
         self.assertEqual(response.status_code, 200)
         final = response.text.strip().split("\n\n")[-1]
         self.assertTrue(final.startswith("event: done\n"))
+        self.assertLess(len(final), 4096)
         receipt = json.loads(final.split("data: ", 1)[1])
         self.assertEqual(
-            receipt,
+            {key: receipt[key] for key in ("conversationId", "requestId", "cached")},
             {"conversationId": chat["id"], "requestId": payload["requestId"], "cached": False},
         )
         saved = (await self.client.get("/api/legal/chat/requests/" + receipt["requestId"])).json()
         self.assertEqual(saved["messages"][:-2], history)
         self.assertEqual(saved["messages"][-1]["content"], REPLY)
+
+    async def test_inline_completion_rechecks_the_session_and_workspace(
+        self,
+    ):
+        actor = {"id": "user", "storagePrefix": "workspace"}
+        for current in (None, {**actor, "storagePrefix": "other"}, actor):
+            with self.subTest(current=current):
+                chat_id = self.repository.create_conversation()["id"]
+                request_id = str(uuid4())
+                locks = ConversationLocks()
+                worker = ChatAgent(self.repository, self.provider)
+
+                def reauthenticate():
+                    saved = self.repository.for_request(request_id)["messages"][-1]
+                    self.assertEqual(saved["status"], "complete")
+                    return current
+
+                async with locks.hold(chat_id) as lease:
+                    response = await chat_response(
+                        worker,
+                        chat_id,
+                        "你好",
+                        request_id,
+                        lease=lease,
+                        actor=actor,
+                        reauthenticate=reauthenticate,
+                    )
+                packets = [packet async for packet in response.body_iterator]
+                receipt = json.loads(packets[-1].split("data: ", 1)[1])
+                self.assertEqual(receipt["requestId"], request_id)
+                if current == actor:
+                    self.assertEqual(
+                        receipt["assistantMessage"],
+                        self.repository.for_request(request_id)["messages"][-1],
+                    )
+                else:
+                    self.assertNotIn("assistantMessage", receipt)
 
     async def test_delta_arrives_before_model_finishes_and_disconnect_cancels(self):
         gate, closed = asyncio.Event(), asyncio.Event()

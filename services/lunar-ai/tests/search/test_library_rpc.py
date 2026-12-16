@@ -6,7 +6,11 @@ import pytest
 
 from lunar_ai.app import create_app
 from lunar_ai.client import AIClient
+from lunar_ai.common.studio.errors import ServiceError
 from lunar_ai.config import Settings
+from lunar_ai.integrations.studio.embeddings import CachedEmbeddings
+from lunar_ai.runtime.search.retrieval import DataBankVectors, retrieval_engine
+from lunar_ai.runtime.studio.retrieval import DerivedCache
 from lunar_ai.services.search import library_retrieval
 
 TOKEN = "data-bank-test-internal-token"
@@ -37,6 +41,41 @@ def settings(tmp_path, **overrides):
     )
 
 
+def test_background_embeddings_leave_capacity_for_question_batches(tmp_path):
+    async def scenario():
+        started = asyncio.Queue()
+        release_background = asyncio.Event()
+
+        async def embed(request):
+            payload = json.loads(request.content)
+            (text,) = payload["input"]
+            started.put_nowait(text)
+            if text == "first background batch":
+                await release_background.wait()
+            return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0, 0.0]}]})
+
+        config = settings(
+            tmp_path, STUDIO_AI_EMBEDDING_CONCURRENCY="2", STUDIO_AI_EMBEDDING_BATCH_SIZE="1"
+        ).studio
+        async with httpx.AsyncClient(transport=httpx.MockTransport(embed)) as client:
+            embeddings = CachedEmbeddings(config, client, DerivedCache())
+            async with asyncio.TaskGroup() as tasks:
+                background = tasks.create_task(
+                    embeddings.embed(
+                        ["first background batch", "second background batch"], background=True
+                    )
+                )
+                assert await asyncio.wait_for(started.get(), 1) == "first background batch"
+                assert await asyncio.wait_for(embeddings.embed(["question"]), 1) == [[1.0, 0.0]]
+                assert await asyncio.wait_for(started.get(), 1) == "question"
+                assert started.empty()
+                release_background.set()
+                assert await asyncio.wait_for(started.get(), 1) == "second background batch"
+                assert await asyncio.wait_for(background, 1) == [[1.0, 0.0], [1.0, 0.0]]
+
+    asyncio.run(scenario())
+
+
 class Model:
     async def complete(self, messages):
         evidence = json.loads(messages[-1]["content"])["evidence"]
@@ -48,15 +87,104 @@ class Model:
         )
 
 
-def test_real_rpc_reuses_embedding_adapter_and_qdrant_in_an_independent_collection(tmp_path):
+def test_pageindex_rpc_uses_only_the_ready_scoped_tree_and_can_force_mixed_retrieval(tmp_path):
+    async def scenario():
+        quote = "The evidence establishes the contractual deadline."
+        background = "The committee reviewed the records."
+        passage = f"{background} {quote}"
+        sections = [
+            {"id": "b1", "section": "Findings", "text": passage},
+            {"id": "b2", "section": "Conclusions", "text": "The deadline is unchanged."},
+        ]
+        decisions = []
+
+        class OutlineModel(Model):
+            async def complete(self, messages):
+                content = json.loads(messages[-1]["content"])
+                if "outline" not in content:
+                    return json.dumps(
+                        {
+                            "answer": quote,
+                            "citations": [
+                                {"chunkId": content["evidence"][0]["chunkId"], "quote": background}
+                            ],
+                        }
+                    )
+                assert quote not in messages[-1]["content"]
+                candidates = content["outline"][0]["children"]
+                decisions.append(candidates)
+                return json.dumps({"ids": [part["id"] for part in candidates if part.get("id")]})
+
+        app = create_app(
+            settings(tmp_path, STUDIO_RETRIEVAL_PROVIDER="none"),
+            overrides={"models": {"search": OutlineModel()}},
+        )
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+                client = AIClient("http://ai.test", TOKEN, client=http)
+                bound = client.bind(await client.identity("search"))
+                payload = {
+                    "scope": "selected-report",
+                    "query": "Quote the original sentence containing evidence.",
+                    "lexicalEvidenceTerms": ["evidence"],
+                    "documents": [{**DOCUMENTS[0], "blocks": sections}],
+                }
+                cold = await bound.call("search.library_retrieve", payload)
+                assert cold["mode"] == "lexical" and not decisions
+                await app.state.context.data_bank_pageindex.wait_for_indexing()
+                ready = await bound.call("search.library_retrieve", payload)
+                assert ready["mode"] == "pageindex"
+                assert ready["_modelCalls"] == 1
+                assert [hit["text"] for hit in ready["hits"]] == [passage]
+                answer = await bound.call(
+                    "search.library_answer", {"question": payload["query"], "retrieval": ready}
+                )
+                assert [source["text"] for source in answer["sources"]] == [quote]
+                forced = await bound.call(
+                    "search.library_retrieve", {**payload, "strategy": "hybrid"}
+                )
+                assert forced == cold
+                assert len(decisions) == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("preindex", [False, True])
+def test_real_rpc_reuses_embedding_adapter_and_qdrant_in_an_independent_collection(
+    tmp_path, preindex
+):
     async def scenario():
         points, requests, embedding_batches = {}, [], []
+        build_started, release_build = asyncio.Event(), asyncio.Event()
 
-        def upstream(request):
+        def matching(query_filter):
+            def matches(point):
+                for condition in query_filter["must"]:
+                    actual = point["payload"].get(condition["key"])
+                    if "match" in condition:
+                        match = condition["match"]
+                        if "any" in match and actual not in match["any"]:
+                            return False
+                        if "value" in match and actual != match["value"]:
+                            return False
+                    if "range" in condition:
+                        bounds = condition["range"]
+                        if "gt" in bounds and not actual > bounds["gt"]:
+                            return False
+                        if "lte" in bounds and not actual <= bounds["lte"]:
+                            return False
+                return True
+
+            return [point for point in points.values() if matches(point)]
+
+        async def upstream(request):
             payload = json.loads(request.content) if request.content else {}
             requests.append((request.method, request.url.path, payload))
             if request.url.host == "embedding.test":
                 embedding_batches.append(payload["input"])
+                if payload["input"] != ["vacation"]:
+                    build_started.set()
+                    await release_build.wait()
                 return httpx.Response(
                     200,
                     json={
@@ -76,17 +204,35 @@ def test_real_rpc_reuses_embedding_adapter_and_qdrant_in_an_independent_collecti
                     },
                 )
             if request.method == "PUT" and request.url.path.endswith("/points"):
+                for point in payload["points"]:
+                    assert set(point["payload"]) == {"chunkId", "storageId", "expiresAt", "ready"}
+                    assert point["payload"]["ready"] is False
                 points.update((point["id"], point) for point in payload["points"])
+            if request.url.path.endswith("/points/count"):
+                assert payload["exact"] is True
+                assert {"key": "ready", "match": {"value": True}} in payload["filter"]["must"]
+                return httpx.Response(
+                    200, json={"result": {"count": len(matching(payload["filter"]))}}
+                )
+            if request.url.path.endswith("/points/payload"):
+                for point in matching(payload["filter"]):
+                    point["payload"].update(payload["payload"])
+            if request.url.path.endswith("/points/delete"):
+                for point in matching(payload["filter"]):
+                    del points[point["id"]]
             if request.url.path.endswith("/points/query"):
-                storage = payload["filter"]["must"][0]["match"]["value"]
+                filters = {condition["key"]: condition for condition in payload["filter"]["must"]}
+                assert filters["storageId"]["match"]["any"]
+                assert filters["ready"]["match"]["value"] is True
+                assert "gt" in filters["expiresAt"]["range"]
+                assert payload["with_payload"] == ["chunkId"] and not payload["with_vector"]
                 return httpx.Response(
                     200,
                     json={
                         "result": {
                             "points": [
-                                point
-                                for point in points.values()
-                                if point["payload"]["storageId"] == storage
+                                {"payload": {"chunkId": point["payload"]["chunkId"]}}
+                                for point in matching(payload["filter"])
                             ]
                         }
                     },
@@ -104,9 +250,50 @@ def test_real_rpc_reuses_embedding_adapter_and_qdrant_in_an_independent_collecti
                     bound = client.bind(identity)
                     payload = {
                         "scope": "shared-library",
+                        "libraryScope": "library-catalog",
                         "documents": DOCUMENTS,
                         "query": "vacation",
                     }
+                    upload_snapshot = {
+                        "scope": "library-index-worker",
+                        "libraryScope": payload["libraryScope"],
+                        "documents": DOCUMENTS,
+                    }
+                    try:
+                        if preindex:
+                            assert await asyncio.wait_for(
+                                bound.call("search.library_preindex", upload_snapshot), 2
+                            ) == {"status": "queued", "documentCount": 1}
+                        else:
+                            cold = await asyncio.wait_for(
+                                bound.call("search.library_retrieve", payload), 2
+                            )
+                        await asyncio.wait_for(build_started.wait(), 2)
+                        if preindex:
+                            assert await asyncio.wait_for(
+                                bound.call("search.library_preindex", upload_snapshot), 2
+                            ) == {"status": "queued", "documentCount": 1}
+                            assert not app.state.context.data_bank_retrieval.cache
+                            assert app.state.context.data_bank_pageindex is None
+                            assert "search" not in app.state.context.models
+                        else:
+                            pending = await asyncio.wait_for(
+                                bound.call("search.library_retrieve", payload), 2
+                            )
+                            assert cold["mode"] == pending["mode"] == "lexical"
+                            assert cold["hits"] == pending["hits"]
+                        assert not any(path.endswith("/points/query") for _, path, _ in requests)
+                        assert ["vacation"] not in embedding_batches
+                    finally:
+                        release_build.set()
+                    await asyncio.wait_for(
+                        app.state.context.data_bank_retrieval.wait_for_indexing(), 2
+                    )
+                    if preindex:
+                        assert await bound.call("search.library_preindex", upload_snapshot) == {
+                            "status": "ready",
+                            "documentCount": 1,
+                        }
                     first = await bound.call("search.library_retrieve", payload)
                     second = await bound.call("search.library_retrieve", payload)
                     assert first == second
@@ -142,6 +329,53 @@ def test_search_pin_covers_effective_data_bank_embedding_configuration(tmp_path)
     assert identity["configurationFingerprint"] != changed["configurationFingerprint"]
     assert "fixture-only-private-key" not in json.dumps(identity)
     assert TOKEN not in json.dumps(identity)
+
+
+def test_data_bank_qdrant_does_not_reuse_idle_http_connections(tmp_path, monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+
+    async def scenario():
+        connections = 0
+
+        async def respond(reader, writer):
+            nonlocal connections
+            connections += 1
+            header = f"X-Test-Connection: {connections}\r\n".encode("ascii")
+            try:
+                while True:
+                    await reader.readuntil(b"\r\n\r\n")
+                    writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n" + header + b"\r\n")
+                    await writer.drain()
+            except (asyncio.IncompleteReadError, ConnectionError):
+                pass
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(respond, "127.0.0.1", 0)
+        base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        app = create_app(settings(tmp_path, STUDIO_QDRANT_URL=base_url))
+        context = app.state.context
+        async with server, app.router.lifespan_context(app):
+            engine = retrieval_engine(context)
+            shared = context.client
+            vectors = engine.vectors.client
+            assert engine.embeddings.client is shared
+            assert vectors is not shared
+
+            async def connection_ids(client):
+                first = await client.get(base_url)
+                second = await client.get(base_url)
+                return first.headers["X-Test-Connection"], second.headers["X-Test-Connection"]
+
+            shared_first, shared_second = await connection_ids(shared)
+            assert shared_first == shared_second
+            vector_first, vector_second = await connection_ids(vectors)
+            assert vector_first != vector_second
+            assert shared_first not in (vector_first, vector_second)
+        assert shared.is_closed and vectors.is_closed
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(
@@ -285,3 +519,63 @@ def test_snapshot_capacity_has_its_own_actionable_rpc_error(tmp_path, monkeypatc
         assert "请指定资料 ID 或完整名称" in error["message"]
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("responses", "cause"),
+    [
+        ((httpx.RemoteProtocolError, None), None),
+        ((httpx.RemoteProtocolError, httpx.RemoteProtocolError), httpx.RemoteProtocolError),
+        ((httpx.ReadTimeout,), httpx.ReadTimeout),
+        ((503,), httpx.HTTPStatusError),
+    ],
+)
+def test_data_bank_query_retries_one_interrupted_connection_only(tmp_path, responses, cause):
+    requests = []
+
+    def respond(request):
+        kind = responses[len(requests)]
+        requests.append(request)
+        if kind is None:
+            return httpx.Response(
+                200, json={"result": {"points": [{"payload": {"chunkId": "b1"}}]}}
+            )
+        if isinstance(kind, int):
+            return httpx.Response(kind)
+        raise kind("Mock transport failure", request=request)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            vectors = DataBankVectors(settings(tmp_path).studio, client)
+            if cause is None:
+                assert await vectors.search(["version-id"], [1.0], 5) == ["b1"]
+            else:
+                with pytest.raises(ServiceError) as caught:
+                    await vectors.search(["version-id"], [1.0], 5)
+                assert caught.value.code == "vector-store-failed"
+                assert isinstance(caught.value.__cause__, cause)
+
+    asyncio.run(scenario())
+    assert len(requests) == len(responses)
+    assert all(request.method == "POST" for request in requests)
+    assert all(request.url.path.endswith("/points/query") for request in requests)
+    assert len({request.content for request in requests}) == 1
+
+
+def test_data_bank_index_write_does_not_retry_interrupted_connection(tmp_path):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        raise httpx.RemoteProtocolError("Mock interrupted write", request=request)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            vectors = DataBankVectors(settings(tmp_path).studio, client)
+            with pytest.raises(ServiceError) as caught:
+                await vectors.prune_expired()
+            assert isinstance(caught.value.__cause__, httpx.RemoteProtocolError)
+
+    asyncio.run(scenario())
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/points/delete")

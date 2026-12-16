@@ -22,15 +22,14 @@ const vite = await createServer({
   }).map(([key, value]) => [`import.meta.env.${key}`, JSON.stringify(value)])),
 });
 const errors = [], writes = [], unexpected = [], requests = [], requestFailures = [], assistantWidths = [], headerGeometries = [], editorChromeGeometries = [];
-const routes = [
-  ['/files-center', '.files-center-container'], ['/assistant', '.assistant-page'], ['/users', '.user-management-page'],
-];
 const navigationAccount = { user: { id: '0123456789abcdef0123456789abcdef', username: 'navigation-test', displayName: 'Navigation', role: 'member', documentPermission: 'edit', active: true, createdAt: '2026-12-10T00:00:00Z' } };
 const reviewCase = { review_case_id: 'navigation-case', html_file_id: 'navigation-html', html_filename: 'Navigation document with a deliberately long title — '.repeat(12).trim(), created_at: '2026-11-21T00:00:00Z', update_at: '2026-11-21T00:00:00Z' };
 const sourceHtml = `<!doctype html><html><body><p id="navigation-paragraph" data-anno="${'long-value-'.repeat(300)}">Navigation preserves this editor.</p>${'\n<!-- More source lines -->'.repeat(80)}${Array.from({ length: 50 }, (_, index) => `\n<p>Visible fixture passage ${index + 1}. Keyboard navigation must keep this document readable below its controls.</p>`).join('')}</body></html>`;
 Object.assign(reviewCase, { html: sourceHtml, html_version: '0'.repeat(32) });
 let browser, page;
 let libraryUnavailable = false;
+let signedIn = true;
+let registrationEnabled = true;
 try {
   await vite.listen();
   const origin = new URL(vite.resolvedUrls.local[0]).origin;
@@ -59,11 +58,14 @@ try {
       if (request.method() === 'POST' && url.pathname === '/api/auth/session/renew') return json(navigationAccount);
       if (request.method() !== 'GET') { writes.push(`${request.method()} ${url.pathname}`); return json({ error: 'Navigation must not write or call models.' }, 500); }
       if (url.pathname === '/api/library' && libraryUnavailable) return json({ message: 'Library unavailable' }, 503);
+      if (url.pathname === '/api/auth/me' && !signedIn) return json({ error: 'Not signed in' }, 401);
       const body = new Map([
         ['/api/auth/me', navigationAccount],
-        ['/api/auth/status', { setupRequired: false, registrationEnabled: true }],
+        ['/api/auth/status', { setupRequired: false, registrationEnabled }],
         ['/api/auth/users', { items: [] }],
         ['/api/library', { items: [], total: 0, page: 1, size: 10, counts: { file: 0, reference: 0 } }],
+        ['/api/risks', { items: [], coverage: { scanned: 0, unavailable: 0 } }],
+        ['/api/risks/processed', { items: [] }],
         ['/api/html-documents/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
         ['/api/legal/state', { configured: false, conversations: [] }],
@@ -147,6 +149,32 @@ try {
     }
   }
 
+  signedIn = false;
+  registrationEnabled = false;
+  const returnPath = '/assistant?conversation=pilot';
+  const registrationQuery = new URLSearchParams({ next: returnPath, mode: 'register' });
+  await page.goto(origin + '/login?' + registrationQuery, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('.auth-switch')?.textContent.includes('账号由管理员开通'));
+  assert.equal(new URL(page.url()).searchParams.get('mode'), null);
+  assert.equal(new URL(page.url()).searchParams.get('next'), returnPath);
+  assert.equal(await page.$('#auth-switch-mode'), null);
+  assert.equal(await page.$('#auth-confirm-password'), null);
+  await page.waitForSelector('#auth-submit[aria-disabled="false"]');
+
+  registrationEnabled = true;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#auth-switch-mode');
+  await page.click('#auth-switch-mode');
+  await page.waitForSelector('#auth-confirm-password');
+  assert.equal(new URL(page.url()).searchParams.get('next'), returnPath);
+  signedIn = true;
+
+  await page.goto(origin + '/login', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.risk-dashboard h1', { visible: true });
+  assert.equal(new URL(page.url()).pathname, '/', 'Login opens the risk dashboard by default');
+  await active('/');
+  assert.equal(await page.$eval('.risk-dashboard h1', heading => heading.textContent), 'Dashboard');
+
   for (const removed of ['/search', '/memory', '/evolution', '/agent', '/flows', '/flows?view=runs&task=retired', '/human-loop', '/human-loop/material/retired']) {
     await page.goto(origin + removed, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.files-center-container');
@@ -158,8 +186,11 @@ try {
   assert.equal(new URL(page.url()).pathname, '/files-center', 'The removed evaluation route falls back to the file center');
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', link => link.getAttribute('aria-label')), 'Data Bank');
   assert.equal(await page.$eval('.app-navigation a[href="/assistant"]', link => link.getAttribute('aria-label')), 'Assistant');
+  assert.equal(await page.$eval('.app-navigation a[href="/"]', link => link.getAttribute('aria-label')), 'Dashboard');
+  assert.equal(await page.$eval('.app-brand', link => link.getAttribute('href')), '/');
   await Promise.all([
     page.waitForSelector('.app-brand wt-icon-dashboard svg'),
+    page.waitForSelector('.app-navigation a[href="/"] wt-icon-dashboard svg'),
     page.waitForSelector('.app-navigation a[href="/files-center"] wt-icon-article svg'),
     page.waitForSelector('.app-navigation a[href="/assistant"] wt-icon-tips svg'),
     page.waitForSelector('.app-navigation-collapse wt-icon-left_panel_close svg'),
@@ -170,7 +201,7 @@ try {
       return [width, height];
     }),
   );
-  assert.deepEqual(iconSizes, [[18, 18], [18, 18]]);
+  assert.deepEqual(iconSizes, [[18, 18], [18, 18], [18, 18]]);
   await assertEmptyLibraryFits('An empty Data Bank');
   libraryUnavailable = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -181,7 +212,7 @@ try {
   await page.waitForSelector('.files-center-container');
   await page.evaluate(() => { window.__platformNavigationMarker = 'same-react-document'; window.__navigationContent = document.querySelector('.files-center-container'); });
   await sidebarWidth(200);
-  assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), routes.map(([href]) => href));
+  assert.deepEqual(await page.$$eval('.app-navigation a', elements => elements.map(element => element.getAttribute('href'))), ['/', '/assistant', '/files-center', '/users']);
   const desktop = await page.evaluate(() => {
     const sidebar = document.querySelector('.app-sidebar').getBoundingClientRect();
     const content = document.querySelector('.app-content').getBoundingClientRect();
@@ -264,7 +295,9 @@ try {
   await page.waitForSelector(open, { visible: true }); await page.waitForSelector('#platform-navigation', { hidden: true });
   assert.equal(await page.$eval(open, element => element === document.activeElement), true, 'Escape returns focus to the navigation toggle');
   await page.click(open); await page.click(close); await page.waitForSelector('#platform-navigation', { hidden: true });
-  for (const [href, selector] of [...routes.slice(1).reverse(), routes[0]]) await navigate(href, selector, true);
+  await navigate('/users', '.user-management-page', true);
+  await navigate('/assistant', '.assistant-page', true);
+  await navigate('/files-center', '.files-center-container', true);
   assert.ok(await page.$eval(libraryTable, viewport => {
     viewport.scrollLeft = viewport.scrollWidth;
     return viewport.scrollLeft > 0;

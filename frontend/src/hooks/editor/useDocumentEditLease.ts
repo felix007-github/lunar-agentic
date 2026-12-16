@@ -35,6 +35,7 @@ export function useDocumentEditLease(
   }>();
   const lease = useRef<{ url: string; id: string; until: number } | null>(null);
   const retryRequest = useRef<(() => void) | null>(null);
+  const closeRequest = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (!url) return;
@@ -46,6 +47,8 @@ export function useDocumentEditLease(
     let timer: number | undefined;
     let expires: number | undefined;
     let request: AbortController | undefined;
+    let acquiring: Promise<unknown> | undefined;
+    let closing: Promise<void> | undefined;
     let holding: AbortController | undefined;
     let holdRetryAfter = 0;
     let events: EventSource | undefined;
@@ -86,7 +89,7 @@ export function useDocumentEditLease(
       if (!mayHoldLease || currentSessionVersion() !== session) return;
       mayHoldLease = false;
       // The token is unique to this view. An old tab cannot release a replacement lease.
-      void releaseDocumentEditLease(targetUrl, id).catch(() => undefined);
+      return releaseDocumentEditLease(targetUrl, id).then(() => true, () => false);
     }
 
     function stopWatching() {
@@ -96,7 +99,7 @@ export function useDocumentEditLease(
     }
 
     function refreshSoon() {
-      if (paused || sessionSignal.aborted) return;
+      if (paused || sessionSignal.aborted || document.visibilityState !== "visible") return;
       if (request) refreshQueued = true;
       else void refresh();
     }
@@ -104,7 +107,7 @@ export function useDocumentEditLease(
     function scheduleRefresh() {
       if (paused || sessionSignal.aborted || request) return;
       window.clearTimeout(timer);
-      if (holding) return;
+      if (holding || (!mayHoldLease && document.visibilityState !== "visible")) return;
       if (refreshQueued || statusCheckFailed || !streamTracksExpiry || lease.current) {
         timer = window.setTimeout(() => { void refresh(); }, refreshQueued ? 0 : POLL_MS);
       }
@@ -171,10 +174,12 @@ export function useDocumentEditLease(
     }
 
     function startWatching() {
+      if (document.visibilityState !== "visible") return;
       if (events && events.readyState !== EventSource.CLOSED) return;
       stopWatching();
       events = watchDocumentEditLease(targetUrl, {
         onReady(tracksExpiry) {
+          if (document.visibilityState !== "visible") return;
           streamTracksExpiry = tracksExpiry;
           refreshSoon();
         },
@@ -199,8 +204,10 @@ export function useDocumentEditLease(
       if (requestingEdit) mayHoldLease = true;
       let granted = false;
       try {
-        const result = await checkDocumentEditLease(targetUrl, id, requestingEdit, signal, renewOnly);
-        if (controller.signal.aborted || sessionSignal.aborted) return;
+        const check = checkDocumentEditLease(targetUrl, id, requestingEdit, signal, renewOnly);
+        if (requestingEdit && !renewOnly) acquiring = check;
+        const result = await check;
+        if (paused || controller.signal.aborted || sessionSignal.aborted) return;
         statusCheckFailed = false;
         if (!result.acquired || !requestingEdit) {
           clearOwnership();
@@ -228,7 +235,7 @@ export function useDocumentEditLease(
         refreshQueued = false;
         void startHolding();
       } catch (error) {
-        if (controller.signal.aborted || sessionSignal.aborted) return;
+        if (paused || controller.signal.aborted || sessionSignal.aborted) return;
         clearOwnership();
         if (requestingEdit && error instanceof DocumentEditPermissionDenied) {
           release();
@@ -246,6 +253,7 @@ export function useDocumentEditLease(
         }
         publish("unavailable");
       } finally {
+        acquiring = undefined;
         request = undefined;
         scheduleRefresh();
       }
@@ -269,7 +277,15 @@ export function useDocumentEditLease(
       stopHolding();
       stopWatching();
       clearOwnership();
-      release();
+      return release();
+    }
+
+    async function prepareToClose() {
+      paused = true;
+      publish("viewing");
+      // Let an initial acquisition finish before deleting its token. Renewal cannot acquire a lease.
+      await acquiring?.catch(() => undefined);
+      if (await pause() === false) mayHoldLease = true;
     }
 
     function hide(event: PageTransitionEvent) {
@@ -295,7 +311,18 @@ export function useDocumentEditLease(
       }
     }
 
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        checkOnFocus();
+        return;
+      }
+      // Passive presence streams in background tabs occupy shared HTTP connections.
+      stopWatching();
+      if (!mayHoldLease) window.clearTimeout(timer);
+    }
+
     retryRequest.current = retry;
+    closeRequest.current = () => closing ??= prepareToClose();
     void refresh();
     sessionSignal.addEventListener("abort", () => {
       stopHolding();
@@ -304,19 +331,21 @@ export function useDocumentEditLease(
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", resume);
     window.addEventListener("focus", checkOnFocus);
-    document.addEventListener("visibilitychange", checkOnFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       pause();
       lifetime.abort();
       retryRequest.current = null;
+      closeRequest.current = null;
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", resume);
       window.removeEventListener("focus", checkOnFocus);
-      document.removeEventListener("visibilitychange", checkOnFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [url, acquire, prepareToEdit, onPermissionDenied]);
 
   const retry = useCallback(() => retryRequest.current?.(), []);
+  const releaseBeforeClose = useCallback(() => closeRequest.current?.(), []);
   const currentLeaseId = useCallback(() => {
     const owned = lease.current;
     return owned && owned.url === url && owned.until > Date.now() ? owned.id : undefined;
@@ -326,6 +355,7 @@ export function useDocumentEditLease(
     state: current?.state ?? (acquire ? "checking" : "viewing"),
     editor: current?.editor ?? null,
     currentLeaseId,
+    releaseBeforeClose,
     retry,
   };
 }

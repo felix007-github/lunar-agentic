@@ -18,12 +18,15 @@ class Context:
         self.settings = settings
         self.overrides = dict(overrides or {})
         self.client = None
+        self.data_bank_vector_client = None
         self.models = {}
+        self.data_bank_pageindex = None
         self.role_configs = {
             role: copy.deepcopy(settings.role_config(role)) for role in ("search", "studio")
         }
         self.capacity = asyncio.Semaphore(settings.concurrency)
         self.library_retrieval_capacity = asyncio.Semaphore(min(2, settings.concurrency))
+        self.library_preindex_capacity = asyncio.Semaphore(1)
         self.model_capacities = {
             "search": asyncio.Semaphore(settings.search_model_concurrency),
             "studio": asyncio.Semaphore(settings.concurrency),
@@ -32,6 +35,8 @@ class Context:
     def capacity_for(self, operation):
         if operation == "search.library_retrieve":
             return self.library_retrieval_capacity
+        if operation == "search.library_preindex":
+            return self.library_preindex_capacity
         return self.capacity
 
     def model(self, role):
@@ -50,10 +55,29 @@ class Context:
     @asynccontextmanager
     async def lifespan(self, _app):
         injected = self.overrides.get("http_client")
-        async with httpx.AsyncClient(follow_redirects=False) as client:
+        # A forwarded Qdrant connection can close before its next HTTP request.
+        async with (
+            httpx.AsyncClient(follow_redirects=False) as client,
+            httpx.AsyncClient(
+                follow_redirects=False, limits=httpx.Limits(max_keepalive_connections=0)
+            ) as vector_client,
+        ):
             self.client = injected or client
+            self.data_bank_vector_client = injected or vector_client
             self.models.clear()
-            yield
+            try:
+                yield
+            finally:
+                try:
+                    if self.data_bank_pageindex is not None:
+                        await self.data_bank_pageindex.aclose()
+                finally:
+                    self.data_bank_pageindex = None
+                    engine = getattr(self, "data_bank_retrieval", None)
+                    self.data_bank_retrieval = None
+                    close = getattr(engine, "aclose", None)
+                    if close is not None:
+                        await close()
 
 
 class LimitedModel:

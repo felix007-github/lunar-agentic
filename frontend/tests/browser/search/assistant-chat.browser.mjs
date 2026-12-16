@@ -70,8 +70,12 @@ try {
   await page.setViewport({ width: 1440, height: 1000 });
 
   const apiWrites = [];
+  const completionReads = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && path.startsWith('/api/legal/chat/requests/')) {
+      completionReads.push(path);
+    }
     // Opening the picker with the keyboard can renew the login session.
     if (path === '/api/auth/session/renew') return;
     if (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
@@ -127,6 +131,28 @@ try {
   assert.equal(await page.$('.stream-status'), null);
   const greeting = await page.$eval('.assistant .message-content', node => node.textContent);
   assert.match(greeting, /你好，可以直接告诉我需要检索什么资料/);
+  assert.deepEqual(completionReads, [], 'The verified completion can render without rereading history');
+  const timing = await page.$eval('#status', node => ({
+    answerRequestMs: node.dataset.answerRequestMs,
+    answerStreamMs: node.dataset.answerStreamMs,
+    answerDisplayMs: node.dataset.answerDisplayMs,
+    createAwaitMs: node.dataset.answerCreateAwaitMs,
+    createFetchMs: node.dataset.answerCreateFetchMs,
+    createQueueMs: node.dataset.answerCreateNetworkQueueMs,
+    createTtfbMs: node.dataset.answerCreateTtfbMs,
+    createFetchEpochMs: node.dataset.answerCreateFetchEpochMs,
+    createRequestEpochMs: node.dataset.answerCreateRequestEpochMs,
+    createResponseEpochMs: node.dataset.answerCreateResponseEpochMs,
+    createEndEpochMs: node.dataset.answerCreateEndEpochMs,
+  }));
+  assert.ok(Number(timing.answerStreamMs) > 0, JSON.stringify(timing));
+  assert.ok(Number(timing.answerDisplayMs) >= Number(timing.answerRequestMs) + Number(timing.answerStreamMs) - 1);
+  assert.ok(Object.values(timing).every(value => Number.isFinite(Number(value))), JSON.stringify(timing));
+  assert.ok(Number(timing.createAwaitMs) >= Number(timing.createFetchMs) - 1);
+  assert.ok(Number(timing.createFetchMs) >= Number(timing.createQueueMs) + Number(timing.createTtfbMs) - 1);
+  assert.ok(Number(timing.createFetchEpochMs) <= Number(timing.createRequestEpochMs));
+  assert.ok(Number(timing.createRequestEpochMs) <= Number(timing.createResponseEpochMs));
+  assert.ok(Number(timing.createResponseEpochMs) <= Number(timing.createEndEpochMs));
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-request-id]');
@@ -153,6 +179,7 @@ try {
   const citation = await page.$eval('.library-answer-citations a', link => link.getAttribute('href'));
   assert.match(citation, new RegExp(`^/human-loop/${item.id}#.*citation=`));
   const requestId = await page.$$eval('.assistant.complete', messages => messages.at(-1).dataset.messageRequest);
+  assert.ok(!completionReads.includes('/api/legal/chat/requests/' + encodeURIComponent(requestId)));
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.library-answer-citations a');

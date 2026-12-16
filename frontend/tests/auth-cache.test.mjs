@@ -7,7 +7,7 @@ const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorag
 const vite = await createServer({
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true }, root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 const cache = await vite.ssrLoadModule('/src/auth/session-cache.ts');
 const values = new Map();

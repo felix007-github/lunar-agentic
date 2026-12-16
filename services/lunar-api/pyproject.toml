@@ -17,6 +17,7 @@ dependencies = [
     "anyio>=4,<5",
     "psycopg[binary,pool]>=3.2,<4",
     "argon2-cffi>=25.1,<26",
+    "pypdf>=6.21.4,<7",
 ]
 
 [project.scripts]

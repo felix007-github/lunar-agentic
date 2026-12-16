@@ -9,7 +9,7 @@ const vite = await createServer({
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 after(() => vite.close());
 const { default: chatReducer, chatActions: actions, selectDocumentChat, selectChatSyncError } =

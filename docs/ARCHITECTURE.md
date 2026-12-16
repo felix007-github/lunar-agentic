@@ -82,7 +82,7 @@ AI 启动时冻结实现与按角色计算的有效配置 HMAC 指纹。API 通�
 
 后续注册账号为普通用户，私有工作区从空开始，同时可浏览已有共享资料。管理员可创建和管理账号，并管理共享 Data Bank 条目；至少保留一位启用的管理员，不能停用当前账号。共享资料管理不授予他人的会话、Run 或私有编辑工作区读取权，变更角色也不转移工作区所有权。
 
-根认证中间件保护业务 `/api`、SSE、下载及 Swagger/OpenAPI。`/health`、注册状态的公开读取方法，以及注册、登录、退出的公开 POST 方法不要求已有会话；退出仍会撤销所带会话。`OPTIONS` 交由 CORS 策略处理。API 写请求必须带配置允许的 Origin，登录和注册也不例外；Host/Origin 与 CORS 负责 HTTP 访问边界，账号身份与权限由认证模块校验。
+根认证中间件保护业务 `/api`、SSE、下载及 Swagger/OpenAPI。`/health`、注册状态、登录和退出不要求已有会话，退出仍会撤销所带会话。开发模式支持公开注册。配置 `LUNAR_PUBLIC_ORIGIN` 后关闭公开注册，账号由管理员开通。`OPTIONS` 交由 CORS 策略处理。API 写请求必须带配置允许的准确 Origin。Host、Origin 与 CORS 负责 HTTP 访问边界，账号身份与权限由认证模块校验。
 
 登录使用 `lunar_session` Cookie（HttpOnly、SameSite=Lax、Path=/），服务端仅存随机令牌的 SHA-256 摘要，密码使用 Argon2id。`AUTH_SESSION_HOURS` 默认 `24`，范围 1—168 小时，控制会话闲置期限。用户操作触发活动续期，读取当前用户只校验会话。每个账号最多保留 10 个会话。退出撤销当前会话；改密保留当前会话、撤销其他会话；停用或角色变更撤销目标账号全部会话。HTTPS 应启用 `AUTH_COOKIE_SECURE`。具体字段、限速和接口见 [Auth 说明](../services/lunar-api/docs/auth.md)。
 
@@ -152,7 +152,7 @@ Assistant 的旧法律检索、Skill 评估和搜索续跑已退役。历史会�
 
 API 业务配置入口是 `services/lunar-api/.env`；模型配置集中到 `services/lunar-ai/.env`，兼容旧 API 文件中的模型设置。公共 `AI_*` 提供默认值，`STUDIO_`、`SEARCH_` 覆盖对应角色；模型和向量服务密钥只保留在 AI 配置对象中，API 保留公开元信息与内部调用令牌。`lunar_ai.integrations.models` 保留不同角色的响应策略：Studio 的 UTF-16 限额和连接前重试，Search 的码点限额、非空校验与零传输重试。共享源码与依赖参与执行身份。
 
-统一开发启动器管理 API、AI、前端三个进程和端口；不安装依赖，不管理生产部署，DEX 保持独立。当前提供平台账号登录、管理员权限和用户工作区隔离，HTTP 策略仍面向本机 Host/Origin。远程部署还需单独设计 TLS、代理与允许来源、Cookie 安全配置及运行容量，不能只放开监听地址。安装、端口、配置和测试见[服务开发说明](development/services.md)。
+统一开发启动器管理 API、AI、前端三个进程和端口，DEX 保持独立。日常开发使用本机 Host 和 Origin。内网试点在同机 TLS 代理上提供前端和业务 API，使用 `LUNAR_PUBLIC_ORIGIN` 校验公开 HTTPS 域名和写请求来源，并使用 Secure Cookie。安装、端口、配置和测试见[服务开发说明](development/services.md)，部署与账号准入见[单团队内网试点](deployment/INTRANET_PILOT.md)。
 
 ## 历史路径与演进条件
 

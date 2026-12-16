@@ -22,16 +22,22 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
   const collapseLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const navigation = [
     {
-      to: "/files-center",
-      label: "Data Bank",
-      icon: "article",
-      active: pathname === "/files-center",
+      to: "/",
+      label: "Dashboard",
+      icon: "dashboard",
+      active: pathname === "/",
     },
     {
       to: "/assistant",
       label: "Assistant",
       icon: "tips",
       active: pathname === "/assistant",
+    },
+    {
+      to: "/files-center",
+      label: "Data Bank",
+      icon: "article",
+      active: pathname === "/files-center",
     },
   ];
 
@@ -48,7 +54,7 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
         <div className="app-sidebar-header">
           <Link
             className="app-brand"
-            to="/files-center"
+            to="/"
             aria-label="Lunar Agent 首页"
             onClick={() => onCloseMenu()}
           >

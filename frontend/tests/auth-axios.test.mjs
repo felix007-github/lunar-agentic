@@ -7,7 +7,7 @@ const vite = await createServer({
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true }, root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 const { default: client } = await vite.ssrLoadModule('/src/services/http-client.ts');
 const session = await vite.ssrLoadModule('/src/services/authenticated-fetch.mjs');

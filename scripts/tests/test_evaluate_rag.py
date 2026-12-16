@@ -116,6 +116,136 @@ class RagEvaluationTests(unittest.TestCase):
         self.assertEqual(calls[1][1], [])
         self.assertNotIn("expected", json.dumps(calls))
 
+    def test_fallback_evidence_cannot_pass_or_inflate_the_requested_mode(self):
+        async def retrieve(_scope, _documents, query, _limit):
+            if query == "Fallback question":
+                return {
+                    "mode": "lexical",
+                    "hits": [hit()],
+                    "fallbackReason": "vector-search-timeout",
+                }
+            return {"mode": "hybrid", "hits": [hit(block_id="b")]}
+
+        expected = [{"itemId": "example", "revision": "v1", "blockIds": ["a"]}]
+        dataset = {
+            "id": "test",
+            "documents": [document()],
+            "cases": [
+                {
+                    "id": "matched",
+                    "query": "Hybrid question",
+                    "expected": expected,
+                    "tags": ["cross-language"],
+                },
+                {
+                    "id": "fallback",
+                    "query": "Fallback question",
+                    "expected": expected,
+                    "tags": ["cross-language", "cross-document"],
+                },
+            ],
+        }
+        report = asyncio.run(EVAL["evaluate"](dataset, retrieve, expected_mode="hybrid"))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["metrics"]["modeMatchedCases"], 1)
+        self.assertEqual(report["metrics"]["fallbackCases"], 1)
+        self.assertEqual(report["metrics"]["fallbackReasons"], {"vector-search-timeout": 1})
+        self.assertEqual(report["metrics"]["actualModes"], {"hybrid": 1, "lexical": 1})
+        self.assertEqual(report["metrics"]["recallAtK"], 0)
+        self.assertEqual(report["metrics"]["mrr"], 0)
+        fallback = report["cases"][1]
+        self.assertEqual(fallback["status"], "fallback")
+        self.assertEqual(fallback["expectedMode"], "hybrid")
+        self.assertEqual(fallback["mode"], "lexical")
+        self.assertEqual(fallback["fallbackReason"], "vector-search-timeout")
+        self.assertEqual(fallback["retrieval"]["recallAtK"], 1)
+        self.assertEqual(report["metricsByTag"]["cross-language"]["recallAtK"], 0)
+        self.assertIsNone(report["metricsByTag"]["cross-document"]["recallAtK"])
+
+    def test_missing_or_unknown_mode_cannot_pass_a_named_run(self):
+        dataset = {
+            "id": "test",
+            "documents": [document()],
+            "cases": [{"id": "case", "query": "Question", "expected": []}],
+        }
+        for actual_mode in (None, "unexpected"):
+            with self.subTest(actual_mode=actual_mode):
+
+                async def retrieve(*_args, mode=actual_mode):
+                    return {"mode": mode, "hits": [hit()]}
+
+                report = asyncio.run(EVAL["evaluate"](dataset, retrieve, expected_mode="lexical"))
+                self.assertFalse(report["passed"])
+                self.assertEqual(report["metrics"]["modeMatchedCases"], 0)
+                self.assertEqual(report["cases"][0]["status"], "error")
+
+    def test_offline_no_answer_fixture_is_separate_from_model_evidence(self):
+        calls = []
+
+        async def retrieve(_scope, _documents, query, _limit):
+            return {"mode": "lexical", "hits": [hit()] if query == "Known question" else []}
+
+        async def abstain(question, retrieval):
+            calls.append((question, retrieval))
+            return {"summary": {"conclusion": "没有找到足够的原文依据。"}, "sources": []}
+
+        dataset = {
+            "id": "test",
+            "documents": [document()],
+            "cases": [
+                {
+                    "id": "known",
+                    "query": "Known question",
+                    "expected": [{"itemId": "example", "revision": "v1", "blockIds": ["a"]}],
+                },
+                {
+                    "id": "none",
+                    "query": "Missing question",
+                    "expected": [],
+                    "mustAbstain": True,
+                    "tags": ["unanswerable"],
+                },
+            ],
+        }
+        report = asyncio.run(
+            EVAL["evaluate"](dataset, retrieve, expected_mode="lexical", fixture_abstention=abstain)
+        )
+        self.assertTrue(report["passed"])
+        self.assertEqual(calls, [("Missing question", {"mode": "lexical", "hits": []})])
+        self.assertTrue(report["cases"][1]["abstentionFixture"]["abstentionCorrect"])
+        self.assertEqual(report["metrics"]["fixtureAbstentionAccuracy"], 1)
+        self.assertEqual(report["metricsByTag"]["unanswerable"]["fixtureAbstentionAccuracy"], 1)
+        self.assertFalse(report["generationEvaluated"])
+        self.assertIsNone(report["metrics"]["unanswerableAbstentionAccuracy"])
+
+    def test_candidate_scope_is_applied_after_snapshot_without_gold(self):
+        calls = []
+        distractor = {**document(), "itemId": "outside"}
+        revised = document("v2")
+
+        async def retrieve(_scope, documents, query, _limit):
+            calls.append((documents, query))
+            return {"mode": "pageindex", "hits": [hit("v2")]}
+
+        dataset = {
+            "id": "test",
+            "documents": [document(), distractor],
+            "snapshots": {"changed": {"replace": [revised]}},
+            "cases": [
+                {
+                    "id": "scoped",
+                    "query": "Which section?",
+                    "expected": [{"itemId": "example", "revision": "v2", "blockIds": ["a"]}],
+                    "snapshot": "changed",
+                    "candidateItemIds": ["example"],
+                }
+            ],
+        }
+        report = asyncio.run(EVAL["evaluate"](dataset, retrieve, expected_mode="pageindex"))
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["metrics"]["recallAtK"], 1)
+        self.assertEqual(calls, [([revised], "Which section?")])
+
     def test_failure_report_does_not_expose_provider_details(self):
         async def retrieve(*_args):
             raise RuntimeError("secret-key-in-private-provider-url")
@@ -145,6 +275,7 @@ class RagEvaluationTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--mode", result.stdout)
+        self.assertIn("--retrieval-mode", result.stdout)
 
 
 if __name__ == "__main__":

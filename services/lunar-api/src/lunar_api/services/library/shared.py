@@ -9,7 +9,9 @@ from collections import OrderedDict, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 
+from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
+from lunar_api.repositories.documents.risk_resolutions import RiskResolutionRepository
 from lunar_api.repositories.documents.store import Store
 from lunar_api.repositories.library.contract_index import ContractIndex
 from lunar_api.repositories.library.ids import LibraryIdStore
@@ -45,6 +47,7 @@ class SharedLibraryCatalog:
         self.database = base_database
         self.ids = LibraryIdStore(base_database)
         self.contract_index = ContractIndex(self)
+        self.preindex = None
         self._libraries: OrderedDict[str, _OwnerLibrary] = OrderedDict()
         self._owners_cache: tuple[float, list[dict]] | None = None
         self._items_cache: OrderedDict[str, tuple[int, float, list[dict]]] = OrderedDict()
@@ -66,9 +69,13 @@ class SharedLibraryCatalog:
         self._require_open()
         return self.contract_index.search_related(term)
 
-    def retrieval_snapshot(self, question: str = "", *, search_terms=()) -> dict:
+    def retrieval_snapshot(
+        self, question: str = "", *, search_terms=(), require_explicit_contract=False
+    ) -> dict:
         self._require_open()
-        return self.contract_index.snapshot(question, search_terms=search_terms)
+        return self.contract_index.snapshot(
+            question, search_terms=search_terms, require_explicit_contract=require_explicit_contract
+        )
 
     def validate_retrieval_snapshot(self, documents) -> None:
         self._require_open()
@@ -227,6 +234,20 @@ class SharedLibraryCatalog:
             else:
                 self._items_cache.pop(owner_id, None)
 
+    def record_change(self, owner_id, local_ids):
+        self.invalidate(owner_id)
+        if self.preindex is not None:
+            self.preindex.schedule(owner_id, local_ids)
+
+    def preindex_items(self, owner_id):
+        owners = self._owners(owner_id)
+        library = self._library_for(owners[0]) if owners else None
+        return (
+            [item["id"] for item in self._items_for(owners[0], library)]
+            if library is not None
+            else []
+        )
+
     def _owner_library(self, owner_id):
         if not isinstance(owner_id, str) or not _OWNER.fullmatch(owner_id):
             raise _not_found()
@@ -251,6 +272,20 @@ class SharedLibraryCatalog:
                     raise
                 return None
         return owner_id, local_id
+
+    def risk_resolutions(self, owner_id):
+        return RiskResolutionRepository(self._owner_library(owner_id).database)
+
+    def risk_actor_names(self, actor_ids):
+        if not actor_ids:
+            return {}
+        with closing(self.database.existing_connection("auth")) as db:
+            return dict(
+                db.execute(
+                    "SELECT id, display_name FROM users WHERE id = ANY(?::text[])",
+                    (list(actor_ids),),
+                )
+            )
 
     def close(self):
         with self._lock:
@@ -398,7 +433,7 @@ class SharedLibraryView:
             modifier_username=self.user.get("username"),
         )
         item = self._publish(owner_id, result["item"])
-        self.catalog.invalidate(owner_id)
+        self.catalog.record_change(owner_id, [local_id])
         return {**result, "item": item}
 
     def resolve(self, identifier, *, for_download=False):
@@ -419,25 +454,26 @@ class SharedLibraryView:
         owner_id, local_id, library = self._writable(identifier)
         renamed = library.rename(local_id, title, modifier_username=self.user.get("username"))
         item = self._publish(owner_id, renamed)
-        self.catalog.invalidate(owner_id)
+        self.catalog.record_change(owner_id, [local_id])
         return item
 
     def delete(self, identifier):
         owner_id, local_id, library = self._writable(identifier, require_content=False)
         library.delete(local_id)
-        self.catalog.invalidate(owner_id)
+        self.catalog.record_change(owner_id, [local_id])
 
     def upload(self, uploads, document_type, *, uploader=None):
         self.catalog._require_open()
         result = self.local.upload(uploads, document_type, uploader=self.user)
-        self.catalog.invalidate(self.owner_id)
+        items = self._publish_items((self.owner_id, item) for item in result["items"])
+        self.catalog.record_change(self.owner_id, [item["id"] for item in result["items"]])
         return {
             "skipped": result["skipped"],
-            "items": self._publish_items((self.owner_id, item) for item in result["items"]),
+            "items": items,
         }
 
     async def import_existing(self):
         self.catalog._require_open()
         result = await self.local.import_existing()
-        self.catalog.invalidate(self.owner_id)
+        await run_blocking(self.catalog.record_change, self.owner_id, [""])
         return result

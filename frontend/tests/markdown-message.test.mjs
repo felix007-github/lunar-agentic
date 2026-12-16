@@ -11,7 +11,7 @@ const vite = await createServer({
   esbuild: { jsx: 'automatic' },
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 after(() => vite.close());
 const { MarkdownMessage } = await vite.ssrLoadModule('/src/components/markdown/MarkdownMessage.tsx');

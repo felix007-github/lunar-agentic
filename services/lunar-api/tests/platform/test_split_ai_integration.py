@@ -131,7 +131,7 @@ def test_business_permissions_persistence_and_contract_rag_over_tcp(tmp_path):
             event, data = response.text.strip().split("\n\n")[-1].splitlines()
             assert event == "event: done", response.text
             receipt = json.loads(data.removeprefix("data: "))
-            assert receipt == {
+            assert {key: receipt[key] for key in ("conversationId", "requestId", "cached")} == {
                 "conversationId": chat_id,
                 "requestId": payload["requestId"],
                 "cached": False,
@@ -141,6 +141,7 @@ def test_business_permissions_persistence_and_contract_rag_over_tcp(tmp_path):
             assert saved.status_code == 200, saved.text
             assert saved.json()["id"] == receipt["conversationId"]
             answer = saved.json()["messages"][-1]
+            assert receipt["assistantMessage"] == answer
             assert answer["status"] == "complete" and answer["requestId"] == receipt["requestId"]
             assert answer["kind"] == "library_contract"
             assert answer["summary"]["points"][0]["text"] == STATEMENT

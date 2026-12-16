@@ -19,9 +19,13 @@ PASSWORD = "Correct horse 123!"
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, request):
     app = FastAPI()
-    app.state.auth = AuthService(database_for(tmp_path), cookie_secure=True)
+    app.state.auth = AuthService(
+        database_for(tmp_path),
+        cookie_secure=True,
+        registration_enabled=getattr(request, "param", True),
+    )
     app.add_exception_handler(ServiceError, error_response)
 
     @app.middleware("http")
@@ -54,6 +58,45 @@ def test_register_sets_a_private_cookie_and_never_returns_storage_or_password_fi
     assert logged_out.status_code == 200
     assert SESSION_COOKIE not in client.cookies
     assert client.get("/api/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize("client", [False], indirect=True)
+def test_closed_registration_only_allows_administrator_provisioning(client):
+    auth = client.app.state.auth
+    outsider = {"username": "outsider", "password": PASSWORD}
+    assert client.get("/api/auth/status").json() == {
+        "setupRequired": True,
+        "registrationEnabled": False,
+    }
+    denied = client.post("/api/auth/register", json=outsider)
+    assert denied.status_code == 403
+    assert "set-cookie" not in denied.headers
+    assert auth.repository.count() == 0
+    assert client.post("/api/auth/users", json=outsider).status_code == 401
+
+    admin = auth.initialize_first_admin("team-admin", PASSWORD)
+    assert admin["role"] == "admin"
+    assert auth.repository.by_username("team-admin")["storage_prefix"] == (
+        auth.repository.database.schema_prefix
+    )
+    assert client.get("/api/auth/me").status_code == 401
+    assert auth.initialize_first_admin("outsider", PASSWORD) is None
+    assert client.get("/api/auth/status").json() == {
+        "setupRequired": False,
+        "registrationEnabled": False,
+    }
+    assert client.post("/api/auth/register", json=outsider).status_code == 403
+
+    login = client.post("/api/auth/login", json={"username": "team-admin", "password": PASSWORD})
+    assert login.status_code == 200
+    assert login.json()["user"] == admin
+    member = {"username": "teammate", "password": PASSWORD}
+    created = client.post("/api/auth/users", json=member)
+    assert created.status_code == 201
+    assert created.json()["user"]["role"] == "member"
+    assert client.post("/api/auth/login", json=member).status_code == 200
+    assert client.post("/api/auth/users", json=outsider).status_code == 403
+    assert auth.repository.count() == 2
 
 
 def test_activity_renewal_extends_the_same_cookie_and_database_expiry(client, monkeypatch):

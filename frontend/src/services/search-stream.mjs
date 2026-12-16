@@ -1,5 +1,12 @@
 import { authenticatedFetch } from './authenticated-fetch.mjs';
 
+export function committedAssistantMessage(receipt,requestId){
+ const message=receipt.assistantMessage;
+ return message?.id==='assistant:'+requestId&&message.requestId===requestId&&
+  message.role==='assistant'&&message.status==='complete'&&typeof message.content==='string'
+  ? message : undefined;
+}
+
 /** Consume UTF-8 SSE across arbitrary network chunk boundaries. */
 export async function readEventStream(body,onEvent){
  if(!body)throw Error('响应没有可读取的数据流。');
@@ -29,7 +36,7 @@ export async function readEventStream(body,onEvent){
  }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
 
-export async function streamChat(url,payload,onEvent,signal){
+export async function streamChat(url,payload,onEvent,signal,onDone){
  const response=await authenticatedFetch(url,{signal,method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify(payload)});
  if(!response.ok){let value;try{value=await response.json();}catch{}throw Error(value?.error||`请求失败（HTTP ${response.status}）`);}
  // Older servers may still return one validated JSON response.
@@ -37,7 +44,7 @@ export async function streamChat(url,payload,onEvent,signal){
  let result;
  await readEventStream(response.body,async(kind,value)=>{
   if(kind==='error')throw Error(value.error||'流式回复失败。');
-  if(kind==='done'){result=value;return false;}
+  if(kind==='done'){result=value;onDone?.();return false;}
   await onEvent(kind,value);
  });
  if(!result)throw Error('连接提前结束，本轮回复未确认完成。请刷新会话查看实际状态。');

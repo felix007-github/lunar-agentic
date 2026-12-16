@@ -3,28 +3,36 @@
 import asyncio
 import hashlib
 import json
+import re
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Annotated, Literal
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lunar_ai.common.retrieval import reciprocal_rank_fusion
+from lunar_ai.common.search.recovery import comparison_query_parts, recovery_evidence_groups
 from lunar_ai.common.studio.text import clip
 from lunar_ai.errors import AIServiceError
 from lunar_ai.integrations.studio.embeddings import validate_vectors
-from lunar_ai.schemas.studio.retrieval import PROTOCOL, TAG_NAME_LIMIT, Chunk, IndexRequest
-from lunar_ai.services.studio.lexical import LexicalIndex
+from lunar_ai.schemas.studio.retrieval import TAG_NAME_LIMIT, Chunk
+from lunar_ai.services.search.library_vectors import DataBankVectorIndex, VectorDocument
+from lunar_ai.services.search.payment_retrieval import supplement_payment_sections
+from lunar_ai.services.studio.lexical import LexicalIndex, tokenize
 
 MAX_DOCUMENTS = 4_000
 MAX_TEXT = 24 * 1024 * 1024
 MAX_BLOCK_TEXT = 2_000_000
 MAX_CHUNKS = 50000
 CACHE_SECONDS = 1800
+# One bounded budget for query embedding plus vector lookup. Typical warm
+# remote lookups can take close to five seconds even when both are healthy.
+VECTOR_SEARCH_TIMEOUT = 8
+DOCUMENT_INDEX_VERSION = "data-bank-document-v1"
 LIBRARY_CAPACITY_MESSAGE = "本轮资料超出检索容量。请指定资料 ID 或完整名称，缩小资料范围后重试。"
 
 
@@ -73,11 +81,12 @@ class LibraryDocument(_Wire):
         return self
 
 
-class RetrieveRequest(_Wire):
+class LibrarySnapshot(_Wire):
     scope: str = Field(min_length=1, max_length=256)
+    library_scope: str | None = Field(
+        default=None, alias="libraryScope", min_length=1, max_length=256
+    )
     documents: list[LibraryDocument] = Field(max_length=MAX_DOCUMENTS)
-    query: str = Field(min_length=1, max_length=20000)
-    limit: int = Field(default=12, ge=1, le=50)
 
     @field_validator("documents", mode="before")
     @classmethod
@@ -88,10 +97,8 @@ class RetrieveRequest(_Wire):
 
     @model_validator(mode="after")
     def bounded_snapshot(self):
-        if any(ord(character) < 32 for character in self.scope):
+        if any(ord(character) < 32 for character in self.scope + (self.library_scope or "")):
             raise ValueError("Invalid retrieval scope")
-        if not self.query.strip():
-            raise ValueError("Empty retrieval query")
         if len({document.item_id for document in self.documents}) != len(self.documents):
             raise ValueError("Duplicate document ID")
         check_snapshot_capacity(
@@ -100,18 +107,50 @@ class RetrieveRequest(_Wire):
         return self
 
 
-def validate_request(payload) -> RetrieveRequest:
+class RetrieveRequest(LibrarySnapshot):
+    query: str = Field(min_length=1, max_length=20000)
+    limit: int = Field(default=12, ge=1, le=50)
+    strategy: Literal["auto", "hybrid"] = "auto"
+    payment_section_recovery: bool = Field(default=False, alias="paymentSectionRecovery")
+    lexical_evidence_terms: list[
+        Annotated[str, Field(max_length=64, pattern=r"^[a-z]+( [a-z]+)*$")]
+    ] = Field(default_factory=list, max_length=8, alias="lexicalEvidenceTerms")
+
+    @field_validator("query")
+    @classmethod
+    def nonempty_query(cls, query):
+        if not query.strip():
+            raise ValueError("Empty retrieval query")
+        return query
+
+
+def _validate_payload(model, payload):
     try:
-        return RetrieveRequest.model_validate(payload)
+        return model.model_validate(payload)
     except (ValidationError, TypeError, ValueError) as error:
         raise AIServiceError(
             422, "invalid-library-retrieval", "Invalid Data Bank snapshot."
         ) from error
 
 
+def validate_request(payload) -> RetrieveRequest:
+    return _validate_payload(RetrieveRequest, payload)
+
+
+def validate_preindex(payload) -> LibrarySnapshot:
+    return _validate_payload(LibrarySnapshot, payload)
+
+
 def _digest(value) -> str:
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _snapshot_documents(documents):
+    return [
+        value.model_dump(by_alias=True)
+        for value in sorted(documents, key=lambda value: value.item_id)
+    ]
 
 
 def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict[str, dict]]:
@@ -167,53 +206,175 @@ class _Corpus:
     metadata: dict[str, dict]
     lexical: LexicalIndex
     created: float
-    readers: int = 0
-    idle: asyncio.Event = field(default_factory=asyncio.Event)
+    versions: list[VectorDocument]
 
-    async def wait_for_readers(self):
-        if self.readers:
-            await self.idle.wait()
+
+def _vector_documents(namespace, library_scope, snapshot, chunks, metadata):
+    parts = defaultdict(list)
+    for chunk in chunks:
+        source = metadata[chunk.chunk_id]
+        parts[source["itemId"]].append((chunk, source["section"]))
+    versions = []
+    for document in snapshot:
+        entries = parts.get(document["itemId"])
+        if not entries:
+            continue
+        storage_id = _digest([DOCUMENT_INDEX_VERSION, namespace, library_scope, document])
+        title = document["title"]
+        overhead = len(title.encode()) + 2
+        byte_size = sum(
+            overhead + len(section.encode()) + len(chunk.text.encode())
+            for chunk, section in entries
+        )
+        versions.append(VectorDocument(storage_id, title, entries, byte_size))
+    return versions
+
+
+def _retain_lexical_evidence(ranked, lexical, metadata, limit, terms):
+    """Keep exact lexical witnesses in the hybrid cutoff, using original body text."""
+    hits = ranked[:limit]
+    phrases = [r"\s+".join(map(re.escape, term.split())) for term in terms]
+    marker = re.compile(r"\b(?:" + "|".join(phrases) + r")\b", re.IGNORECASE)
+
+    def matching_block(chunk_id):
+        source = metadata[chunk_id]
+        text = source["text"].strip()
+        if (
+            text != source["section"].strip()
+            and len("".join(text.split())) >= 6
+            and marker.search(text)
+        ):
+            return source["itemId"], source["revision"], source["blockIds"][0]
+        return None
+
+    witnesses = {}
+    for chunk_id in lexical[:limit]:
+        if (block := matching_block(chunk_id)) is not None:
+            witnesses.setdefault(block, chunk_id)
+            if len(witnesses) == 3:
+                break
+
+    hit_blocks = [matching_block(hit["chunkId"]) for hit in hits]
+    visible = set(hit_blocks)
+    missing = [chunk_id for block, chunk_id in witnesses.items() if block not in visible]
+    slots = [index for index, block in enumerate(hit_blocks) if block is None]
+    if missing and slots:
+        by_id = {hit["chunkId"]: hit for hit in ranked}
+        for index, chunk_id in zip(slots[-len(missing) :], missing, strict=False):
+            hits[index] = by_id[chunk_id]
+    return hits
+
+
+def _recovery_witnesses(corpus, query, groups, pool):
+    if not groups:
+        return {}
+    aliases = " ".join(dict.fromkeys(term for group in groups for term in group))
+    focused = corpus.lexical.search(f"{query}\n{aliases}", pool)
+    candidates = {
+        chunk_id: corpus.metadata[chunk_id]["text"].strip()
+        for chunk_id in focused
+        if corpus.metadata[chunk_id]["text"].strip() != corpus.metadata[chunk_id]["section"].strip()
+    }
+    witnesses = {}
+    for terms in groups:
+        phrases = [
+            r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, term.split())) + r"(?![a-z0-9])"
+            if term.isascii()
+            else re.escape(term)
+            for term in terms
+        ]
+        matches = re.compile("|".join(phrases), re.IGNORECASE).search
+        for rank, (chunk_id, text) in enumerate(candidates.items(), 1):
+            if matches(text):
+                witnesses.setdefault(chunk_id, rank)
+                break
+    return witnesses
+
+
+def _retain_query_evidence(corpus, ranked, query, limit, groups, comparison, pool):
+    """Reserve evidence slots for explicit comparisons and bilingual recovery objectives."""
+    hits = ranked[:limit]
+    recovery = _recovery_witnesses(corpus, query, groups, pool)
+    counterparts = {}
+    for part in comparison:
+        if recovery_evidence_groups(part):
+            continue
+        terms = {token for token in tokenize(part) if len(token) > 1}
+        for rank, chunk_id in enumerate(corpus.lexical.search(part, 12), 1):
+            source = corpus.metadata[chunk_id]
+            body = source["text"].strip()
+            if body != source["section"].strip() and len(terms.intersection(tokenize(body))) >= 2:
+                counterparts.setdefault(chunk_id, rank)
+                break
+
+    witnesses = counterparts | recovery
+    visible = {hit["chunkId"] for hit in hits}
+    missing = [chunk_id for chunk_id in witnesses if chunk_id not in visible]
+    if not recovery and not missing:
+        return hits
+
+    by_id = {
+        chunk_id: {"chunkId": chunk_id, "score": 1 / (60 + rank), "lexicalRank": rank}
+        for chunk_id, rank in witnesses.items()
+    }
+    by_id.update((hit["chunkId"], hit) for hit in ranked)
+    if recovery:
+        # Reserve the comparison side before promoting verified recovery passages.
+        # A shared RTO/RPO passage takes one slot. Other hits keep their relative order.
+        leading = list(counterparts)
+        if comparison and not leading and hits:
+            leading.append(hits[0]["chunkId"])
+        priority = dict.fromkeys((*leading, *recovery))
+        ordered = [by_id[chunk_id] for chunk_id in priority]
+        ordered.extend(hit for hit in hits if hit["chunkId"] not in priority)
+        return ordered[:limit]
+
+    # Keep the first native hit when the cutoff also holds the comparison facets.
+    preserve_leading = int(limit > len(witnesses))
+    replaceable = [
+        index
+        for index in range(len(hits) - 1, preserve_leading - 1, -1)
+        if hits[index]["chunkId"] not in witnesses
+    ]
+    missing = missing[: limit - len(hits) + len(replaceable)]
+    remove = set(replaceable[: max(0, len(hits) + len(missing) - limit)])
+    return [hit for index, hit in enumerate(hits) if index not in remove] + [
+        by_id[chunk_id] for chunk_id in missing
+    ]
 
 
 class DataBankRetrieval:
     """Bounded derived indexes; all documents and permissions remain owned by the API.
 
-    The lock serializes cache changes. Searches use a reader lease so refresh and
-    eviction cannot overwrite or delete vectors in use by this worker.
+    The lock is for the local text cache. Vector versions build in a separate queue.
     """
 
-    def __init__(self, embeddings=None, vectors=None, namespace="lexical-v1", cache_size=4):
+    def __init__(
+        self,
+        embeddings=None,
+        vectors=None,
+        namespace="lexical-v1",
+        cache_size=4,
+        *,
+        embed_documents=None,
+    ):
         if (embeddings is None) != (vectors is None):
             raise ValueError("Embedding and vector-store adapters must be supplied together")
         if not 1 <= cache_size <= 32:
             raise ValueError("Invalid Data Bank cache size")
         self.embeddings, self.vectors = embeddings, vectors
+        self.vector_index = (
+            DataBankVectorIndex(embeddings, vectors, embed_documents=embed_documents)
+            if vectors is not None
+            else None
+        )
         self.namespace, self.cache_size = namespace, cache_size
         self.cache = OrderedDict()
-        self.pending_cleanup = set()
         self.lock = asyncio.Lock()
 
-    async def _discard(self, identity):
-        if self.vectors is None:
-            return
-        self.pending_cleanup.add(identity)
-        await self.vectors.delete(identity)
-        self.pending_cleanup.remove(identity)
-
-    @asynccontextmanager
-    async def _acquire_corpus(self, scope_key, identity, documents):
+    async def _acquire_corpus(self, scope_key, identity, documents, snapshot, library_scope):
         async with self.lock:
-            # A failed cleanup blocks further staging until it can be retried;
-            # repeated provider failures must not grow orphaned vectors or RAM.
-            for pending in tuple(self.pending_cleanup):
-                await self._discard(pending)
-                for key, cached in tuple(self.cache.items()):
-                    if cached.identity == pending:
-                        self.cache.pop(key)
             if scope_key not in self.cache and len(self.cache) >= self.cache_size:
-                _, expired = next(iter(self.cache.items()))
-                await expired.wait_for_readers()
-                await self._discard(expired.identity)
                 self.cache.popitem(last=False)
             corpus = self.cache.get(scope_key)
             if (
@@ -221,86 +382,153 @@ class DataBankRetrieval:
                 or corpus.identity != identity
                 or time.monotonic() - corpus.created > CACHE_SECONDS
             ):
-                if corpus is not None:
-                    await corpus.wait_for_readers()
-                chunks, metadata = await asyncio.to_thread(split_documents, documents)
-                lexical = await asyncio.to_thread(LexicalIndex, chunks)
-                if chunks and self.vectors is not None:
-                    index_request = IndexRequest.model_validate(
-                        {
-                            "protocolVersion": PROTOCOL,
-                            "conversationId": "data-bank",
-                            "documentId": scope_key,
-                            "baseVersion": {"generation": 0, "revision": 0},
-                            "chunks": [chunk.model_dump(by_alias=True) for chunk in chunks],
-                        }
-                    )
-                    try:
-                        values = validate_vectors(
-                            await self.embeddings.embed(
-                                [
-                                    metadata[chunk.chunk_id]["title"]
-                                    + "\n"
-                                    + metadata[chunk.chunk_id]["section"]
-                                    + "\n"
-                                    + chunk.text
-                                    for chunk in chunks
-                                ]
-                            ),
-                            len(chunks),
-                        )
-                        await self.vectors.stage(identity, index_request, values)
-                    except BaseException:
-                        # Failed and cancelled stages cannot remain searchable.
-                        if corpus is not None and corpus.identity == identity:
-                            self.cache.pop(scope_key, None)
-                        await asyncio.shield(self._discard(identity))
-                        raise
-                replacement = _Corpus(identity, chunks, metadata, lexical, time.monotonic())
-                if corpus is not None and corpus.identity != identity and self.vectors is not None:
-                    try:
-                        await self._discard(corpus.identity)
-                    except BaseException:
-                        # Keep the previous published corpus and reclaim this
-                        # unpublished replacement before another stage is allowed.
-                        await asyncio.shield(self._discard(identity))
-                        raise
-                self.cache[scope_key] = corpus = replacement
+                corpus = await asyncio.to_thread(
+                    self._build_corpus, identity, documents, snapshot, library_scope
+                )
+                self.cache[scope_key] = corpus
             self.cache.move_to_end(scope_key)
-            corpus.readers += 1
-            corpus.idle.clear()
-        try:
-            yield corpus
-        finally:
-            corpus.readers -= 1
-            if not corpus.readers:
-                corpus.idle.set()
+            return corpus
 
-    async def retrieve(self, scope, documents, query, limit=12):
-        request = validate_request(
-            {"scope": scope, "documents": documents, "query": query, "limit": limit}
+    def _prepare_documents(self, documents, snapshot, library_scope):
+        chunks, metadata = split_documents(documents)
+        versions = (
+            _vector_documents(self.namespace, library_scope, snapshot, chunks, metadata)
+            if self.vector_index is not None
+            else []
         )
-        snapshot = [
-            value.model_dump(by_alias=True)
-            for value in sorted(request.documents, key=lambda value: value.item_id)
-        ]
-        identity = await asyncio.to_thread(_digest, [scope, self.namespace, snapshot])
-        async with self._acquire_corpus(_digest(scope), identity, request.documents) as corpus:
-            pool = min(500, max(50, request.limit * 4))
-            lexical = await asyncio.to_thread(corpus.lexical.search, request.query, pool)
-            dense = []
-            if corpus.chunks and self.vectors is not None:
-                query_vector = validate_vectors(await self.embeddings.embed([request.query]), 1)[0]
-                dense = await self.vectors.search(identity, query_vector, pool)
-            hits = reciprocal_rank_fusion(dense, lexical, corpus.metadata)[: request.limit]
-            return {
-                "mode": "hybrid" if self.vectors is not None else "lexical",
-                "indexId": identity,
-                "namespace": self.namespace,
-                "documentCount": len(request.documents),
-                "chunkCount": len(corpus.chunks),
-                "hits": [
-                    {**corpus.metadata[value["chunkId"]], **value, "rank": number}
-                    for number, value in enumerate(hits, 1)
-                ],
+        return chunks, metadata, versions
+
+    def _build_corpus(self, identity, documents, snapshot, library_scope):
+        chunks, metadata, versions = self._prepare_documents(documents, snapshot, library_scope)
+        return _Corpus(identity, chunks, metadata, LexicalIndex(chunks), time.monotonic(), versions)
+
+    def _preindex_versions(self, request):
+        return self._prepare_documents(
+            request.documents,
+            _snapshot_documents(request.documents),
+            request.library_scope or request.scope,
+        )[2]
+
+    async def preindex(self, request):
+        """Queue only document vectors, without building a lexical corpus or running a query."""
+        count = len(request.documents)
+        if self.vector_index is None:
+            return {"status": "disabled", "documentCount": count}
+        versions = await asyncio.to_thread(self._preindex_versions, request)
+        if not versions:
+            return {"status": "empty", "documentCount": count}
+        if self.vector_index.ready_versions(versions, renew=True):
+            return {"status": "ready", "documentCount": count}
+        reason = self.vector_index.fallback_reason(versions, renew=True)
+        status = {
+            "vector-index-build-failed": "failed",
+            "vector-index-deferred": "deferred",
+            "vector-index-pending": "queued",
+        }[reason]
+        return {"status": status, "documentCount": count}
+
+    async def _dense(self, corpus, query, limit):
+        if self.vector_index is None:
+            return "lexical", [], None
+        if not corpus.versions:
+            return "lexical", [], "vector-no-indexable-content"
+        versions = self.vector_index.ready_versions(corpus.versions)
+        if not versions:
+            return "lexical", [], self.vector_index.fallback_reason(corpus.versions)
+        phase = "embedding"
+        try:
+            async with asyncio.timeout(VECTOR_SEARCH_TIMEOUT):
+                vector = validate_vectors(await self.embeddings.embed([query]), 1)[0]
+                phase = "search"
+                dense = await self.vectors.search(versions, vector, limit)
+        except TimeoutError:
+            return "lexical", [], f"vector-{phase}-timeout"
+        except AIServiceError:
+            return "lexical", [], f"vector-{phase}-failed"
+        dense = [chunk_id for chunk_id in dense if chunk_id in corpus.metadata]
+        if not dense:
+            self.vector_index.recheck(versions)
+            return "lexical", [], "vector-search-no-matches"
+        return "hybrid", dense, None
+
+    async def wait_for_indexing(self):
+        if self.vector_index is not None:
+            await self.vector_index.wait_for_indexing()
+
+    async def aclose(self):
+        if self.vector_index is not None:
+            await self.vector_index.aclose()
+
+    async def retrieve(
+        self,
+        scope,
+        documents,
+        query,
+        limit=12,
+        *,
+        payment_section_recovery=False,
+        library_scope=None,
+        lexical_evidence_terms=(),
+    ):
+        request = validate_request(
+            {
+                "scope": scope,
+                "libraryScope": library_scope,
+                "documents": documents,
+                "query": query,
+                "limit": limit,
+                "paymentSectionRecovery": payment_section_recovery,
+                "lexicalEvidenceTerms": list(lexical_evidence_terms),
             }
+        )
+        snapshot = _snapshot_documents(request.documents)
+        library_scope = request.library_scope or scope
+        identity = await asyncio.to_thread(
+            _digest, [scope, library_scope, self.namespace, snapshot]
+        )
+        corpus = await self._acquire_corpus(
+            _digest(scope), identity, request.documents, snapshot, library_scope
+        )
+        pool = min(500, max(50, request.limit * 4))
+        lexical = await asyncio.to_thread(corpus.lexical.search, request.query, pool)
+        mode, dense, fallback_reason = await self._dense(corpus, request.query, pool)
+        ranked = reciprocal_rank_fusion(dense, lexical, corpus.metadata)
+        hits = ranked[: request.limit]
+        if request.payment_section_recovery:
+            hits = await asyncio.to_thread(
+                supplement_payment_sections,
+                ranked,
+                corpus.metadata,
+                request.documents,
+                request.limit,
+            )
+        elif mode == "hybrid" and request.lexical_evidence_terms:
+            hits = _retain_lexical_evidence(
+                ranked, lexical, corpus.metadata, request.limit, request.lexical_evidence_terms
+            )
+        elif not request.lexical_evidence_terms:
+            groups = recovery_evidence_groups(query)
+            comparison = comparison_query_parts(query)
+            if groups or comparison:
+                hits = await asyncio.to_thread(
+                    _retain_query_evidence,
+                    corpus,
+                    ranked,
+                    request.query,
+                    request.limit,
+                    groups,
+                    comparison,
+                    pool,
+                )
+        return {
+            "mode": mode,
+            **({"fallbackReason": fallback_reason} if fallback_reason else {}),
+            "indexId": identity,
+            "namespace": self.namespace,
+            "documentCount": len(request.documents),
+            "chunkCount": len(corpus.chunks),
+            "hits": [
+                {**corpus.metadata[value["chunkId"]], **value, "rank": number}
+                for number, value in enumerate(hits, 1)
+            ],
+        }

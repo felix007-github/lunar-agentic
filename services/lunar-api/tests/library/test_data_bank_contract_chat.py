@@ -147,7 +147,7 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
         event, data = stream.text.strip().split("\n\n")[-1].splitlines()
         assert event == "event: done", stream.text
         receipt = json.loads(data.removeprefix("data: "))
-        assert receipt == {
+        assert {key: receipt[key] for key in ("conversationId", "requestId", "cached")} == {
             "conversationId": payload["conversationId"],
             "requestId": payload["requestId"],
             "cached": False,
@@ -156,6 +156,7 @@ def test_assistant_finds_contract_in_body_and_returns_verified_sources(tmp_path)
         assert saved.status_code == 200, saved.text
         assert saved.json()["id"] == receipt["conversationId"]
         answer = saved.json()["messages"][-1]
+        assert receipt["assistantMessage"] == answer
         assert answer["kind"] == "library_contract"
         assert answer["status"] == "complete" and answer["requestId"] == receipt["requestId"]
         with closing(database.existing_connection("search")) as connection:

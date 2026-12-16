@@ -13,9 +13,10 @@ from psycopg import sql
 from tests.database import Store, TestClient, database_for
 
 from lunar_api.app import create_app
+from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.config import Settings
-from lunar_api.repositories.documents.store import Store as DocumentsStore
 from lunar_api.services.auth.service import SESSION_COOKIE
+from lunar_api.storage.documents import edit_events
 
 ORIGIN = "http://127.0.0.1:5100"
 PASSWORD = "Boundary test password 123!"
@@ -88,6 +89,54 @@ def assert_private(response):
     assert {"private", "no-store"} <= directives
     assert "cookie" in response.headers["vary"].lower()
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_search_conversation_timing_is_correlated_and_metadata_only(environment, caplog):
+    app, _settings, _database = environment
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        register(client)
+        with caplog.at_level("INFO", logger=LOGGER_NAME):
+            response = client.post(
+                "/api/legal/conversations",
+                json={"private": "fixture-content-must-not-be-logged"},
+                headers={"Origin": ORIGIN},
+            )
+            assert response.status_code == 200
+            conversation = response.json()
+            saved = client.get(f"/api/legal/conversations/{conversation['id']}")
+            assert saved.json() == conversation
+    events = [
+        json.loads(record.getMessage()) for record in caplog.records if record.name == LOGGER_NAME
+    ]
+    durations = {
+        "firstAuthMs",
+        "workspaceMs",
+        "reauthMs",
+        "dispatchMs",
+        "storageQueueMs",
+        "storageMs",
+        "responseMs",
+        "totalMs",
+    }
+    (timing,) = events
+    assert timing["event"] == "conversation.create.finished"
+    assert timing["application"] == "legal-search"
+    assert timing["conversationId"] == conversation["id"]
+    assert timing["statusCode"] == 200
+    assert timing["responseEpochMs"] >= timing["arrivedEpochMs"]
+    assert set(timing) == durations | {
+        "event",
+        "application",
+        "timestamp",
+        "conversationId",
+        "statusCode",
+        "arrivedEpochMs",
+        "responseEpochMs",
+    }
+    assert all(timing[key] >= 0 for key in durations)
+    assert sum(timing[key] for key in durations - {"totalMs"}) == pytest.approx(
+        timing["totalMs"], abs=0.01
+    )
 
 
 def test_health_and_initial_registration_status_do_not_open_business_resources(environment):
@@ -782,35 +831,41 @@ async def test_edit_lease_events_are_scoped_to_committed_changes_and_expiry(
                     await asyncio.wait_for(frame(), 0.2)
         assert app.state.tenants.edit_lease_events._subscriptions == {}
 
-        # Observe the actual deadline reads without changing the production timeout algorithm.
+        # Let the watcher reach its original deadline after the renewal commits.
         expiry_reads = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        read_remaining = DocumentsStore.edit_lease_remaining_seconds
+        renewal_committed = asyncio.Event()
+        run_blocking = edit_events.run_blocking
 
-        def log_read(store, case_id):
-            remaining = read_remaining(store, case_id)
-            loop.call_soon_threadsafe(expiry_reads.put_nowait, remaining)
+        async def observe_expiry(read_remaining):
+            remaining = await run_blocking(read_remaining)
+            expiry_reads.put_nowait(remaining)
+            if remaining is not None and not renewal_committed.is_set():
+                await renewal_committed.wait()
+                return 0
             return remaining
 
-        monkeypatch.setattr(DocumentsStore, "edit_lease_remaining_seconds", log_read)
-        monkeypatch.setattr("lunar_api.repositories.documents.store.EDIT_LEASE_SECONDS", 2)
+        monkeypatch.setattr(edit_events, "run_blocking", observe_expiry)
         async with open_sse(app, viewer, shared_lease + "/events") as frame:
-            assert await asyncio.wait_for(expiry_reads.get(), 4) is None
-            assert (await owner.post(private_lease, json=token)).json()["acquired"]
-            assert await asyncio.wait_for(frame(), 4) == change
-            initial_remaining = await asyncio.wait_for(expiry_reads.get(), 4)
-            assert 0 < initial_remaining <= 2
+            try:
+                assert await asyncio.wait_for(expiry_reads.get(), 4) is None
+                assert (await owner.post(private_lease, json=token)).json()["acquired"]
+                assert await asyncio.wait_for(frame(), 4) == change
+                assert await asyncio.wait_for(expiry_reads.get(), 4) > 0
 
-            monkeypatch.setattr("lunar_api.repositories.documents.store.EDIT_LEASE_SECONDS", 4)
-            assert (await owner.post(private_lease + "?renew_only=true", json=token)).json()[
-                "acquired"
-            ]
+                monkeypatch.setattr("lunar_api.repositories.documents.store.EDIT_LEASE_SECONDS", 4)
+                assert (await owner.post(private_lease + "?renew_only=true", json=token)).json()[
+                    "acquired"
+                ]
+            finally:
+                renewal_committed.set()
             renewed_remaining = await asyncio.wait_for(expiry_reads.get(), 4)
-            assert renewed_remaining > 0
+            assert 0 < renewed_remaining <= 4
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(frame(), 0.2)
-            assert await asyncio.wait_for(frame(), 5) == change
-            assert await asyncio.wait_for(expiry_reads.get(), 3) is None
+            assert await asyncio.wait_for(frame(), 6) == change
+            async with asyncio.timeout(3):
+                while await expiry_reads.get() is not None:
+                    pass
 
         standalone = await owner.post(
             "/api/library/files",

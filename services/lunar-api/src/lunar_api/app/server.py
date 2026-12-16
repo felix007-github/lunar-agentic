@@ -52,7 +52,9 @@ def platform_app(components: PlatformComponents) -> FastAPI:
         tenants=components.tenants,
         origins=settings.origins,
     )
-    configure_http(app, port=settings.port, origin=settings.origins[0], origins=settings.origins)
+    configure_http(
+        app, port=settings.port, origins=settings.origins, public_origin=settings.public_origin
+    )
     return app
 
 
@@ -72,7 +74,9 @@ def user_app(components: UserComponents) -> FastAPI:
     app.state.search = components.search
     app.state.conversations = components.conversations
     app.state.citations = components.citations
-    configure_http(app, port=settings.port, origin=settings.origins[0], origins=settings.origins)
+    configure_http(
+        app, port=settings.port, origins=settings.origins, public_origin=settings.public_origin
+    )
     register_exception_handlers(app)
     studio_validation = app.exception_handlers[RequestValidationError]
 
@@ -113,6 +117,9 @@ def run_server(*, host: str, port: int, reload: bool, postgres_configured: bool)
         host=host,
         port=port,
         reload=reload,
+        workers=1,
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
         # Open edit streams must not hold up the development launcher's 5-second shutdown.
         timeout_graceful_shutdown=3,
         log_config=_logging_config(),

@@ -19,6 +19,11 @@ from pathlib import Path
 from psycopg import sql
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.repositories.documents.risk_resolutions import (
+    RISK_PDF_RESOLUTIONS_SCHEMA,
+    RISK_RESOLUTION_SNAPSHOTS_SCHEMA,
+    RISK_RESOLUTIONS_SCHEMA,
+)
 from lunar_api.repositories.studio.runs import delete_document_runs
 from lunar_api.storage.database import (
     DBConnection,
@@ -296,6 +301,9 @@ register(
         ON CONFLICT(original_file_id) DO NOTHING;
     """,
 )
+register("documents", 12, RISK_RESOLUTIONS_SCHEMA)
+register("documents", 13, RISK_RESOLUTION_SNAPSHOTS_SCHEMA)
+register("documents", 14, RISK_PDF_RESOLUTIONS_SCHEMA)
 
 
 _REQUIRED_TABLES = (

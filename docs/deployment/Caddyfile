@@ -1,0 +1,17 @@
+{$LUNAR_PUBLIC_ORIGIN} {
+	tls "{$LUNAR_TLS_CERT}" "{$LUNAR_TLS_KEY}"
+
+	@api path /api /api/* /health /docs /docs/* /redoc /openapi.json
+	handle @api {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		root * "{$LUNAR_WEB_ROOT}"
+		route {
+			try_files {path} /index.html
+			header /index.html Cache-Control "no-cache"
+			file_server
+		}
+	}
+}

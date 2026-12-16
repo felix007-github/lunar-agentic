@@ -1,6 +1,47 @@
 """Project Search journal records onto metadata-only execution events."""
 
+from time import perf_counter, time_ns
+
 from lunar_api.common.execution_log import log_event
+
+
+class ConversationCreateTiming:
+    """Measure a new Search conversation without logging its payload or credentials."""
+
+    def __init__(self):
+        self.arrived_epoch_ms = time_ns() // 1_000_000
+        self.marks = {"arrival": perf_counter()}
+        self.conversation_id = None
+        self.status_code = None
+
+    def mark(self, phase):
+        self.marks[phase] = perf_counter()
+
+    def finish(self):
+        self.mark("response_sent")
+        segments = {
+            "firstAuthMs": ("arrival", "first_auth"),
+            "workspaceMs": ("first_auth", "workspace"),
+            "reauthMs": ("workspace", "reauth"),
+            "dispatchMs": ("reauth", "handler"),
+            "storageQueueMs": ("handler", "storage_start"),
+            "storageMs": ("storage_start", "storage_done"),
+            "responseMs": ("storage_done", "response_sent"),
+            "totalMs": ("arrival", "response_sent"),
+        }
+        search_event(
+            "conversation.create.finished",
+            None,
+            self.conversation_id,
+            statusCode=self.status_code,
+            arrivedEpochMs=self.arrived_epoch_ms,
+            responseEpochMs=time_ns() // 1_000_000,
+            **{
+                field: round((self.marks[end] - self.marks[start]) * 1000, 3)
+                for field, (start, end) in segments.items()
+                if start in self.marks and end in self.marks
+            },
+        )
 
 
 def search_event(event, request_id, conversation_id=None, **fields):

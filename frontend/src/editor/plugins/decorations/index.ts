@@ -38,6 +38,7 @@ const targetHighlightKey = new PluginKey<DecorationSet>(
   'lunar-editor-target-highlight'
 );
 const targetHighlightClass = 'rich-editor__selection-link-target';
+export const citationHighlightAttribute = 'data-search-citation-highlight';
 
 const reviewPresence = new WeakMap<ProseMirrorNode, boolean>();
 function containsReview(node: ProseMirrorNode): boolean {
@@ -134,7 +135,7 @@ export function getLunarActiveDataTypeTagPosition(
     : null;
 }
 
-type TargetHighlightMeta = { clear: true } | { from: number; to: number };
+type TargetHighlightMeta = { clear: true } | { from: number; to: number; citation?: true };
 
 export function getLunarReviewRanges(doc: ProseMirrorNode): LunarReviewRange[] {
   const ranges: LunarReviewRange[] = [];
@@ -590,15 +591,19 @@ export function createLunarTargetHighlightPlugin() {
           return DecorationSet.empty;
         }
         if (meta && 'from' in meta) {
-          return DecorationSet.create(transaction.doc, [
-            Decoration.node(meta.from, meta.to, {
-              class: targetHighlightClass,
-            }),
-          ]);
+          const decoration = meta.citation
+            ? Decoration.inline(
+                meta.from,
+                meta.to,
+                { class: targetHighlightClass, [citationHighlightAttribute]: 'true' },
+                { citation: true }
+              )
+            : Decoration.node(meta.from, meta.to, { class: targetHighlightClass });
+          return DecorationSet.create(transaction.doc, [decoration]);
         }
-        return transaction.docChanged
-          ? decorations.map(transaction.mapping, transaction.doc)
-          : decorations;
+        if (!transaction.docChanged) return decorations;
+        if (decorations.find().some(decoration => decoration.spec.citation)) return DecorationSet.empty;
+        return decorations.map(transaction.mapping, transaction.doc);
       },
     },
     props: {
@@ -639,6 +644,12 @@ export function highlightLunarTarget(
   }
   view.dispatch(view.state.tr.setMeta(targetHighlightKey, range));
   return true;
+}
+
+export function highlightLunarCitation(view: EditorView, from: number, to: number) {
+  view.dispatch(
+    view.state.tr.setMeta(targetHighlightKey, { from, to, citation: true } satisfies TargetHighlightMeta)
+  );
 }
 
 export function expandLunarSectionsAt(view: EditorView, position: number) {

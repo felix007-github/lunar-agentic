@@ -9,6 +9,7 @@
 | 仓库、安装、应用入口 | [根 README](../README.md) |
 | 模块化业务后端与外部能力边界 | [架构说明](ARCHITECTURE.md) |
 | 业务与 AI 两个后端服务及开发组合 | [后端开发](development/services.md)、[services 总览](../services/README.md) |
+| 内网 HTTPS 部署、账号开通与现场验收 | [单团队内网试点](deployment/INTRANET_PILOT.md) |
 | 唯一业务 API、配置与数据位置 | [Lunar API](../services/lunar-api/README.md) |
 | 统一资料库、来源、入库保留与导入规则 | [Data Bank](DATA_BANK.md) |
 | 资料库统一索引、混合检索与问答评测 | [Data Bank RAG](DATA_BANK_RAG.md) |

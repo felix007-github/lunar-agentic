@@ -130,6 +130,228 @@ def test_explicit_filename_selects_one_format_and_a_common_stem_selects_both(env
     assert [item["itemId"] for item in ambiguous["unreadable"]] == [pdf_id]
 
 
+def test_full_library_candidates_cover_native_and_translated_recovery_facets(
+    environment, monkeypatch
+):
+    env = environment
+    monkeypatch.setattr(contract_index, "_MAX_QA_CANDIDATES", 3)
+    incident = uploaded(
+        env.owner_library,
+        env.owner,
+        "事件响应规范.html",
+        body="<p>确认高危安全事件后，应在二十四小时内完成上报。</p>".encode(),
+    )
+    restoration = uploaded(
+        env.member_library,
+        env.member,
+        "Continuity agreement.html",
+        body=b"<p>Disaster recovery: the recovery time objective (RTO) is two hours.</p>",
+    )
+    loss = uploaded(
+        env.member_library,
+        env.member,
+        "Backup schedule.html",
+        body=b"<p>The recovery point objective (RPO) is twenty-four hours.</p>",
+    )
+    for count in range(4):
+        uploaded(
+            env.owner_library,
+            env.owner,
+            f"供应商联络表{count}.html",
+            body=f"<p>云服务供应商的上报流程和联络人仅供参考。第 {count} 版</p>".encode(),
+        )
+    env.owner_store.save_file(
+        "unpublished.html",
+        "text/html",
+        b"<p>Unpublished recovery time objective and recovery point objective (RTO/RPO).</p>",
+    )
+    incident_id = public_id(env, env.owner, incident["id"])
+    restore_id = public_id(env, env.member, restoration["id"])
+    loss_id = public_id(env, env.member, loss["id"])
+
+    bilingual = "供应商云服务的业务重启目标和数据副本容忍丢失时间分别是多少？"
+    cross_document = "对比高危安全事件上报时限和云服务供应商承诺的灾难恢复时限。"
+    with monkeypatch.context() as baseline:
+        baseline.setattr(contract_index, "recovery_evidence_groups", lambda _question: ())
+        original = env.catalog.retrieval_snapshot(cross_document)
+        assert restore_id not in {doc["itemId"] for doc in original["documents"]}
+
+    snapshot = env.catalog.retrieval_snapshot(bilingual)
+    assert {doc["itemId"] for doc in snapshot["documents"]} >= {restore_id, loss_id}
+    assert len(snapshot["documents"]) <= 3
+    compared = env.catalog.retrieval_snapshot(cross_document)
+    assert {doc["itemId"] for doc in compared["documents"]} >= {restore_id, incident_id}
+    assert len(compared["documents"]) <= 3
+    assert all("Unpublished" not in str(result) for result in (snapshot, compared))
+
+    explicit = env.catalog.retrieval_snapshot(f"资料 ID：{incident_id}，{bilingual}")
+    assert explicit["selection"] == "id"
+    assert [doc["itemId"] for doc in explicit["documents"]] == [incident_id]
+
+
+def test_english_source_requests_search_english_prose_and_preserve_exact_selection(environment):
+    env = environment
+    report = uploaded(
+        env.owner_library,
+        env.owner,
+        "review-english-a.html",
+        body=(
+            b"<p>The court found the documentary evidence sufficient to meet the burden of proof."
+            b"</p>"
+        ),
+        kind="report",
+    )
+    contract = uploaded(
+        env.member_library,
+        env.member,
+        "review-english-b.html",
+        body=b"<p>The court may consider documentary evidence submitted by either party.</p>",
+        kind="contract",
+    )
+    chinese = uploaded(
+        env.owner_library,
+        env.owner,
+        "evidence-report.html",
+        body="<p>法院证据和举证责任：evidence 只是检索标签。</p>".encode(),
+        kind="report",
+    )
+    ledger = uploaded(
+        env.member_library,
+        env.member,
+        "review-english-c.html",
+        body=b"<p>The audit trail links each transaction to its control ledger.</p>",
+        kind="report",
+    )
+    report_id = public_id(env, env.owner, report["id"])
+    contract_id = public_id(env, env.member, contract["id"])
+    chinese_id = public_id(env, env.owner, chinese["id"])
+    ledger_id = public_id(env, env.member, ledger["id"])
+
+    def ids(snapshot):
+        return {document["itemId"] for document in snapshot["documents"]}
+
+    question = "用资料库里的英文原文，说明法院如何看待证据或举证责任，并注明对应出处。"
+    snapshot = env.catalog.retrieval_snapshot(
+        question, search_terms=("证据效力", "judicial evidence")
+    )
+    assert ids(snapshot) == {report_id, contract_id}
+    assert set(snapshot["query_terms"]) >= {"evidence", "burden of proof", "judicial evidence"}
+    assert "证据效力" not in snapshot["query_terms"]
+    assert set(snapshot["lexical_evidence_terms"]) >= {"evidence", "burden of proof"}
+
+    report_only = env.catalog.retrieval_snapshot("请引用英文报告中的 evidence 原文。")
+    assert ids(report_only) == {report_id}
+    assert report_only["lexical_evidence_terms"] == ["evidence"]
+
+    raw = env.catalog.retrieval_snapshot("How did the court evaluate the evidence?")
+    assert ids(raw) == {report_id, contract_id}
+
+    raw_keywords = env.catalog.retrieval_snapshot("control ledger")
+    assert ids(raw_keywords) == {ledger_id}
+    assert raw_keywords["query_terms"] == ["control", "ledger"]
+    assert "lexical_evidence_terms" not in raw_keywords
+
+    translated = env.catalog.retrieval_snapshot(
+        "请在英文报告里找会计凭证记录。", search_terms=("control ledger", "会计凭证")
+    )
+    assert ids(translated) == {ledger_id}
+    assert "control ledger" in translated["query_terms"]
+
+    mixed = env.catalog.retrieval_snapshot(
+        "请从中英文资料比较法院如何看待证据或举证责任。", search_terms=("evidence",)
+    )
+    assert ids(mixed) == {report_id, contract_id, chinese_id}
+    assert "query_terms" not in mixed
+    assert "lexical_evidence_terms" not in mixed
+
+    explicit = env.catalog.retrieval_snapshot(f"资料 ID：{chinese_id}，{question}")
+    assert explicit["selection"] == "id"
+    assert ids(explicit) == {chinese_id}
+    assert "query_terms" not in explicit
+    assert "lexical_evidence_terms" not in explicit
+    assert explicit["scope"] != snapshot["scope"]
+    assert explicit["library_scope"] == snapshot["library_scope"]
+
+    explicit_literal = env.catalog.retrieval_snapshot(
+        f"资料 ID：{report_id}，请引用英文报告中提到evidence的原句。"
+    )
+    assert ids(explicit_literal) == {report_id}
+    assert explicit_literal["lexical_evidence_terms"] == ["evidence"]
+
+    exact_contract = env.catalog.retrieval_snapshot(
+        f"资料 ID：{contract_id}，请引用合同原文。", require_explicit_contract=True
+    )
+    assert ids(exact_contract) == {contract_id}
+    for unresolved in (
+        "请列出合同的付款原文。",
+        f"资料 ID：{report_id}，请引用原文。",
+    ):
+        scoped = env.catalog.retrieval_snapshot(unresolved, require_explicit_contract=True)
+        assert not scoped["documents"]
+
+
+@pytest.mark.anyio
+async def test_original_report_search_excludes_structured_summaries_and_keeps_source_positions(
+    environment,
+):
+    env = environment
+    sentence = "The committee received documentary evidence at its hearing."
+    list_item = "(ii) Procedural laws and the Evidence Act;"
+    generated = "The evidence conclusively proves the allegations."
+    report = uploaded(
+        env.owner_library,
+        env.owner,
+        "evidence-report.html",
+        body=(
+            '<div data-type="point_of_law"><div data-type="pol_summary">'
+            f'<div data-type="summary"><h2>Supplemental overview</h2><p>{generated}</p></div>'
+            f'<div data-type="reference_sentences"><ul><li>{sentence}</li></ul></div>'
+            '</div></div><div data-type="opinion_major"><h2>Findings</h2>'
+            f"<p>{sentence}</p><ol><li>{list_item}</li></ol></div>"
+        ).encode(),
+        kind="report",
+    )
+    uploaded(
+        env.member_library,
+        env.member,
+        "evidence-policy.html",
+        body=b"<p>The main evidence is this business policy.</p>",
+        kind="business",
+    )
+    question = "请找出英文报告中提到 evidence 的具体句子，并逐条引用英文原文。"
+    snapshot = env.catalog.retrieval_snapshot(question)
+    (document,) = snapshot["documents"]
+    assert document["itemId"] == public_id(env, env.owner, report["id"])
+    assert any(block["text"] == generated and block["supplemental"] for block in document["blocks"])
+
+    async def complete(messages):
+        evidence = json.loads(messages[-1]["content"])["evidence"]
+        assert generated not in str(evidence)
+        assert "Supplemental overview" not in str(evidence)
+        by_text = {hit["text"]: hit for hit in evidence}
+        return json.dumps(
+            {
+                "answer": "The report mentions the hearing and the Evidence Act.",
+                "citations": [
+                    {"chunkId": by_text[quote]["chunkId"], "quote": quote}
+                    for quote in (sentence, list_item)
+                ],
+            }
+        )
+
+    result = await answer_library_question(
+        env.catalog.retrieval_snapshot, env.catalog.validate_retrieval_snapshot, question, complete
+    )
+    assert result["retrieval"]["documentCount"] == 1
+    first, second = result["sources"]
+    assert first["text"] == sentence
+    assert first["section"] == "Findings"
+    assert first["location"]["matchCount"] == 2
+    assert first["location"]["occurrence"] == 1
+    assert second["text"] == list_item
+    assert second["revision"] == document["revision"]
+
+
 def test_snapshot_reuses_content_rows_and_exact_selectors_precede_any_candidate_limit(
     environment, monkeypatch
 ):

@@ -7,9 +7,12 @@ import { authApi, AuthRequestError } from "./auth-api";
 import { selectSessionCacheOwner } from "./session-cache";
 import type { AccountCredentials, AuthUser } from "./types";
 
-const anonymousRegistration = { setupRequired: false, registrationEnabled: true };
 const activityEvents = ["pointerdown", "keydown", "wheel", "input", "click"] as const;
 const renewalInterval = 60_000;
+
+function checkRegistration() {
+  return authApi.status().catch(() => null);
+}
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<AuthState>({ phase: "loading", user: null, registration: null, error: "" });
@@ -35,17 +38,25 @@ export function AuthProvider({ children }: PropsWithChildren) {
     currentUser.current = user;
   }, []);
 
-  const expire = useCallback(() => {
-    generation.current += 1;
+  const clearSession = useCallback((phase: "loading" | "anonymous") => {
+    const request = ++generation.current;
     setIdentity(null);
-    setState({ phase: "anonymous", user: null, registration: anonymousRegistration, error: "" });
+    setState({ phase, user: null, registration: null, error: "" });
+    return request;
   }, [setIdentity]);
+
+  const expire = useCallback(() => {
+    const request = clearSession("anonymous");
+    void checkRegistration().then(registration => {
+      if (request === generation.current) setState(previous => ({ ...previous, registration }));
+    });
+  }, [clearSession]);
 
   const refresh = useCallback(() => {
     const request = ++generation.current;
     // Wait for this tab's Set-Cookie response before reading the shared session.
     return (pendingMutation.current ?? Promise.resolve()).catch(() => undefined).then(() => authApi.me()).then(async user => {
-      const registration = user ? null : await authApi.status();
+      const registration = user ? null : await checkRegistration();
       if (request !== generation.current) return;
       setIdentity(user);
       setState({ phase: user ? "authenticated" : "anonymous", user, registration, error: "" });
@@ -94,9 +105,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const accountChannel = new BroadcastChannel("lunar-account");
       channel.current = accountChannel;
       accountChannel.onmessage = () => {
-        expire();
         // Broadcast delivery can lag behind a newer login in another tab.
-        setState(previous => ({ ...previous, phase: "loading" }));
+        clearSession("loading");
         void refresh();
       };
     }
@@ -104,8 +114,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     document.addEventListener("visibilitychange", revalidate);
     function restored(event: PageTransitionEvent) {
       if (event.persisted) {
-        expire();
-        setState(previous => ({ ...previous, phase: "loading" }));
+        clearSession("loading");
         void refresh();
       } else void revalidate();
     }
@@ -121,7 +130,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       channel.current?.close();
       channel.current = null;
     };
-  }, [expire, refresh, revalidate]);
+  }, [clearSession, expire, refresh, revalidate]);
 
   useEffect(() => {
     const lifetime = new AbortController();

@@ -23,7 +23,23 @@ async def ai_status(request: Request):
 
 @router.post("/api/legal/conversations")
 async def new_conversation(request: Request):
-    return await run_blocking(request.app.state.search.repository.create_conversation)
+    create = request.app.state.search.repository.create_conversation
+    timing = getattr(request.state, "conversation_create_timing", None)
+    if timing is None:
+        return await run_blocking(create)
+
+    timing.mark("handler")
+
+    def create_timed():
+        timing.mark("storage_start")
+        try:
+            return create()
+        finally:
+            timing.mark("storage_done")
+
+    conversation = await run_blocking(create_timed)
+    timing.conversation_id = conversation["id"]
+    return conversation
 
 
 @router.get("/api/legal/conversations/{identifier}")
@@ -111,5 +127,14 @@ async def chat(request: Request):
                     company_aliases=settings.data_bank_company_aliases,
                 )
         if "text/event-stream" in request.headers.get("accept", ""):
-            return await chat_response(worker, chat_id, message, request_id, lease=lease, **context)
+            return await chat_response(
+                worker,
+                chat_id,
+                message,
+                request_id,
+                lease=lease,
+                actor=getattr(request.state, "user", None),
+                reauthenticate=getattr(request.state, "reauthenticate", None),
+                **context,
+            )
         return await worker.execute(chat_id, message, request_id, **context)

@@ -2,6 +2,7 @@ from fastapi import APIRouter, FastAPI
 
 from lunar_api.api.citations.routes import router as citations_router
 from lunar_api.api.library.routes import router as library_router
+from lunar_api.api.risks import router as risks_router
 
 from .. import __version__
 from . import documents, search, studio
@@ -25,4 +26,5 @@ def register_routes(app: FastAPI) -> None:
     search.register_routes(app)
     app.include_router(citations_router)
     app.include_router(library_router)
+    app.include_router(risks_router)
     app.include_router(router)

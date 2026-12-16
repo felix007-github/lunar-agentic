@@ -300,7 +300,30 @@ try {
   assert.ok(Number.isFinite(modifiedAt));
   assert.ok(modifiedAt >= foreignSaveStartedAt - 1000 && modifiedAt <= Date.now() + 1000,
     'Last Modified records the save time');
-  await foreignEditor.close({ runBeforeUnload: true });
+
+  console.log('Human Loop editing: the app close button waits for lease release before closing');
+  await admin.goto(`${origin}/human-loop/${foreignReviewId}`, { waitUntil: 'domcontentloaded' });
+  await admin.waitForSelector('.document-edit-presence__status--locked');
+  await refocus(foreignEditor);
+  const closeClient = await foreignEditor.createCDPSession();
+  // Pause delivery of the real API response, so closing early cannot pass the test.
+  await closeClient.send('Fetch.enable', { patterns: [{ urlPattern: '*/edit-lease/release', requestStage: 'Response' }] });
+  const [[release]] = await Promise.all([
+    once(closeClient, 'Fetch.requestPaused', { signal: AbortSignal.timeout(5000) }),
+    foreignEditor.locator('button[aria-label="Close document"]').click(),
+  ]);
+  assert.equal(release.request.method, 'POST');
+  assert.equal(new URL(release.request.url).pathname, `/api/library/items/${foreignReviewId}/edit-lease/release`);
+  assert.equal(release.responseStatusCode, 204);
+  assert.equal(await foreignEditor.evaluate(() => window.closed), false,
+    'The editor stays open until the release response reaches it');
+  await Promise.all([
+    once(foreignEditor, 'close', { signal: AbortSignal.timeout(5000) }),
+    closeClient.send('Fetch.continueResponse', { requestId: release.requestId }),
+  ]);
+  await refocus(admin);
+  await admin.waitForSelector('.ProseMirror[contenteditable="true"] #body', { signal: AbortSignal.timeout(5000) });
+  assert.equal(await admin.$eval(rich, element => element.textContent), 'Administrator document. edited by a granted member');
 
   const privateLeasePath = `/api/html-documents/${privateId}/edit-lease`;
   const holdPath = `${privateLeasePath}/hold`;
@@ -340,6 +363,9 @@ try {
   });
   client.on('Network.eventSourceMessageReceived', ({ requestId, eventName, data }) => {
     if (requestId === streamRequest) stream.emit(eventName, data);
+  });
+  client.on('Network.loadingFailed', ({ requestId, canceled }) => {
+    if (requestId === streamRequest && canceled) stream.emit('cancelled');
   });
   await client.send('Network.enable');
   const [[ready]] = await Promise.all([
@@ -381,6 +407,31 @@ try {
   assert.equal(waiterChecks, checksBeforeIdle, 'The connected waiting tab must not poll the lease');
   await admin.waitForSelector(locked);
 
+  console.log('Human Loop editing: background presence frees its connection and resumes on return');
+  const previousStream = streamRequest;
+  await Promise.all([
+    once(stream, 'cancelled', { signal: AbortSignal.timeout(5000) }),
+    admin.evaluate(() => {
+      // Headless shell does not consistently expose visibility transitions across contexts.
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }),
+  ]);
+  assert.ok(holderConnections.has(holdPath), 'The background waiter must not affect the editor hold');
+  const checksBeforeResume = waiterChecks;
+  await Promise.all([
+    once(stream, 'ready', { signal: AbortSignal.timeout(5000) }),
+    admin.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === sharedLeasePath),
+    admin.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }),
+  ]);
+  assert.notEqual(streamRequest, previousStream);
+  assert.ok(waiterChecks > checksBeforeResume, 'A returning waiter checks current ownership');
+  await admin.waitForSelector(locked);
+
   console.log('Human Loop editing: closing the browser tab streams the release and transfers the latest saved document');
   await appendAndSave(owner, ' updated by owner', `/api/html-documents/${privateId}/html`);
   await admin.evaluate(() => { window.__suppressFocusCheck = true; });
@@ -396,6 +447,7 @@ try {
   ]);
   console.log(`Browser tab close handed off editing in ${Math.round(performance.now() - closingAt)}ms.`);
   assert.equal(nextHold.status(), 200);
+  await admin.evaluate(() => { Reflect.deleteProperty(document, 'visibilityState'); });
   assert.equal(await admin.$eval(rich, element => element.textContent), ownerText);
   assert.equal(await admin.$('.document-page__header-controls .document-edit-presence'), null);
   await appendAndSave(admin, ' updated by admin', `/api/library/items/${sharedId}/html`);

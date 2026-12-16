@@ -2,9 +2,10 @@ import { canEditDocuments } from "@/auth/types";
 import { useAuth } from "@/auth/useAuth";
 import { AssistantPanel, useAssistantState } from "@/components/assistant";
 import PageLoading from "@/components/common/loading/PageLoading";
+import { UiButton } from "@/components/common/UiButton";
 import type { HtmlEditorElement } from "@/components/editor/HtmlEditor";
 import { LibraryMaterialPreview } from "@/components/library/LibraryMaterialPreview";
-import { readContractCitationLink, resolveContractCitation, type ContractCitation } from "@/models/contract-citation";
+import { readContractCitationLink, readRiskCitationLink, resolveContractCitation, type ContractCitation } from "@/models/contract-citation";
 import {
   getPrivateHtmlDocumentId,
   hasReviewableHtml,
@@ -14,6 +15,7 @@ import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
 import { htmlDocumentChatHistory } from "@/services/chat-history-api";
 import { documentEditLeaseUrl, DocumentEditLeaseLost, DocumentEditPermissionDenied } from "@/services/document-edit-lease";
 import { libraryApi } from "@/services/library-api";
+import { risksApi } from "@/services/risks-api";
 import type { LibraryItemContent } from "@/types/library";
 import { notify } from "@/utils/notifications";
 import { Alert, Empty, Modal } from "antd";
@@ -36,45 +38,84 @@ import { useDocumentNavigation } from "../hooks/editor/useDocumentNavigation";
 import { useDocumentEditLease } from "../hooks/editor/useDocumentEditLease";
 import { useRevealContractCitation } from "../hooks/editor/useRevealContractCitation";
 
+const STALE_RISK_CITATION = "资料版本已变化，请返回 Dashboard 刷新后查看。";
+const UNAVAILABLE_RISK_CITATION = "无法核验这条原文依据，请返回 Dashboard 后重试。";
+
+type RiskCitation = { version: string; issue?: string };
+type CitationResolution = { citation?: ContractCitation; issue?: string };
+
+function riskCitationIssue(riskCitation: RiskCitation | undefined, documentVersion: string | undefined) {
+  if (!riskCitation) return;
+  return riskCitation.issue ?? (documentVersion !== riskCitation.version ? STALE_RISK_CITATION : undefined);
+}
+
+function RiskCitationNotice({ issue }: Readonly<{ issue?: string }>) {
+  return issue ? <Alert type="warning" showIcon message={issue} action={<Link to="/">返回 Dashboard</Link>} /> : null;
+}
+
 export default function DocumentWorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { hash, state } = useLocation();
-  const reference = useMemo(() => readContractCitationLink(hash), [hash]);
+  const reference = useMemo(() => readRiskCitationLink(hash) ?? readContractCitationLink(hash), [hash]);
+  const riskReference = reference && "evidenceId" in reference ? reference : undefined;
   // Older tabs may have been redirected from the ID cited by Assistant.
   const originalItemId: unknown = state?.contractCitationItemId;
   const citationItemId = reference && id && isLibraryItemId(id)
-    ? typeof originalItemId === "string" && isLibraryItemId(originalItemId) ? originalItemId : id
+    ? !riskReference && typeof originalItemId === "string" && isLibraryItemId(originalItemId) ? originalItemId : id
     : undefined;
-  const [resolved, setResolved] = useState<{ hash: string; itemId: string; citation: ContractCitation }>();
-  const contractCitation = resolved?.hash === hash && resolved.itemId === citationItemId ? resolved.citation : undefined;
+  const [resolved, setResolved] = useState<CitationResolution & { hash: string; itemId: string }>();
+  const resolution = resolved?.hash === hash && resolved.itemId === citationItemId ? resolved : undefined;
+  const riskCitation = riskReference ? { version: riskReference.version, issue: resolution?.issue } : undefined;
   useEffect(() => {
     if (!reference || !citationItemId) return;
     const controller = new AbortController();
     const signal = sessionRequestSignal(controller.signal);
-    void resolveContractCitation(reference, citationItemId, signal).then(citation => {
-      if (!signal.aborted && citation) setResolved({ hash, itemId: citationItemId, citation });
-    }).catch(() => undefined);
+    const itemId = citationItemId;
+    async function resolveRisk(evidenceId: string, version: string): Promise<CitationResolution> {
+      if (!evidenceId || evidenceId.length > 128 || !version || version.length > 128) {
+        return { issue: UNAVAILABLE_RISK_CITATION };
+      }
+      const result = await risksApi.evidence(itemId, evidenceId, version, signal);
+      if (!result.success) return { issue: result.status === 409 ? STALE_RISK_CITATION : UNAVAILABLE_RISK_CITATION };
+      const { data } = result;
+      if (!data || data.version !== version) return { issue: STALE_RISK_CITATION };
+      if (typeof data.quote !== "string" || !data.quote.trim()) return { issue: UNAVAILABLE_RISK_CITATION };
+      const page = data.page ?? undefined;
+      if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) return { issue: UNAVAILABLE_RISK_CITATION };
+      return { citation: { quote: data.quote, section: data.section, location: data.location, page, relatedQuotes: [] } };
+    }
+
+    const result = "evidenceId" in reference
+      ? resolveRisk(reference.evidenceId, reference.version)
+      : resolveContractCitation(reference, itemId, signal).then(citation => ({ citation }));
+    void result.then(resolution => {
+      if (!signal.aborted) setResolved({ hash, itemId, ...resolution });
+    }).catch(() => {
+      if (!signal.aborted && riskReference) setResolved({ hash, itemId, issue: UNAVAILABLE_RISK_CITATION });
+    });
     return () => controller.abort();
-  }, [citationItemId, hash, reference]);
+  }, [citationItemId, hash, reference, riskReference]);
   const closeDocument = useCallback(() => {
     window.close();
     window.setTimeout(() => {
-      if (!window.closed) void navigate("/files-center", { replace: true });
+      if (!window.closed) void navigate(riskReference ? "/" : "/files-center", { replace: true });
     }, 0);
-  }, [navigate]);
+  }, [navigate, riskReference]);
 
   if (id && isLibraryItemId(id)) {
     return <LibraryWorkspace key={id} itemId={id} onClose={closeDocument}
-      contractCitation={contractCitation} />;
+      contractCitation={resolution?.citation} citationPreview={citationItemId !== undefined} riskCitation={riskCitation} />;
   }
   return <HtmlDocumentWorkspace key={id} source={{ htmlDocumentId: id }} onClose={closeDocument} />;
 }
 
-function LibraryWorkspace({ itemId, onClose, contractCitation }: Readonly<{
+function LibraryWorkspace({ itemId, onClose, contractCitation, citationPreview, riskCitation }: Readonly<{
   itemId: string;
   onClose: () => void;
   contractCitation?: ContractCitation;
+  citationPreview: boolean;
+  riskCitation?: RiskCitation;
 }>) {
   const { user } = useAuth();
   const mayEdit = canEditDocuments(user);
@@ -114,32 +155,46 @@ function LibraryWorkspace({ itemId, onClose, contractCitation }: Readonly<{
   const privateDocumentId = getPrivateHtmlDocumentId(detail.item);
   if (privateDocumentId) {
     return <HtmlDocumentWorkspace source={{ htmlDocumentId: privateDocumentId }} onClose={onClose}
-      contractCitation={contractCitation} />;
+      contractCitation={contractCitation} citationPreview={citationPreview} riskCitation={riskCitation} />;
   }
   if (detail.item.canEdit && hasReviewableHtml(detail.item)) {
-    return <HtmlDocumentWorkspace source={{ libraryDocument: detail }} onClose={onClose} contractCitation={contractCitation} />;
+    return <HtmlDocumentWorkspace source={{ libraryDocument: detail }} onClose={onClose}
+      contractCitation={contractCitation} citationPreview={citationPreview} riskCitation={riskCitation} />;
   }
-  return <LibraryReadOnlyWorkspace detail={detail} onClose={onClose} contractCitation={contractCitation} />;
+  return <LibraryReadOnlyWorkspace detail={detail} onClose={onClose}
+    contractCitation={contractCitation} citationPreview={citationPreview} riskCitation={riskCitation} />;
 }
 
-function LibraryReadOnlyWorkspace({ detail, onClose, contractCitation }: Readonly<{
+function LibraryReadOnlyWorkspace({ detail, onClose, contractCitation, citationPreview, riskCitation }: Readonly<{
   detail: LibraryItemContent;
   onClose: () => void;
   contractCitation?: ContractCitation;
+  citationPreview: boolean;
+  riskCitation?: RiskCitation;
 }>) {
-  const url = hasReviewableHtml(detail.item) ? documentEditLeaseUrl(detail.item.id, true) : undefined;
+  const url = !citationPreview && hasReviewableHtml(detail.item)
+    ? documentEditLeaseUrl(detail.item.id, true) : undefined;
   const lease = useDocumentEditLease(url, false);
-  return <LibraryMaterialPreview detail={detail} onClose={onClose} contractCitation={contractCitation}
+  const isPdf = detail.item.fileType === "application/pdf";
+  const version = isPdf ? detail.item.pdfVersion : detail.item.htmlVersion;
+  const wrongFormat = riskCitation && contractCitation && isPdf !== (contractCitation.page !== undefined);
+  const citationIssue = riskCitationIssue(riskCitation, version) ?? (wrongFormat ? UNAVAILABLE_RISK_CITATION : undefined);
+  return <LibraryMaterialPreview detail={detail} onClose={onClose} contractCitation={citationIssue ? undefined : contractCitation}
+    workspaceNotice={<RiskCitationNotice issue={citationIssue} />}
     editPresence={lease.editor ? <DocumentEditPresence state="locked" editor={lease.editor} /> : undefined} />;
 }
 
-function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
+function HtmlDocumentWorkspace({ source, onClose, contractCitation, citationPreview = false, riskCitation }: Readonly<{
   source: HtmlDocumentSource;
   onClose: () => void;
   contractCitation?: ContractCitation;
+  citationPreview?: boolean;
+  riskCitation?: RiskCitation;
 }>) {
   const { user, revalidate } = useAuth();
   const mayEdit = canEditDocuments(user);
+  const [editRequested, setEditRequested] = useState(false);
+  const readingCitation = citationPreview && !editRequested;
   const layoutRef = useRef<HTMLElement>(null);
   const editorColumnRef = useRef<HTMLElement>(null);
   const htmlEditorRef = useRef<HtmlEditorElement>(null);
@@ -179,11 +234,13 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
     editorRevision,
     version,
   } = documentState;
-  useRevealContractCitation(htmlEditorRef, documentReady && editorMode === "rich" ? contractCitation : undefined, editorRevision);
-  const leaseUrl = documentReady ? documentEditLeaseUrl(documentId, Boolean(source.libraryDocument)) : undefined;
-  const { state: editState, editor: editingUser, currentLeaseId, retry: retryEditLease } =
-    useDocumentEditLease(leaseUrl, mayEdit, prepareToEdit, revalidate);
-  const canEdit = documentReady && mayEdit && editState === "editing";
+  const citationIssue = documentReady ? riskCitationIssue(riskCitation, version) : riskCitation?.issue;
+  useRevealContractCitation(htmlEditorRef, documentReady && editorMode === "rich" && !citationIssue ? contractCitation : undefined, editorRevision);
+  const leaseUrl = documentReady && !readingCitation
+    ? documentEditLeaseUrl(documentId, Boolean(source.libraryDocument)) : undefined;
+  const { state: editState, editor: editingUser, currentLeaseId, releaseBeforeClose, retry: retryEditLease } =
+    useDocumentEditLease(leaseUrl, mayEdit && !readingCitation, prepareToEdit, revalidate);
+  const canEdit = documentReady && mayEdit && !readingCitation && editState === "editing";
   const {
     hasPendingPreview,
     onPreviewChange: handleAiPreviewChange,
@@ -193,7 +250,10 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
   const navigation = useDocumentNavigation({
     shouldBlock: isDirty || hasPendingPreview || saving || sourceExportBlocked,
     flushDraft,
-    onClose,
+    onClose: async () => {
+      await releaseBeforeClose();
+      onClose();
+    },
   });
 
   const targetAmendments = useMemo(
@@ -388,9 +448,11 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
     <EditorWorkspaceLayout
       assistant={!canEdit ? (
         <AssistantPanel ariaLabel="AI document assistant" className="document-assistant"
-          chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={mayEdit && editState !== "viewing"
-            ? "取得编辑权后可使用 AI 助手。"
-            : "您的账号暂无文档修改权限。"} />} />
+          chat={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={readingCitation && mayEdit
+            ? "选择“编辑原文”后可使用 AI 助手。"
+            : mayEdit && editState !== "viewing"
+              ? "取得编辑权后可使用 AI 助手。"
+              : "您的账号暂无文档修改权限。"} />} />
       ) : (
         <DocumentAssistant
           documentId={documentId}
@@ -423,10 +485,11 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
           onModeChange={handleEditorModeChange}
           onSelectionContextChange={setEditorSelectionContext}
           onContentSnapshotChange={html => {
+            if (readingCitation) return;
             setSourceExportBlocked(false);
             updateTargetHtml(html);
           }}
-          onSourceExportError={() => setSourceExportBlocked(true)}
+          onSourceExportError={() => { if (!readingCitation) setSourceExportBlocked(true); }}
         />
       }
       isAssistantResizing={isResizing}
@@ -436,9 +499,12 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
       layoutStyle={layoutStyle}
       resizerProps={resizerProps}
       validationStyles={targetNodeValidationStyles}
-      workspaceNotice={<DocumentPersistenceNotice conflict={conflict} draftError={draftError} recovery={recoveryDraft} canRestore={canEdit}
-        version={version} busy={saving || modeSwitching} onRestore={restoreLocalDraft} onDiscard={discardDraft}
-        onReload={reloadLatest} onDownload={() => void downloadCurrent()} />}
+      workspaceNotice={<>
+        <RiskCitationNotice issue={citationIssue} />
+        {!readingCitation && <DocumentPersistenceNotice conflict={conflict} draftError={draftError} recovery={recoveryDraft} canRestore={canEdit}
+          version={version} busy={saving || modeSwitching} onRestore={restoreLocalDraft} onDiscard={discardDraft}
+          onReload={reloadLatest} onDownload={() => void downloadCurrent()} />}
+      </>}
       workspaceHeader={
         <>
         {modalContext}
@@ -446,10 +512,14 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation }: Readonly<{
           canSave={canEdit && !modeSwitching && !sourceExportBlocked && !conflict}
           saving={saving}
           title={documentTitle}
-          editPresence={documentReady ? <DocumentEditPresence state={editState} editor={editingUser} onRetry={retryEditLease} /> : undefined}
+          editPresence={documentReady && (readingCitation ? <>
+            <DocumentEditPresence state="viewing" />
+            {mayEdit && <UiButton plain size="min" onPress={() => setEditRequested(true)}>编辑原文</UiButton>}
+          </> : <DocumentEditPresence state={editState} editor={editingUser} onRetry={retryEditLease} />)}
           onClose={navigation.requestClose}
           onSave={() => void handleSave()}
-          saveStatus={documentStatus === "ready" ? <DocumentSaveStatus dirty={isDirty} saving={saving} conflict={conflict} /> : undefined}
+          saveStatus={documentStatus === "ready" && !readingCitation
+            ? <DocumentSaveStatus dirty={isDirty} saving={saving} conflict={conflict} /> : undefined}
         />
         <DocumentLeaveDialog open={navigation.open} saving={saving} canSave={canEdit && !sourceExportBlocked && !conflict}
           pendingPreview={hasPendingPreview} draftError={draftError} exportBlocked={sourceExportBlocked}

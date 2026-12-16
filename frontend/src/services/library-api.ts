@@ -18,7 +18,7 @@ export const libraryApi = {
     method: "PATCH", url: itemPath(id), baseURL: API_BASE_URL, data: { title }, signal,
   }),
   downloadUrl,
-  pdfPreviewUrl: (id: string) => downloadUrl(id) + "?inline=true",
+  pdfPreviewUrl: (id: string, page?: number) => downloadUrl(id) + "?inline=true" + (page === undefined ? "" : `#page=${page}`),
   upload: (files: File[], documentType: LibraryDocumentType, signal?: AbortSignal) => {
     const body = new FormData();
     body.append("document_type", documentType);

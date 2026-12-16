@@ -79,11 +79,12 @@ export function watchDocumentEditLease(url: string, handlers: {
 }
 
 export async function releaseDocumentEditLease(url: string, leaseId: string) {
-  await authenticatedFetch(`${url}/release`, {
+  const response = await authenticatedFetch(`${url}/release`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ lease_id: leaseId }),
     keepalive: true,
     signal: AbortSignal.timeout(8000),
   });
+  if (!response.ok) throw new Error("暂时无法释放编辑锁。");
 }

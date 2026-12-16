@@ -8,7 +8,7 @@ const vite = await createServer({
   appType: 'custom', configFile: false, logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
   root: fileURLToPath(new URL('..', import.meta.url)),
-  server: { middlewareMode: true, ws: false },
+  server: { middlewareMode: true, ws: false, watch: null },
 });
 const { requestSse, readServerSentEvents } = await vite.ssrLoadModule('/src/utils/sse.ts');
 const { cancelSessionRequests } = await vite.ssrLoadModule('/src/services/authenticated-fetch.mjs');

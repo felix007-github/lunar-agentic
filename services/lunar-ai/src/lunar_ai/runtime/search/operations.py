@@ -5,7 +5,12 @@ from types import NoneType
 from lunar_ai.common.company_aliases import CompanyAliases
 from lunar_ai.errors import AIServiceError
 from lunar_ai.runtime.operation import rpc_operation
-from lunar_ai.runtime.search.retrieval import retrieve, retrieve_payload
+from lunar_ai.runtime.search.retrieval import (
+    preindex_payload,
+    retrieval_engine,
+    retrieve,
+    retrieve_payload,
+)
 from lunar_ai.services.search.contract_answers import answer_contract_question
 from lunar_ai.services.search.documents import answer_document, validate_document_text
 from lunar_ai.services.search.library_answers import answer_library_question, validate_retrieval
@@ -178,6 +183,10 @@ def register(operations):
     async def library_retrieve(payload, context):
         return await retrieve(payload, context)
 
+    @rpc_operation(preindex_payload)
+    async def library_preindex(snapshot, context):
+        return await retrieval_engine(context).preindex(snapshot)
+
     @rpc_operation(_library_answer_payload)
     async def library_answer(payload, context):
         calls = 0
@@ -204,6 +213,7 @@ def register(operations):
             "search.document_answer": document_answer,
             "search.material_answer": material_answer,
             "search.library_retrieve": library_retrieve,
+            "search.library_preindex": library_preindex,
             "search.library_answer": library_answer,
             "search.plan_messages": prepare_plan,
             "search.validate_plan": check_plan,

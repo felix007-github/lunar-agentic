@@ -20,8 +20,10 @@ import {
   type CreateAiEditorContextOptions,
 } from '../../plugins/ai/index';
 import {
+  citationHighlightAttribute,
   clearLunarTargetHighlight,
   expandLunarSectionsAt,
+  highlightLunarCitation,
   highlightLunarTarget,
 } from '../../plugins/decorations/index';
 import { resolveEditorClick } from '../../plugins/navigation/editor-click';
@@ -487,10 +489,12 @@ export class LunarEditorController extends EditorController {
     if (typeof target === 'function') {
       const view = this.view;
       const matched = view && target(view.dom);
-      if (!view || !matched || !view.dom.contains(matched)) return false;
+      if (!view || !matched) return false;
+      if (matched instanceof Range) return this.revealCitationRange(view, matched);
+      if (!view.dom.contains(matched)) return false;
       expandLunarSectionsAt(view, view.posAtDOM(matched, 0));
       const element = view.dom.contains(matched) ? matched : target(view.dom);
-      if (!element) return false;
+      if (!(element instanceof HTMLElement)) return false;
       element.scrollIntoView({ block: 'center', inline: 'nearest' });
       this.highlightTarget(element);
       return true;
@@ -505,6 +509,23 @@ export class LunarEditorController extends EditorController {
       this.highlightTarget(targetElement);
     }
     return didReveal;
+  }
+
+  private revealCitationRange(view: EditorView, range: Range) {
+    if (!view.dom.contains(range.startContainer) || !view.dom.contains(range.endContainer)) return false;
+    const from = view.posAtDOM(range.startContainer, range.startOffset);
+    const to = view.posAtDOM(range.endContainer, range.endOffset);
+    if (from < 0 || to <= from || to > view.state.doc.content.size) return false;
+
+    if (this.targetHighlightTimer !== undefined) {
+      this.clearDelay(this.targetHighlightTimer);
+      this.targetHighlightTimer = undefined;
+    }
+    expandLunarSectionsAt(view, from);
+    highlightLunarCitation(view, from, to);
+    const highlighted = view.dom.querySelector<HTMLElement>(`[${citationHighlightAttribute}]`);
+    highlighted?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    return Boolean(highlighted);
   }
 
   async revealActivePage() {

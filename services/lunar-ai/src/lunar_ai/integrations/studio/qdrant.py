@@ -71,6 +71,13 @@ class QdrantVectorStore:
             )
             self.dimensions = dimensions
 
+    def _point_payload(self, storage_id: str, chunk: Chunk, position: int) -> dict:
+        return {
+            **chunk.model_dump(by_alias=True),
+            "storageId": storage_id,
+            "position": position,
+        }
+
     async def stage(
         self, storage_id: str, request: IndexRequest, vectors: list[list[float]]
     ) -> None:
@@ -85,11 +92,7 @@ class QdrantVectorStore:
                             uuid.uuid5(uuid.NAMESPACE_URL, storage_id + "\0" + chunk.chunk_id)
                         ),
                         "vector": vectors[position],
-                        "payload": {
-                            **chunk.model_dump(by_alias=True),
-                            "storageId": storage_id,
-                            "position": position,
-                        },
+                        "payload": self._point_payload(storage_id, chunk, position),
                     }
                 )
             await self._send("PUT", "/points?wait=true", {"points": points})

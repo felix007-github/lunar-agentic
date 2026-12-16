@@ -21,6 +21,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "evals/data-bank/dataset.json"
 REPORT_VERSION = "lunar-rag-evaluation/v1"
+RETRIEVAL_MODES = ("lexical", "hybrid", "pageindex")
+DEFAULT_CASE_MODES = ("lexical", "hybrid")
+FOCUS_TAGS = ("cross-language", "cross-document", "unanswerable")
+RETRIEVAL_DIAGNOSTICS = {
+    "hybrid-unavailable",
+    "pageindex-unavailable",
+    "vector-no-indexable-content",
+    "vector-index-pending",
+    "vector-index-deferred",
+    "vector-index-build-failed",
+    "vector-embedding-timeout",
+    "vector-embedding-failed",
+    "vector-search-timeout",
+    "vector-search-failed",
+    "vector-search-no-matches",
+}
 
 
 def load_dataset(path: Path) -> dict:
@@ -38,7 +54,15 @@ def load_dataset(path: Path) -> dict:
     if len(set(identifiers)) != len(identifiers) or len(set(cases)) != len(cases):
         raise ValueError("Document IDs and case IDs must be unique")
     for case in data["cases"]:
-        documents = snapshot_documents(data, case.get("snapshot"))
+        modes = case.get("retrievalModes", list(DEFAULT_CASE_MODES))
+        if (
+            not isinstance(modes, list)
+            or not modes
+            or any(mode not in RETRIEVAL_MODES for mode in modes)
+            or len(set(modes)) != len(modes)
+        ):
+            raise ValueError("Cases must declare known retrieval modes")
+        documents = case_documents(data, case)
         by_id = {document["itemId"]: document for document in documents}
         for expected in case["expected"]:
             document = by_id[expected["itemId"]]
@@ -59,6 +83,23 @@ def snapshot_documents(dataset: dict, name: str | None = None) -> list[dict]:
             item_id = replacement["itemId"]
             documents[item_id].update(copy.deepcopy(replacement))
     return list(documents.values())
+
+
+def case_documents(dataset: dict, case: dict) -> list[dict]:
+    documents = snapshot_documents(dataset, case.get("snapshot"))
+    if "candidateItemIds" not in case:
+        return documents
+    identifiers = case["candidateItemIds"]
+    available = {document["itemId"] for document in documents}
+    if (
+        not isinstance(identifiers, list)
+        or any(not isinstance(identifier, str) for identifier in identifiers)
+        or len(set(identifiers)) != len(identifiers)
+        or not set(identifiers) <= available
+    ):
+        raise ValueError("Case candidates must be unique documents in the selected snapshot")
+    selected = set(identifiers)
+    return [document for document in documents if document["itemId"] in selected]
 
 
 def _mean(values):
@@ -203,7 +244,7 @@ class FixtureEmbeddings:
         values = []
         for text in texts:
             lowered = text.casefold()
-            terms = Counter(re.findall(r"[a-z0-9]+", lowered))
+            terms = Counter(re.findall(r"[^\W_]+", lowered))
             for index, synonyms in enumerate(self.concepts):
                 if any(word.casefold() in lowered for word in synonyms):
                     terms[f"concept:{index}"] += 6
@@ -221,121 +262,219 @@ class FixtureVectors:
     def __init__(self):
         self.indexes = {}
 
+    async def reuse(self, storage_id, chunk_count):
+        return chunk_count > 0 and len(self.indexes.get(storage_id, ())) == chunk_count
+
     async def stage(self, storage_id, request, vectors):
         self.indexes[storage_id] = list(
             zip((chunk.chunk_id for chunk in request.chunks), vectors, strict=True)
         )
 
-    async def search(self, storage_id, query, limit):
+    async def search(self, storage_ids, query, limit):
         norm = math.sqrt(sum(value * value for value in query))
         scored = []
-        if norm:
-            for chunk_id, vector in self.indexes[storage_id]:
+        for storage_id in storage_ids:
+            for chunk_id, vector in self.indexes.get(storage_id, ()):
                 other = math.sqrt(sum(value * value for value in vector))
                 similarity = (
                     sum(left * right for left, right in zip(query, vector, strict=True))
                     / norm
                     / other
-                    if other
+                    if norm and other
                     else 0
                 )
-                if similarity > 0:
-                    scored.append((-similarity, chunk_id))
+                scored.append((-similarity, chunk_id))
         return [chunk_id for _, chunk_id in sorted(scored)[:limit]]
 
-    async def delete(self, storage_id):
-        self.indexes.pop(storage_id, None)
+    async def prune_expired(self):
+        """The in-memory fixture is scoped to one evaluation and has no TTL."""
 
 
-async def evaluate(dataset, retrieve, *, limit=8, answer=None, mode="offline", scope=None):
+def _outline_sections(nodes):
+    for node in nodes:
+        if "id" in node:
+            yield node
+        yield from _outline_sections(node.get("children", []))
+
+
+async def _select_fixture_sections(messages):
+    """Choose from the production selector's outline without access to gold evidence."""
+    payload = json.loads(messages[-1]["content"])
+    question = payload["question"].casefold()
+    sections = list(_outline_sections(payload["outline"]))
+    sections.sort(
+        key=lambda section: (
+            section["title"].casefold() not in question,
+            section.get("firstLexicalRank", math.inf),
+        )
+    )
+    return json.dumps({"ids": [section["id"] for section in sections[:4]]})
+
+
+async def _fixture_without_citations(_messages):
+    return '{"answer":"No supported evidence for this question.","citations":[]}'
+
+
+def _evaluation_metrics(cases, expected_mode):
+    matched = [case for case in cases if case["status"] == "completed"]
+    retrievals = [case["retrieval"] for case in matched]
+    answers = [case["answer"] for case in matched if case["answer"].get("evaluated")]
+    fixtures = [case["abstentionFixture"] for case in matched if "abstentionFixture" in case]
+    citation_count = sum(item["citationCount"] for item in answers)
+    inspected = [case["retrieval"] for case in cases if "retrieval" in case]
+    return {
+        "caseCount": len(cases),
+        "completedCases": len(matched),
+        "modeMatchedCases": len(matched) if expected_mode is not None else None,
+        "fallbackCases": sum(case["status"] == "fallback" for case in cases),
+        "actualModes": dict(Counter(case["mode"] for case in cases if "retrieval" in case)),
+        "fallbackReasons": dict(
+            Counter(case["fallbackReason"] for case in cases if "fallbackReason" in case)
+        ),
+        "recallAtK": _mean(item["recallAtK"] for item in retrievals),
+        "documentRecallAtK": _mean(item["documentRecallAtK"] for item in retrievals),
+        "mrr": _mean(item["reciprocalRank"] for item in retrievals),
+        "invalidHits": sum(item["invalidHits"] for item in inspected),
+        "forbiddenHits": sum(item["forbiddenHits"] for item in inspected),
+        "citationValidityRate": (
+            sum(item["validCitations"] for item in answers) / citation_count
+            if citation_count
+            else None
+        ),
+        "verbatimSupportRate": (
+            sum(item["verbatimSupportedCitations"] for item in answers) / citation_count
+            if citation_count
+            else None
+        ),
+        "unanswerableAbstentionAccuracy": _mean(item["abstentionCorrect"] for item in answers),
+        "fixtureAbstentionCases": len(fixtures),
+        "fixtureAbstentionAccuracy": _mean(
+            item.get("abstentionCorrect", False) for item in fixtures
+        ),
+        "answerableEvidenceRate": _mean(item["answerableEvidencePresent"] for item in answers),
+        "expectedFactSubstringMatchRate": _mean(
+            item["expectedFactSubstringMatch"] for item in answers
+        ),
+        "meanRetrievalMs": _mean(item["retrievalMs"] for item in matched),
+        "meanTotalMs": _mean(item["totalMs"] for item in cases),
+    }
+
+
+async def evaluate(
+    dataset,
+    retrieve,
+    *,
+    limit=8,
+    answer=None,
+    mode="offline",
+    scope=None,
+    expected_mode=None,
+    fixture_abstention=None,
+):
     """Gold labels are used only after retrieval; they never enter either model input."""
     scope = scope or "eval-" + uuid.uuid4().hex
     cases = []
     for case in dataset["cases"]:
-        documents = snapshot_documents(dataset, case.get("snapshot"))
+        documents = case_documents(dataset, case)
         started = time.perf_counter()
         item = {
             "id": case["id"],
             "tags": case.get("tags", []),
             "snapshot": case.get("snapshot", "base"),
+            "expectedMode": expected_mode,
+            "mustAbstain": bool(case.get("mustAbstain")),
         }
         try:
             result = await retrieve(scope, documents, case["query"], limit)
-            retrieval_ms = (time.perf_counter() - started) * 1000
-            generated = await answer(case["query"], result) if answer else None
+            actual_mode = result.get("mode")
+            if actual_mode not in RETRIEVAL_MODES:
+                raise ValueError("Unrecognized retrieval mode")
+            matched = expected_mode is None or actual_mode == expected_mode
             item.update(
-                status="completed",
-                mode=result.get("mode"),
-                retrievalMs=round(retrieval_ms, 3),
-                totalMs=round((time.perf_counter() - started) * 1000, 3),
+                status="completed" if matched else "fallback",
+                mode=actual_mode,
+                retrievalMs=round((time.perf_counter() - started) * 1000, 3),
                 retrieval=retrieval_metrics(case, documents, result.get("hits", []), limit),
-                answer=answer_metrics(case, documents, result, generated),
                 retrieved=[
                     {key: hit.get(key) for key in ("itemId", "revision", "blockIds", "rank")}
                     for hit in result.get("hits", [])[:limit]
                 ],
             )
+            reason = result.get("fallbackReason")
+            if isinstance(reason, str) and reason in RETRIEVAL_DIAGNOSTICS:
+                item["fallbackReason"] = reason
+            if matched:
+                generated = await answer(case["query"], result) if answer else None
+                item["answer"] = answer_metrics(case, documents, result, generated)
+                if fixture_abstention is not None and item["mustAbstain"]:
+                    fixture_answer = await fixture_abstention(case["query"], result)
+                    item["abstentionFixture"] = answer_metrics(
+                        case, documents, result, fixture_answer
+                    )
+            else:
+                item.setdefault("fallbackReason", "requested-mode-mismatch")
         except Exception as error:
             # Keep provider URLs, credentials and raw exception messages out of reports.
             item.update(
                 status="error",
                 error={"type": type(error).__name__, "code": getattr(error, "code", None)},
-                totalMs=round((time.perf_counter() - started) * 1000, 3),
             )
+        item["totalMs"] = round((time.perf_counter() - started) * 1000, 3)
         cases.append(item)
-    completed = [case for case in cases if case["status"] == "completed"]
-    retrievals = [case["retrieval"] for case in completed]
-    answers = [case["answer"] for case in completed if case["answer"].get("evaluated")]
-    citation_count = sum(item["citationCount"] for item in answers)
-    invalid = sum(item["invalidHits"] for item in retrievals)
-    forbidden = sum(item["forbiddenHits"] for item in retrievals)
+    metrics = _evaluation_metrics(cases, expected_mode)
+    metrics_by_tag = {}
+    for tag in FOCUS_TAGS:
+        tagged = [
+            case
+            for case in cases
+            if tag in case["tags"] or (tag == "unanswerable" and case["mustAbstain"])
+        ]
+        if tagged:
+            metrics_by_tag[tag] = _evaluation_metrics(tagged, expected_mode)
     return {
         "schemaVersion": REPORT_VERSION,
         "dataset": dataset["id"],
         "synthetic": True,
         "mode": mode,
+        "expectedMode": expected_mode,
         "k": limit,
         "scope": scope,
         "generationAttempted": bool(answer),
-        "generationEvaluated": bool(answers),
+        "generationEvaluated": any(case.get("answer", {}).get("evaluated") for case in cases),
         "semanticQualityEvaluated": False,
         "boundary": (
             "AI retrieval over synthetic authorized snapshots; API authentication, exact-selector "
             "routing and business-data performance are covered separately by integration tests. "
-            "Offline vectors are controlled fixtures. Quote matching is not semantic faithfulness."
+            "Offline vectors, section selection and abstention are controlled fixtures. "
+            "Quote matching is not semantic faithfulness."
         ),
-        "passed": len(completed) == len(cases) and invalid == 0 and forbidden == 0,
-        "metrics": {
-            "caseCount": len(cases),
-            "completedCases": len(completed),
-            "recallAtK": _mean(item["recallAtK"] for item in retrievals),
-            "documentRecallAtK": _mean(item["documentRecallAtK"] for item in retrievals),
-            "mrr": _mean(item["reciprocalRank"] for item in retrievals),
-            "invalidHits": invalid,
-            "forbiddenHits": forbidden,
-            "citationValidityRate": (
-                sum(item["validCitations"] for item in answers) / citation_count
-                if citation_count
-                else None
-            ),
-            "verbatimSupportRate": (
-                sum(item["verbatimSupportedCitations"] for item in answers) / citation_count
-                if citation_count
-                else None
-            ),
-            "unanswerableAbstentionAccuracy": _mean(item["abstentionCorrect"] for item in answers),
-            "answerableEvidenceRate": _mean(item["answerableEvidencePresent"] for item in answers),
-            "expectedFactSubstringMatchRate": _mean(
-                item["expectedFactSubstringMatch"] for item in answers
-            ),
-            "meanRetrievalMs": _mean(item["retrievalMs"] for item in completed),
-            "meanTotalMs": _mean(item["totalMs"] for item in cases),
-        },
+        "passed": (
+            metrics["completedCases"] == len(cases)
+            and metrics["invalidHits"] == 0
+            and metrics["forbiddenHits"] == 0
+            and metrics["fixtureAbstentionAccuracy"] in (None, 1)
+        ),
+        "metrics": metrics,
+        "metricsByTag": metrics_by_tag,
         "cases": cases,
     }
 
 
-async def run(dataset, *, mode, limit, lexical_only=False, rpc_timeout=15):
+async def run(dataset, *, mode, limit, retrieval_mode=None, lexical_only=False, rpc_timeout=15):
+    if mode == "offline" and retrieval_mode is None:
+        retrieval_mode = "lexical" if lexical_only else "hybrid"
+    selected_modes = {retrieval_mode} if retrieval_mode else set(DEFAULT_CASE_MODES)
+    cases = [
+        case
+        for case in dataset["cases"]
+        if not selected_modes.isdisjoint(case.get("retrievalModes", DEFAULT_CASE_MODES))
+    ]
+    if not cases:
+        raise ValueError("No synthetic cases are selected for the requested retrieval mode")
+    dataset = {**dataset, "cases": cases}
+    if mode == "offline":
+        return await run_offline(dataset, retrieval_mode=retrieval_mode, limit=limit)
+
     if mode == "live":
         from lunar_ai.client import AIClient
 
@@ -351,10 +490,10 @@ async def run(dataset, *, mode, limit, lexical_only=False, rpc_timeout=15):
             if failure is not None:
                 raise failure
             try:
-                return await client.call(
-                    "search.library_retrieve",
-                    {"scope": scope, "documents": documents, "query": query, "limit": count},
-                )
+                payload = {"scope": scope, "documents": documents, "query": query, "limit": count}
+                if retrieval_mode in DEFAULT_CASE_MODES:
+                    payload["strategy"] = "hybrid"
+                return await client.call("search.library_retrieve", payload)
             except Exception as error:
                 failure = error
                 raise
@@ -369,7 +508,9 @@ async def run(dataset, *, mode, limit, lexical_only=False, rpc_timeout=15):
                 failure = error
                 raise
 
-        report = await evaluate(dataset, retrieve, limit=limit, answer=answer, mode="live")
+        report = await evaluate(
+            dataset, retrieve, limit=limit, answer=answer, mode="live", expected_mode=retrieval_mode
+        )
         if failure is not None:
             report.update(
                 status="blocked",
@@ -379,23 +520,67 @@ async def run(dataset, *, mode, limit, lexical_only=False, rpc_timeout=15):
                 },
             )
         return report
-    from lunar_ai.services.search.library_retrieval import DataBankRetrieval
+    raise ValueError("Unknown evaluation mode")
 
+
+async def run_offline(dataset, *, retrieval_mode, limit):
+    from lunar_ai.services.search.library_answers import answer_library_question
+    from lunar_ai.services.search.library_retrieval import (
+        DataBankRetrieval,
+        validate_request,
+    )
+    from lunar_ai.services.search.pageindex import PageIndexRetrieval
+
+    hybrid = retrieval_mode == "hybrid"
     engine = (
-        DataBankRetrieval()
-        if lexical_only
-        else DataBankRetrieval(
+        DataBankRetrieval(
             embeddings=FixtureEmbeddings(dataset.get("controlledConcepts", [])),
             vectors=FixtureVectors(),
             namespace="evaluation-controlled-vectors-v1",
         )
+        if hybrid
+        else DataBankRetrieval()
     )
-    return await evaluate(
-        dataset,
-        engine.retrieve,
-        limit=limit,
-        mode="offline-lexical" if lexical_only else "offline-controlled-vectors",
-    )
+    pageindex = PageIndexRetrieval() if retrieval_mode == "pageindex" else None
+
+    async def retrieve(scope, documents, query, count):
+        if pageindex is not None:
+            request = validate_request(
+                {"scope": scope, "documents": documents, "query": query, "limit": count}
+            )
+            result = await pageindex.retrieve(request, _select_fixture_sections)
+            if result is None:
+                await asyncio.wait_for(pageindex.wait_for_indexing(), 10)
+                result = await pageindex.retrieve(request, _select_fixture_sections)
+            if result is not None:
+                return result
+        elif hybrid:
+            # Use the production queue to prepare current versions before scoring the result.
+            result = await engine.retrieve(scope, documents, query, count)
+            if result["mode"] == "hybrid":
+                return result
+            await asyncio.wait_for(engine.wait_for_indexing(), 10)
+        result = await engine.retrieve(scope, documents, query, count)
+        if result["mode"] != retrieval_mode:
+            return {**result, "fallbackReason": f"{retrieval_mode}-unavailable"}
+        return result
+
+    async def fixture_abstention(question, retrieval):
+        return await answer_library_question(question, retrieval, _fixture_without_citations)
+
+    try:
+        return await evaluate(
+            dataset,
+            retrieve,
+            limit=limit,
+            mode="offline-controlled-vectors" if hybrid else f"offline-{retrieval_mode}",
+            expected_mode=retrieval_mode,
+            fixture_abstention=fixture_abstention,
+        )
+    finally:
+        if pageindex is not None:
+            await pageindex.aclose()
+        await engine.aclose()
 
 
 def _ai_environment():
@@ -415,7 +600,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
-    parser.add_argument("--lexical-only", action="store_true", help="Offline lexical baseline")
+    parser.add_argument(
+        "--retrieval-mode",
+        choices=RETRIEVAL_MODES,
+        help="Require the selected retrieval mode. Offline defaults to hybrid.",
+    )
+    parser.add_argument(
+        "--lexical-only", action="store_true", help="Offline alias for lexical mode"
+    )
     parser.add_argument("--k", type=int, default=8)
     parser.add_argument("--output", type=Path, help="Write a JSON report to this path")
     parser.add_argument(
@@ -439,6 +631,8 @@ def main(argv=None):
             parser.error("Metric thresholds must be finite numbers between 0 and 1")
     if args.lexical_only and args.mode != "offline":
         parser.error("--lexical-only is available only in offline mode")
+    if args.lexical_only and args.retrieval_mode not in (None, "lexical"):
+        parser.error("--lexical-only requires lexical retrieval")
     if not math.isfinite(args.timeout) or not 0 < args.timeout <= 300:
         parser.error("--timeout must be a finite number greater than 0 and at most 300")
     try:
@@ -455,6 +649,7 @@ def main(argv=None):
                 dataset,
                 mode=args.mode,
                 limit=args.k,
+                retrieval_mode=args.retrieval_mode,
                 lexical_only=args.lexical_only,
                 rpc_timeout=args.timeout,
             )
@@ -471,13 +666,15 @@ def main(argv=None):
             value = measures[metric]
             report["passed"] = report["passed"] and value is not None and value == 1
         refusal = measures["unanswerableAbstentionAccuracy"]
-        if any(case.get("mustAbstain") for case in dataset["cases"]):
+        if any(case["mustAbstain"] for case in report["cases"]):
             report["passed"] = report["passed"] and refusal == 1
         coverage = measures["answerableEvidenceRate"]
         report["passed"] = (
             report["passed"] and coverage is not None and coverage >= args.min_answer_coverage
         )
     report["gates"] = {
+        "expectedRetrievalMode": report["expectedMode"],
+        "noRetrievalFallback": report["expectedMode"] is not None,
         "minRecallAtK": args.min_recall,
         "minMRR": args.min_mrr,
         "minLiveAnswerCoverage": args.min_answer_coverage if args.mode == "live" else None,
@@ -495,6 +692,7 @@ def main(argv=None):
                 {
                     "passed": report["passed"],
                     "status": report.get("status", "completed"),
+                    "expectedMode": report["expectedMode"],
                     **report["metrics"],
                 },
                 ensure_ascii=True,
