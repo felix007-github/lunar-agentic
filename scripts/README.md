@@ -71,6 +71,8 @@ python -m unittest discover -s scripts/tests -v
 
 Data Bank 检索回归使用 `uv run --locked scripts/evaluate_rag.py`。离线默认验证混合检索，pre-commit 使用同一入口。使用 `--retrieval-mode lexical`、`--retrieval-mode hybrid` 或 `--retrieval-mode pageindex` 单独验收，评测发生回退时返回非零退出码。真实 Embedding 与模型测评需显式选择 live 模式。指标与运行边界见 [Data Bank RAG](../docs/DATA_BANK_RAG.md) 和[评测说明](../evals/data-bank/README.md)。
 
+手动复测本地脱敏业务集时，使用 `uv run --locked scripts/evaluate_rag.py --suite business --mode live`。只校验本地资料清单时，使用 `uv run --locked scripts/evaluate_rag.py --suite business --validate-only`。[业务复测说明](../evals/data-bank/README.md#8-题业务复测)
+
 ## 清理依赖与缓存
 
 `scripts/clean.py` 只删除可重建的依赖、缓存和构建产物。默认是 dry run，传 `--apply` 才执行；`data/`、`.git/`、`outputs/` 和 `.env` 永远不会被触碰。

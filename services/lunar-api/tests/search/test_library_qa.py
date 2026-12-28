@@ -10,6 +10,7 @@ import pytest
 from lunar_ai import client as ai_transport
 from lunar_ai.app import create_app as create_ai_app
 from lunar_ai.client import AIClient
+from lunar_ai.common.search.citations import TABLE_ROW_BLOCK_PREFIX, rag_quote_id
 from lunar_ai.config import Settings as AISettings
 from lunar_ai.errors import AIServiceError
 from lunar_ai.protocol import MAX_REQUEST_BYTES
@@ -73,6 +74,79 @@ async def test_local_explicit_provider_answers_from_current_sources_and_rebuilds
     assert source["location"]["occurrence"] == 1
     assert source["location"]["matchCount"] == 2
     assert source["location"]["quote"] == QUOTE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("forged", [False, True])
+async def test_table_row_citations_verify_the_grouped_text_and_locate_the_original_cell(forged):
+    section = "验收与付款"
+    row_text = "阶段：项目验收；占比：30%；金额：二十四万元；证明材料：双方验收确认单"
+    cells = ["项目验收", "30%", "二十四万元", "双方验收确认单"]
+    ids = [f"b{number:06}" for number in range(2, 6)]
+    document = {
+        **DOCUMENT,
+        "blocks": [
+            {"id": "previous", "text": "项目验收", "section": "摘要"},
+            *[
+                {"id": cell_id, "text": text, "section": section}
+                for cell_id, text in zip(ids, cells, strict=True)
+            ],
+        ],
+    }
+    document["blocks"][1]["tableEvidence"] = {"text": row_text, "cellBlockIds": ids}
+    row_id = TABLE_ROW_BLOCK_PREFIX + ids[0]
+
+    async def remote(operation, payload):
+        if operation == "search.library_retrieve":
+            blocks = payload["documents"][0]["blocks"]
+            assert blocks[-1] == {"id": row_id, "text": row_text, "section": section}
+            assert all(block["id"] not in ids for block in blocks)
+            engine = DataBankRetrieval()
+            try:
+                return await engine.retrieve(
+                    payload["scope"], payload["documents"], payload["query"]
+                )
+            finally:
+                await engine.aclose()
+        hit = next(hit for hit in payload["retrieval"]["hits"] if hit["blockIds"] == [row_id])
+        quote = row_text.replace("30%", "40%") if forged else row_text
+        source_id = rag_quote_id(hit["chunkId"], quote, first=True)
+        return {
+            "summary": {
+                "conclusion": "项目验收对应合同价款的 30%。",
+                "limitations": "",
+                "points": [{"text": quote, "citationIds": [source_id]}],
+            },
+            "sources": [
+                {
+                    "id": source_id,
+                    "itemId": document["itemId"],
+                    "revision": document["revision"],
+                    "text": quote,
+                    "blockIds": [row_id],
+                }
+            ],
+        }
+
+    async def run():
+        return await answer_library_question(
+            lambda _question: {"scope": "table-test", "documents": [document]},
+            lambda _documents: None,
+            "项目验收对应什么金额和证明材料？",
+            model,
+            remote=remote,
+        )
+
+    if forged:
+        with pytest.raises(ServiceError) as error:
+            await run()
+        assert error.value.status == 502
+        return
+    (source,) = (await run())["sources"]
+    assert source["text"] == row_text and source["blockIds"] == ids
+    assert source["blockId"] == ids[0]
+    assert source["location"]["quote"] == "项目验收"
+    assert source["location"]["occurrence"] == 1 and source["location"]["matchCount"] == 2
 
 
 @pytest.mark.anyio

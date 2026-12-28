@@ -79,4 +79,26 @@ describe('Search source citations in the rich editor', () => {
     expect(root.querySelector(`#source ${highlightSelector}`)?.textContent).toBe(quote);
     expect(root.querySelector(`#duplicate ${highlightSelector}`)).toBeNull();
   });
+
+  it('opens the original row for a citation displaying its headers and values', async () => {
+    const root = open(`
+      <h3>付款节点</h3>
+      <table>
+        <thead><tr><th>阶段</th><th>占比</th><th>金额</th></tr></thead>
+        <tbody>
+          <tr><td>项目启动</td><td>30%</td><td>二十四万元</td></tr>
+          <tr><td>项目验收</td><td>30%</td><td>二十四万元</td></tr>
+        </tbody>
+      </table>
+    `);
+    await expect(editor.revealTarget(root => findContractCitationRange(root, {
+      quote: '阶段：项目验收；占比：30%；金额：二十四万元',
+      section: '付款节点',
+      location: { quote: '项目验收', occurrence: 0, matchCount: 1 },
+      relatedQuotes: [],
+    }))).resolves.toBe(true);
+    const highlight = root.querySelector(highlightSelector);
+    expect(highlight?.textContent).toBe('项目验收');
+    expect(highlight?.closest('tr')?.textContent).toContain('项目验收30%二十四万元');
+  });
 });

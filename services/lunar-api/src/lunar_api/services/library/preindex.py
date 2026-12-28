@@ -5,6 +5,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager, closing, suppress
 
+from lunar_ai.common.search.citations import TABLE_ROW_BLOCK_PREFIX
 from lunar_ai.errors import AIServiceError
 
 from lunar_api.common.blocking import run_blocking
@@ -26,14 +27,35 @@ CREATE INDEX IF NOT EXISTS data_bank_preindex_due ON data_bank_preindex (due_at)
 
 
 def retrieval_document(document, *, body_only=False):
-    return {
-        **document,
-        "blocks": [
-            {key: value for key, value in block.items() if key != "supplemental"}
-            for block in document["blocks"]
-            if not (body_only and block.get("supplemental"))
-        ],
-    }
+    eligible = [
+        block for block in document["blocks"] if not (body_only and block.get("supplemental"))
+    ]
+    eligible_ids = {block["id"] for block in eligible}
+    rows, replaced = {}, set()
+    for block in eligible:
+        evidence = block.get("tableEvidence")
+        if not evidence or not eligible_ids.issuperset(evidence["cellBlockIds"]):
+            continue
+        rows[block["id"]] = {
+            "id": TABLE_ROW_BLOCK_PREFIX + block["id"],
+            "text": evidence["text"],
+            "section": block.get("section", ""),
+        }
+        replaced.update(evidence["cellBlockIds"])
+    blocks = []
+    for block in eligible:
+        identifier = block["id"]
+        if identifier in rows:
+            blocks.append(rows[identifier])
+        elif identifier not in replaced:
+            blocks.append(
+                {
+                    key: value
+                    for key, value in block.items()
+                    if key not in {"supplemental", "tableEvidence"}
+                }
+            )
+    return {**document, "blocks": blocks}
 
 
 class LibraryPreindex:

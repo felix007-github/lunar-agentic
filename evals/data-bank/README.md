@@ -1,6 +1,10 @@
 # Data Bank 问答评测
 
-这里是可提交、可复现的合成回归集，不包含真实合同、员工信息或业务文档。涵盖中文与英文、合同、制度、法律示范规则、案例、报告和其他资料，以及同义表达、跨语言、ID／标题问法、跨文档、版本更新、删除和无答案问题。
+统一入口支持日常合成回归和本地脱敏资料的手动业务复测。
+
+## 合成回归
+
+仓库中的合成回归集涵盖中英文合同、制度、法律示范规则、案例和报告，以及同义表达、跨语言、ID／标题问法、跨文档、版本更新、删除和无答案问题。
 
 从仓库根目录运行：
 
@@ -49,3 +53,26 @@ Live 门槛还要求所有引用可定位且摘录逐字存在、所有无答案
 离线无答案用例通过无引用的固定响应验证拒答处理，真实模型的生成和拒答指标保持未评测。Live 模式的逐字匹配验证摘录存在，回答是否由原文支持仍需人工审阅或独立评审。ID／标题样例在此验证 AI 证据召回，API 精确选取、权限和业务数据隔离另由集成测试验证。
 
 新增问题时，在 `dataset.json` 中添加 `query`、预期文档当前 `revision` 和 `blockIds`。无答案题设置 `mustAbstain`。需要更新／删除场景时声明 `snapshots` 补丁并在题目中选择。用 `retrievalModes` 指定题目所属套件。PageIndex 用例可用 `candidateItemIds` 指定快照中的候选。预期证据只用于检索后的评分。
+
+## 8 题业务复测
+
+准备上轮使用的 9 份获授权脱敏资料。默认读取 `.codex-temp/business-data-bank-acceptance/manifest.json`。脱敏资料、本地清单和报告都放在 Git 忽略的 `.codex-temp/`。其他工作副本可通过获授权渠道取得同一份清单，放在该目录下并用 `--business-manifest` 指定路径。
+
+从仓库根目录运行。首次运行真实模型前，先通过 `uv run --locked scripts/setup.py` 安装依赖，初始化项目独立的本地 PostgreSQL，并准备 Lunar AI 的模型、Embedding 和 Qdrant 配置。评测会按需启动该 PostgreSQL，并在进程内启动当前代码的临时 Lunar API 和 Lunar AI。
+
+```powershell
+uv run --locked scripts/evaluate_rag.py --suite business --validate-only
+uv run --locked scripts/evaluate_rag.py --suite business --mode live
+```
+
+`--validate-only` 在本地校验资料清单并输出 SHA-256，便于确认不同次复测使用同一批资料。显式传入 `--mode live` 才会调用供应商。资料导入、提问及版本更新都发生在隔离的验收工作区。模型和 Embedding 供应商会收到处理所需的脱敏内容，调用可能产生费用。
+
+每次运行默认在 `.codex-temp/business-data-bank-acceptance/` 生成带时间戳的 JSON 报告。可用 `--output` 指定 `.codex-temp/` 内的报告路径。索引默认最多等待 150 秒，每题默认最多等待 180 秒，分别用 `--index-timeout` 和 `--timeout` 调整。
+
+- 跨文档题检查所需资料是否进入候选，以及每份资料的引用是否支撑对应结论。审阅职责和项目验收付款题还要求表头和同行单元格形成一条完整引文。
+- 版本题在同一会话更新同一份资料，分别核对更新前后的期限、候选版本和引用版本。
+- 无答案题要求明确说明缺少依据，且引用列表为空。
+
+在 `score.cases` 中逐题查看实际检索路径、候选缺失项、引用核验和结论支撑，在 `score.metrics` 查看汇总。报告顶层的 `cases` 保留检索调用记录、原始引用和版本，便于回查。证据评分针对这 8 题的预期事实与原文位置。
+
+通过时退出码为 0。执行受阻或评分失败时返回 1，执行受阻的报告标记为 `blocked`。输入无效时返回 2。日常回归和 pre-commit 继续使用离线合成集。

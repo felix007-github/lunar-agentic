@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
+from lunar_ai.common.search.citations import EVIDENCE_CHUNK_TEXT_LIMIT
+
 from lunar_api.common.errors import ServiceError
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -195,8 +197,59 @@ class TextBlock:
         return parts
 
 
+@dataclass
+class _TableCell:
+    header: bool
+    blocks: list[TextBlock] = field(default_factory=list)
+
+    @property
+    def text(self):
+        return " ".join(block.text for block in self.blocks)
+
+
+@dataclass
+class _TableRow:
+    header_group: bool
+    cells: list[_TableCell] = field(default_factory=list)
+
+
+@dataclass
+class _Table:
+    valid: bool = True
+    rows: list[_TableRow] = field(default_factory=list)
+
+    def evidence(self):
+        if not self.valid or len(self.rows) < 2:
+            return
+        header, *rows = self.rows
+        if not header.cells or not (
+            header.header_group or all(cell.header for cell in header.cells)
+        ):
+            return
+        if any(row.header_group or len(row.cells) != len(header.cells) for row in rows):
+            return
+        labels = [cell.text for cell in header.cells]
+        if not all(labels) or len(set(labels)) != len(labels):
+            return
+        header_flags = {block.supplemental for cell in header.cells for block in cell.blocks}
+        if len(header_flags) != 1:
+            return
+        for row in rows:
+            values = [cell.text for cell in row.cells]
+            cells = [block for cell in row.cells for block in cell.blocks]
+            if sum(bool(value) for value in values) < 2:
+                continue
+            if {block.supplemental for block in cells} != header_flags:
+                continue
+            text = "；".join(
+                f"{label}：{value}" for label, value in zip(labels, values, strict=True) if value
+            )
+            if len(text) <= EVIDENCE_CHUNK_TEXT_LIMIT:
+                yield cells[0].id, {"text": text, "cellBlockIds": [block.id for block in cells]}
+
+
 class TextIndex(HTMLParser):
-    def __init__(self, source, *, include_citations=False):
+    def __init__(self, source, *, include_citations=False, include_table_evidence=False):
         super().__init__(convert_charrefs=False)
         self.source = source
         self.lines = [0] + [match.end() for match in re.finditer("\n", source)]
@@ -209,11 +262,15 @@ class TextIndex(HTMLParser):
         self.include_citations = include_citations
         self.heading = False
         self.supplemental = False
+        self.include_table_evidence = include_table_evidence
+        self.tables: list[_Table] = []
+        self.block_cell = None
         self.existing = 0
         self.existing_ids = set()
         self.feed(source)
         self.close()
         self.flush()
+        self.table_evidence = dict(item for table in self.tables for item in table.evidence())
 
     def source_offset(self):
         line, column = self.getpos()
@@ -225,23 +282,81 @@ class TextIndex(HTMLParser):
             self.spans.pop()
             self.character_count -= 1
         if self.characters:
-            self.blocks.append(
-                TextBlock(
-                    f"b{len(self.blocks) + 1:06}",
-                    "".join(self.characters),
-                    self.spans,
-                    self.heading,
-                    self.supplemental,
-                )
+            block = TextBlock(
+                f"b{len(self.blocks) + 1:06}",
+                "".join(self.characters),
+                self.spans,
+                self.heading,
+                self.supplemental,
             )
+            self.blocks.append(block)
+            if self.block_cell is not None:
+                self.block_cell.blocks.append(block)
         self.characters, self.spans = [], []
+        self.block_cell = None
+
+    def table_context(self, tag, attributes, skip):
+        if not self.include_table_evidence or tag not in {"table", "thead", "tr", "th", "td"}:
+            return None
+        table = row = cell = None
+        header_group = False
+        for parent, _, _, context in reversed(self.stack):
+            if parent == "table":
+                table = context
+                break
+            if parent == "tr":
+                row = context
+            if parent in {"td", "th"}:
+                cell = context
+            if parent == "thead":
+                header_group = True
+        if tag == "table":
+            if table is not None:
+                table.valid = False
+            if skip:
+                return None
+            nested = any(parent == "table" for parent, *_ in self.stack)
+            context = _Table(valid=not nested)
+            self.tables.append(context)
+            return context
+        if table is None or not table.valid:
+            return None
+        if skip:
+            table.valid = False
+            return None
+        if tag == "thead":
+            return None
+        if tag == "tr" and row is None:
+            context = _TableRow(header_group)
+            table.rows.append(context)
+            return context
+        if tag in {"td", "th"} and row is not None and cell is None:
+            if all(
+                (attributes.get(name, "1") or "").strip() == "1" for name in ("colspan", "rowspan")
+            ):
+                context = _TableCell(tag == "th" and attributes.get("scope") != "row")
+                row.cells.append(context)
+                return context
+        table.valid = False
+        return None
 
     def append(self, value, span):
         if not self.characters:
             self.heading = any(
-                tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, _, _ in self.stack
+                tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, *_ in self.stack
             )
             self.supplemental = bool(self.stack and self.stack[-1][2])
+            if self.include_table_evidence:
+                self.block_cell = next(
+                    (
+                        context
+                        for tag, _, _, context in reversed(self.stack)
+                        if tag in {"td", "th", "table"}
+                    ),
+                    None,
+                )
+                if not isinstance(self.block_cell, _TableCell):
+                    self.block_cell = None
         for char in value:
             if char.isspace():
                 if not self.characters or self.characters[-1] == " ":
@@ -284,7 +399,8 @@ class TextIndex(HTMLParser):
             supplemental = bool(self.stack and self.stack[-1][2]) or (
                 tag in BLOCKS and data_type in _SUPPLEMENTAL_SECTIONS
             )
-            self.stack.append((tag, skip, supplemental))
+            context = self.table_context(tag, attributes, self.skipped or skip)
+            self.stack.append((tag, skip, supplemental, context))
             if len(self.stack) > 512:
                 raise ServiceError(413, "HTML 嵌套层级过深，请整理后上传。")
             self.skipped += skip
@@ -331,8 +447,10 @@ class TextIndex(HTMLParser):
         self.entity("&#", name)
 
 
-def index_html(source, *, include_citations=False):
-    index = TextIndex(source, include_citations=include_citations)
+def index_html(source, *, include_citations=False, include_table_evidence=False):
+    index = TextIndex(
+        source, include_citations=include_citations, include_table_evidence=include_table_evidence
+    )
     length = sum(len(block.text) for block in index.blocks)
     if length > MAX_TEXT or len(index.blocks) > 6000:
         raise ServiceError(413, "正文过长，当前最多支持 120000 字符，请拆分文档后上传。")

@@ -3,7 +3,11 @@
 import json
 import re
 
-from lunar_ai.common.search.citations import rag_quote_id
+from lunar_ai.common.search.citations import (
+    EVIDENCE_CHUNK_TEXT_LIMIT,
+    is_table_row_block,
+    rag_quote_id,
+)
 from lunar_ai.errors import AIServiceError
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -47,7 +51,7 @@ def validate_retrieval(value):
                     ("itemId", 256),
                     ("title", 1000),
                     ("revision", 512),
-                    ("text", 1200),
+                    ("text", EVIDENCE_CHUNK_TEXT_LIMIT),
                 )
             )
             or _CHUNK.fullmatch(hit["chunkId"]) is None
@@ -142,11 +146,14 @@ def _verified_sources(answer, hits, literal):
         ):
             raise ValueError("Invalid citation")
         chunk_id, quote = citation["chunkId"], citation["quote"]
-        text = hits[chunk_id]["text"]
+        hit = hits[chunk_id]
+        text = hit["text"]
         if len("".join(quote.split())) < 6 or quote not in text:
             raise ValueError("Quotation is not a supported original excerpt")
         if literal is not None and not literal.search(quote):
             quote = _substitute_literal_quote(text, answer["answer"], literal)
+        if is_table_row_block(hit["blockIds"][0]):
+            quote = text
         quotes[chunk_id, quote] = None
 
     _include_inline_quotes(quotes, hits, answer["answer"], literal)
@@ -194,6 +201,7 @@ async def answer_library_question(question, retrieval, complete):
                 "分别为每个得到原文支持的关键事实、数字或指标给出准确引文，"
                 "同一chunkId内的独立原句也要分别列出，例如恢复时间目标与恢复点目标。"
                 "quote必须逐字来自对应证据text，至少6个非空白字符。"
+                "对于标有tableRow的表格证据，依据同一行中表头和单元格的对应关系，引用该证据的完整text。"
                 "提问要求原句或列举项时，每条quote应精确到对应的完整句子或列表项，上下文写入answer。"
                 "如果要找包含某个词的原句或列举项，对应的quote必须含有这个词。"
                 "严禁自造chunkId、资料ID或拼接引文。"

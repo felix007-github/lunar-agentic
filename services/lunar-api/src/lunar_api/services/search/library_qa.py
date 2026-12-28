@@ -3,7 +3,7 @@
 import math
 import re
 
-from lunar_ai.common.search.citations import rag_quote_id
+from lunar_ai.common.search.citations import TABLE_ROW_BLOCK_PREFIX, rag_quote_id
 from lunar_ai.common.search.errors import ServiceError as EngineError
 from lunar_ai.common.search.payment import is_focused_spoken_payment
 from lunar_ai.errors import AIServiceError
@@ -85,6 +85,45 @@ def _validate_hits(retrieval, documents):
     return chunks
 
 
+def _locate_quote(document, hit, identifier, quote):
+    block_id = hit["blockIds"][0]
+    anchor_id = block_id.removeprefix(TABLE_ROW_BLOCK_PREFIX)
+    blocks = document["blocks"]
+    position = next((i for i, block in enumerate(blocks) if block["id"] == anchor_id), None)
+    if position is None:
+        raise _invalid()
+    anchor = blocks[position]
+    block_ids, location_quote = [anchor_id], quote
+    if anchor_id != block_id:
+        # The displayed evidence is the complete row. Its navigation target is
+        # an original cell, because the column labels are from the table header.
+        row = anchor.get("tableEvidence")
+        if not row or row["text"] != hit["text"]:
+            raise _invalid()
+        block_ids, quote, location_quote = row["cellBlockIds"], row["text"], anchor["text"]
+    (resolved,) = locate_sources(
+        blocks,
+        [
+            {
+                "id": identifier,
+                "itemId": document["itemId"],
+                "title": document["title"],
+                "revision": document["revision"],
+                "documentType": document.get("documentType"),
+                "blockIds": block_ids,
+                "blockId": anchor_id,
+                "blockIndex": position,
+                "section": anchor.get("section", ""),
+                "text": quote,
+                "locationQuote": location_quote,
+            }
+        ],
+    )
+    if not isinstance(resolved.get("location"), dict):
+        raise _invalid()
+    return resolved
+
+
 def _sources(result, chunks, documents):
     sources = result.get("sources")
     summary = result.get("summary")
@@ -139,30 +178,7 @@ def _sources(result, chunks, documents):
             or identifier != rag_quote_id(chunk_id, quote, first=chunk_id not in seen_chunks)
         ):
             raise _invalid()
-        block_id = hit["blockIds"][0]
-        position = next(i for i, block in enumerate(document["blocks"]) if block["id"] == block_id)
-        block = document["blocks"][position]
-        resolved = locate_sources(
-            document["blocks"],
-            [
-                {
-                    "id": identifier,
-                    "itemId": document["itemId"],
-                    "title": document["title"],
-                    "revision": document["revision"],
-                    "documentType": document.get("documentType"),
-                    "blockIds": [block_id],
-                    "blockId": block_id,
-                    "blockIndex": position,
-                    "section": block.get("section", ""),
-                    "text": quote,
-                    "locationQuote": quote,
-                }
-            ],
-        )
-        if len(resolved) != 1 or not isinstance(resolved[0].get("location"), dict):
-            raise _invalid()
-        located.extend(resolved)
+        located.append(_locate_quote(document, hit, identifier, quote))
         seen_ids.add(identifier)
         seen_chunks.add(chunk_id)
         seen_quotes.add((chunk_id, quote))

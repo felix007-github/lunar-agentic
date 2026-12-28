@@ -42,7 +42,7 @@ _MAX_QA_BYTES = 8 * 1024 * 1024
 _MAX_QA_TERMS = 48
 _MAX_QA_RECOVERY_CANDIDATES = 3
 _MAX_QA_RECOVERY_BYTES = 2 * 1024 * 1024
-_INDEX_VERSION = "ascii-v3:"
+_INDEX_VERSION = "ascii-v4:"
 _PUBLIC_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _LABELED_ID = re.compile(
     r"(?:资料\s*ID|文档\s*ID|合同\s*ID|\bID)\s*(?:[:：#=]|为|是)?\s*[“\"]?([a-z0-9_:/.-]+)",
@@ -415,7 +415,7 @@ class ContractIndex:
         # but unknown title does: never substitute an unrelated contract.
         return ("title", set()) if marked else None
 
-    def _blocks(self, source: _Source) -> list[dict] | None:
+    def _blocks(self, source: _Source, *, include_table_evidence=False) -> list[dict] | None:
         if (
             source.html_id is None
             and source.item["source"] != "reference"
@@ -443,7 +443,9 @@ class ContractIndex:
             raise
         try:
             extracted = index_html(
-                raw.decode("utf-8-sig", errors="replace"), include_citations=True
+                raw.decode("utf-8-sig", errors="replace"),
+                include_citations=True,
+                include_table_evidence=include_table_evidence,
             )
         except ServiceError as error:
             if error.status in (400, 413):
@@ -463,6 +465,8 @@ class ContractIndex:
             }
             if block.supplemental:
                 value["supplemental"] = True
+            if evidence := extracted.table_evidence.get(block.id):
+                value["tableEvidence"] = evidence
             blocks.append(value)
         return blocks
 
@@ -493,7 +497,7 @@ class ContractIndex:
                 if previous[1:] != metadata:
                     metadata_updates.append((*metadata, *key))
                 continue
-            blocks = self._blocks(source)
+            blocks = self._blocks(source, include_table_evidence=True)
             if blocks is None:
                 if previous is not None:
                     removals.append(key)
@@ -538,6 +542,7 @@ class ContractIndex:
             item_id = self.catalog.ids.ids_for(owner_id, [local_id])[local_id]
             for block in blocks:
                 block.pop("supplemental", None)
+                block.pop("tableEvidence", None)
             item = {"itemId": item_id, "title": current["title"], "blocks": blocks}
             if related:
                 item["documentType"] = current.get("documentType")

@@ -99,3 +99,43 @@ def test_more_than_one_citation_to_a_chunk_still_validates_each_quote():
             {"answer": "Two hours.", "citations": [_citation(RTO), _citation("Invented quote.")]},
         )
     assert error.value.code == "invalid-library-answer"
+
+
+@pytest.mark.parametrize("quote", ["证明材料：双方验收确认单", "证明材料：启动计划"])
+def test_table_row_adds_all_its_cells_only_after_validating_the_excerpt(quote):
+    chunk_id = "b" * 32
+    row = "付款阶段：项目验收；占比：30%；金额：二十四万元；证明材料：双方验收确认单"
+
+    async def complete(messages):
+        payload = json.loads(messages[-1]["content"])
+        assert payload["evidence"][-1]["text"] == row
+        assert payload["evidence"][-1]["tableRow"] is True
+        return json.dumps(
+            {
+                "answer": "项目验收占30%。",
+                "citations": [
+                    {"chunkId": chunk_id, "quote": quote},
+                    {"chunkId": chunk_id, "quote": "金额：二十四万元"},
+                ],
+            }
+        )
+
+    result = {
+        "mode": "pageindex",
+        "indexId": "a" * 64,
+        "namespace": "test",
+        "hits": [{**_hit(chunk_id, row), "blockIds": ["row:b000048"], "tableRow": True}],
+    }
+
+    async def answer():
+        return await answer_library_question("项目验收的付款比例和凭证是什么？", result, complete)
+
+    if quote not in row:
+        with pytest.raises(AIServiceError) as error:
+            asyncio.run(answer())
+        assert error.value.code == "invalid-library-answer"
+    else:
+        output = asyncio.run(answer())
+        (source,) = output["sources"]
+        assert source["text"] == source["locationQuote"] == row
+        assert output["summary"]["points"] == [{"text": row, "citationIds": [f"rag:{chunk_id}"]}]

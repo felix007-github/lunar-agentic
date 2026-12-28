@@ -53,15 +53,15 @@ repos:
     pass_filenames: false
   - id: lunar-ai-ruff
     name: lunar ai · ruff check
-    entry: uv run --directory services/lunar-ai ruff check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py
+    entry: uv run --directory services/lunar-ai ruff check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py ../../scripts/eval_data_bank_business.py ../../scripts/eval_data_bank_business_score.py
     language: system
-    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag)\.py)$
+    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag|eval_data_bank_business(?:_score)?)\.py)$
     pass_filenames: false
   - id: lunar-ai-format
     name: lunar ai · format
-    entry: uv run --directory services/lunar-ai ruff format --check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py
+    entry: uv run --directory services/lunar-ai ruff format --check . ../../scripts/sync_public_contracts.py ../../scripts/evaluate_rag.py ../../scripts/eval_data_bank_business.py ../../scripts/eval_data_bank_business_score.py
     language: system
-    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag)\.py)$
+    files: ^(?:services/lunar-ai/.*\.py|scripts/(?:sync_public_contracts|evaluate_rag|eval_data_bank_business(?:_score)?)\.py)$
     pass_filenames: false
   - id: lunar-ai-tests
     name: lunar ai · tests
@@ -73,7 +73,7 @@ repos:
     name: platform launcher · tests
     entry: uv run --locked python -m unittest discover -s scripts/tests -q
     language: system
-    files: ^scripts/(?:(?:clean|dev|postgres|sync_public_contracts|evaluate_rag)\.py|tests/)
+    files: ^scripts/(?:(?:clean|dev|postgres|sync_public_contracts|evaluate_rag|eval_data_bank_business(?:_score)?)\.py|tests/)
     pass_filenames: false
   - id: data-bank-rag-evaluation
     name: data bank - offline retrieval evaluation

@@ -115,6 +115,37 @@ def test_chinese_cross_section_question_routes_only_for_structured_candidates():
     asyncio.run(scenario())
 
 
+def test_pageindex_keeps_payment_table_headers_and_short_values_together():
+    milestone = "付款阶段：项目验收；占比：30%；金额：二十四万元；证明材料：双方验收确认单"
+    document = _document(
+        ("付款节点", "付款阶段：项目启动；占比：30%；金额：二十四万元；证明材料：启动计划"),
+        ("付款节点", milestone),
+        ("付款节点", "乙方提交对应证明材料及结算文件后，甲方在十个工作日内完成核对和支付。"),
+        ("保密", "不得向无关人员披露双方合同交付资料。"),
+    )
+    for position, block in enumerate(document["blocks"][:2], 1):
+        block["id"] = f"row:b{position:06}"
+    request = _request("按付款条款，项目验收的付款比例、金额和对应证明材料是什么？", document)
+
+    async def choose(messages):
+        data = json.loads(messages[-1]["content"])
+        return json.dumps({"ids": list(_ids(data["outline"]))})
+
+    async def scenario():
+        engine = PageIndexRetrieval()
+        try:
+            assert await engine.retrieve(request, choose) is None
+            await engine.wait_for_indexing()
+            result = await engine.retrieve(request, choose)
+            assert result["mode"] == "pageindex"
+            (hit,) = [hit for hit in result["hits"] if hit["blockIds"] == ["row:b000002"]]
+            assert hit["text"] == milestone and hit["tableRow"] is True
+        finally:
+            await engine.aclose()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("failure", ["unknown", "partial", "none", "model-error"])
 def test_pageindex_declines_unusable_or_incomplete_section_selection(failure):
     document = _document(

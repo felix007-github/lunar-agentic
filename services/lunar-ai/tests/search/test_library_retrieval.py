@@ -81,6 +81,36 @@ def test_long_blocks_keep_exact_offsets_and_revision_locations():
     asyncio.run(scenario())
 
 
+def test_hybrid_retrieval_keeps_grouped_table_evidence_in_one_chunk():
+    async def scenario():
+        review = document(
+            "review",
+            "角色：审阅人；主要职责：核对结构与引用，记录问题；交付记录：问题清单与审阅意见。",
+        )
+        review["blocks"][0].update(id="row:b000001", section="角色与职责分工")
+        software = document("software", "项目交付应附数据库变更脚本、接口说明及部署手册。")
+        engine = DataBankRetrieval(Embeddings(), Vectors())
+        try:
+            arguments = (
+                "shared",
+                [review, software],
+                "交付需要哪些技术资料？入库审阅由谁核对结构和引用？",
+            )
+            await engine.retrieve(*arguments)
+            await asyncio.wait_for(engine.wait_for_indexing(), 2)
+            result = await engine.retrieve(*arguments)
+            assert result["mode"] == "hybrid"
+            (row,) = [hit for hit in result["hits"] if hit.get("tableRow")]
+            assert row["text"] == review["blocks"][0]["text"]
+            assert row["blockIds"] == ["row:b000001"]
+            assert (row["startOffset"], row["endOffset"]) == (0, len(row["text"]))
+            assert any(hit["itemId"] == "software" for hit in result["hits"])
+        finally:
+            await engine.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_background_revision_index_reuses_documents_across_candidate_sets():
     async def scenario():
         embeddings, vectors = Embeddings(), Vectors()

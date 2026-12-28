@@ -15,6 +15,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lunar_ai.common.retrieval import reciprocal_rank_fusion
+from lunar_ai.common.search.citations import EVIDENCE_CHUNK_TEXT_LIMIT, is_table_row_block
 from lunar_ai.common.search.recovery import comparison_query_parts, recovery_evidence_groups
 from lunar_ai.common.studio.text import clip
 from lunar_ai.errors import AIServiceError
@@ -65,6 +66,12 @@ class LibraryBlock(_Wire):
         if isinstance(text, str) and len(text) > MAX_BLOCK_TEXT:
             raise _snapshot_too_large()
         return text
+
+    @model_validator(mode="after")
+    def bound_table_row(self):
+        if is_table_row_block(self.id) and len(self.text) > EVIDENCE_CHUNK_TEXT_LIMIT:
+            raise ValueError("Table row exceeds the evidence chunk size")
+        return self
 
 
 class LibraryDocument(_Wire):
@@ -156,7 +163,7 @@ def _snapshot_documents(documents):
 def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict[str, dict]]:
     """Split inside original blocks so every hit retains an exact source location."""
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1200,
+        chunk_size=EVIDENCE_CHUNK_TEXT_LIMIT,
         chunk_overlap=160,
         separators=["\n\n", "\n", "。", "；", "！", "？", ". ", "; ", " ", ""],
         keep_separator="end",
@@ -169,9 +176,16 @@ def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict
         for block in document.blocks:
             if not block.text.strip():
                 continue
-            source = Document(page_content=block.text, metadata={"blockId": block.id})
-            for part in splitter.split_documents([source]):
-                text, offset = part.page_content, part.metadata["start_index"]
+            table_row = is_table_row_block(block.id)
+            if table_row:
+                parts = [(block.text, 0)]
+            else:
+                source = Document(page_content=block.text, metadata={"blockId": block.id})
+                parts = [
+                    (part.page_content, part.metadata["start_index"])
+                    for part in splitter.split_documents([source])
+                ]
+            for text, offset in parts:
                 if not text.strip():
                     continue
                 if offset < 0 or block.text[offset : offset + len(text)] != text:
@@ -194,6 +208,8 @@ def split_documents(documents: list[LibraryDocument]) -> tuple[list[Chunk], dict
                     "startOffset": offset,
                     "endOffset": offset + len(text),
                 }
+                if table_row:
+                    metadata[identity]["tableRow"] = True
                 if len(chunks) > MAX_CHUNKS:
                     raise AIServiceError(413, "library-index-too-large", LIBRARY_CAPACITY_MESSAGE)
     return chunks, metadata

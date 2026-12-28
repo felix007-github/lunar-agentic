@@ -1,4 +1,4 @@
-"""Evaluate Data Bank retrieval on explicit synthetic fixtures, without business data."""
+"""Evaluate Data Bank retrieval. The default suite uses synthetic fixtures offline."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import time
 import uuid
 from collections import Counter
 from pathlib import Path
+from runpy import run_path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "evals/data-bank/dataset.json"
@@ -598,8 +599,25 @@ def _ai_environment():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--suite",
+        choices=("synthetic", "business"),
+        default="synthetic",
+        help="Business uses the local approved snapshot and requires explicit live mode",
+    )
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
+    parser.add_argument(
+        "--business-manifest",
+        type=Path,
+        help="Local business manifest under .codex-temp",
+    )
+    parser.add_argument("--index-timeout", type=float, help="Business index wait in seconds (150)")
+    parser.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="Validate the business snapshot locally",
+    )
     parser.add_argument(
         "--retrieval-mode",
         choices=RETRIEVAL_MODES,
@@ -621,9 +639,30 @@ def main(argv=None):
         help="Live answerable questions with valid citations gate (0.65)",
     )
     parser.add_argument(
-        "--timeout", type=float, default=15, help="Live RPC timeout in seconds (15)"
+        "--timeout",
+        type=float,
+        help="Synthetic live RPC timeout (15 seconds) or business case timeout (180 seconds)",
     )
     args = parser.parse_args(argv)
+    if args.timeout is None:
+        args.timeout = 180 if args.suite == "business" else 15
+    if not math.isfinite(args.timeout) or not 0 < args.timeout <= 300:
+        parser.error("--timeout must be a finite number greater than 0 and at most 300")
+    if args.suite == "business":
+        if args.mode != "live" and not args.validate_only:
+            parser.error("Business model calls require --suite business --mode live")
+        if args.validate_only and (args.mode == "live" or args.output is not None):
+            parser.error("--validate-only does not use --mode live or --output")
+        if args.dataset != DATASET or args.retrieval_mode or args.lexical_only:
+            parser.error(
+                "Business uses its own manifest and the Assistant's normal retrieval routes"
+            )
+        if args.index_timeout is not None and not 0 < args.index_timeout <= 600:
+            parser.error("--index-timeout must be greater than 0 and at most 600")
+        business = ROOT / "scripts/eval_data_bank_business.py"
+        return run_path(str(business))["main"](args)
+    if args.business_manifest or args.index_timeout is not None or args.validate_only:
+        parser.error("Business options require --suite business")
     if not 1 <= args.k <= 50:
         parser.error("--k must be between 1 and 50")
     for value in (args.min_recall, args.min_mrr, args.min_answer_coverage):
@@ -633,8 +672,6 @@ def main(argv=None):
         parser.error("--lexical-only is available only in offline mode")
     if args.lexical_only and args.retrieval_mode not in (None, "lexical"):
         parser.error("--lexical-only requires lexical retrieval")
-    if not math.isfinite(args.timeout) or not 0 < args.timeout <= 300:
-        parser.error("--timeout must be a finite number greater than 0 and at most 300")
     try:
         dataset = load_dataset(args.dataset)
         executable = _ai_environment()
