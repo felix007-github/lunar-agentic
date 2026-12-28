@@ -10,12 +10,21 @@
 
 | 应用 | 用途 | 前端页面 |
 | --- | --- | --- |
+| Dashboard | 查看合同到期和验收付款待办、处理记录及原文依据 | [Dashboard](http://127.0.0.1:5100/) |
 | [Data Bank](docs/DATA_BANK.md) | 登录用户共享资料库，PDF 和 HTML 独立管理，归属用户或当前管理员可操作 | [Data Bank](http://127.0.0.1:5100/files-center) |
 | [Assistant](services/lunar-api/docs/search.md) | Data Bank 检索、原文与附件问答、引用定位和历史对话 | [Assistant](http://127.0.0.1:5100/assistant) |
 
 Studio 与 Assistant 的关键步骤写入结构化执行日志，可按 `requestId` 或 Studio 的 `runId` 查询。Assistant 保存对话历史与资料上下文。Studio 保留 Agent Run 记录，接受文档提案表示已应用到编辑器，文件保存另行记录。[结构化执行日志](docs/development/services.md#执行日志)、[Agent Run v1](contracts/agent-run-v1/README.md)
 
 Data Bank 的通用问答使用授权正文统一索引，支持 BM25 与可选向量混合召回。精确资料定位、合同核对和私有附件路径保留。配置、索引生命周期及离线／真实供应商评测见 [Data Bank RAG](docs/DATA_BANK_RAG.md)。
+
+### 处理合同到期事项
+
+1. 在 Dashboard 打开「合同到期」待办，核对到期日和原文。有文档编辑权限的用户可以为未分派的事项指定一位有编辑权限的在用账号。分派后，负责人或管理员可以改派或处理。只读账号可以查看依据和处理记录。
+2. 从到期前 7 天起，负责人在 Dashboard 的「我的到期提醒」中查看临期及逾期合同。其他工作台页面的 Dashboard 导航会显示提醒数量。提醒仅在站内展示。
+3. 核实结果后选择「标记续签」或「标记终止」。该事项移入「已处理」，保留负责人、处理人、处理时间及原文摘录。操作只记录结果，不修改合同或生成新期限。
+
+分派和处理按合同版本及原文依据保存。当前版本可定位到 HTML 原句或 PDF 页码。合同更新后，旧记录保留摘录，新版本重新识别到期事项。
 
 ## 安装与启动
 

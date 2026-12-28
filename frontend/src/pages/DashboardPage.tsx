@@ -1,4 +1,5 @@
 import {
+  BellOutlined,
   CalendarOutlined,
   ClockCircleOutlined,
   ExportOutlined,
@@ -11,6 +12,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { workspaceSurfaceTheme } from "@/assets/styles/workspace-theme";
 import DashboardSideRail from "@/components/dashboard/DashboardSideRail";
+import ExpiryControls from "@/components/dashboard/ExpiryControls";
+import { statusLabels, type RiskAction } from "@/components/dashboard/risk-status";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
 import { risksApi, type ProcessedRisk, type RiskDashboard, type RiskItem, type RiskResolutionStatus, type RiskUrgency } from "@/services/risks-api";
 import "@/assets/styles/pages/risk-dashboard.scss";
@@ -18,14 +21,6 @@ import "@/assets/styles/pages/risk-dashboard.scss";
 const pageSize = 10;
 type RiskStatusKind = RiskUrgency | RiskResolutionStatus;
 
-const statusLabels: Record<RiskStatusKind, string> = {
-  overdue: "已到期",
-  due_soon: "7 天内到期",
-  review: "待核对",
-  upcoming: "未到期",
-  reviewed: "已核对",
-  false_positive: "误报",
-};
 const statCards = [
   { filter: "overdue", label: "已到期", Icon: CalendarOutlined },
   { filter: "due_soon", label: "7 天内到期", Icon: ClockCircleOutlined },
@@ -37,10 +32,8 @@ const filters = [
   { value: "review", label: "验收付款待核对" },
 ] as const;
 
-type RiskFilter = typeof filters[number]["value"] | typeof statCards[number]["filter"];
+type RiskFilter = typeof filters[number]["value"] | typeof statCards[number]["filter"] | "reminders";
 type DashboardView = "pending" | "processed";
-type DetailTarget = { itemId: string; view: DashboardView };
-type RiskAction = RiskResolutionStatus | "undo";
 type LoadResult = { data: RiskDashboard } | { message: string };
 type ProcessedResult = { items: ProcessedRisk[] } | { message: string };
 type ResolutionError = { message: string; refresh?: boolean };
@@ -53,6 +46,7 @@ const localDateTime = new Intl.DateTimeFormat("zh-CN", {
 function matchesFilter(item: RiskItem, filter: RiskFilter) {
   if (filter === "all") return true;
   if (filter === "expiry") return item.kind === "contract_expiry";
+  if (filter === "reminders") return item.remindMe === true;
   return item.urgency === filter;
 }
 
@@ -69,18 +63,27 @@ function RiskDetail({ item, pending, error, onClose, onAction, onRefresh }: Read
   pending?: RiskAction;
   error?: ResolutionError;
   onClose: () => void;
-  onAction: (action: RiskAction) => void;
+  onAction: (action: RiskAction, assigneeId?: string) => void;
   onRefresh: () => void;
 }>) {
   const pendingItem = item && "canResolve" in item ? item : undefined;
   const processedItem = item && "status" in item ? item : undefined;
   const canResolve = pendingItem?.kind === "acceptance_payment_review" && pendingItem.canResolve;
+  const expiry = pendingItem?.kind === "contract_expiry" && (pendingItem.canAssign || pendingItem.canResolve)
+    ? pendingItem : undefined;
   const canUndo = processedItem?.canUndo;
   const actionsDisabled = Boolean(pending || error?.refresh);
+  const assigneeName = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The assignment controls can disappear after a handoff. Keep focus in the drawer.
+    if (pending === "assign") assigneeName.current?.focus({ preventScroll: true });
+  }, [pending]);
   return (
     <Drawer className="risk-detail" title={item?.title ?? "待办依据"} open={Boolean(item)} onClose={onClose}
       width="min(100%, 540px)" closable={!pending} maskClosable={!pending} keyboard={!pending}
-      footer={(canResolve || canUndo) && <div className="risk-detail__actions">
+      footer={expiry ? <ExpiryControls key={`${expiry.id}:${expiry.version}:${expiry.assigneeId}`}
+        item={expiry} pending={pending} disabled={actionsDisabled} onAction={onAction} />
+        : (canResolve || canUndo) && <div className="risk-detail__actions">
         {canResolve && <>
           <Button htmlType="button" onClick={() => onAction("false_positive")}
             loading={pending === "false_positive"} disabled={actionsDisabled}>标记误报</Button>
@@ -95,7 +98,10 @@ function RiskDetail({ item, pending, error, onClose, onAction, onRefresh }: Read
         <RiskStatus status={"status" in item ? item.status : item.urgency} />
         <dl className="risk-detail__metadata">
           <div><dt>资料</dt><dd>{item.documentTitle}</dd></div>
-          {pendingItem?.dueDate && <div><dt>到期日</dt><dd><time dateTime={pendingItem.dueDate}>{pendingItem.dueDate}</time></dd></div>}
+          {item.dueDate && <div><dt>到期日</dt><dd><time dateTime={item.dueDate}>{item.dueDate}</time></dd></div>}
+          {item.kind === "contract_expiry" && <div>
+            <dt>负责人</dt><dd ref={assigneeName} tabIndex={-1}>{item.assigneeName || "未指定"}</dd>
+          </div>}
           {processedItem && <>
             <div><dt>处理人</dt><dd>{processedItem.actorName || "未记录"}</dd></div>
             <div><dt>处理时间</dt><dd><ProcessedTime value={processedItem.processedAt} /></dd></div>
@@ -130,18 +136,20 @@ export default function DashboardPage() {
   const [request, setRequest] = useState(0);
   const [historyRequest, setHistoryRequest] = useState(0);
   const [view, setView] = useState<DashboardView>("pending");
-  const [filter, setFilter] = useState<RiskFilter>("all");
+  const [selectedFilter, setFilter] = useState<RiskFilter>("all");
   const [page, setPage] = useState(1);
-  const [selection, setSelection] = useState<DetailTarget>();
+  const [selected, setSelected] = useState<RiskItem | ProcessedRisk>();
   const [pending, setPending] = useState<RiskAction>();
   const [resolutionError, setResolutionError] = useState<ResolutionError>();
   const [notice, setNotice] = useState<string>();
   const actionRequest = useRef<AbortController | null>(null);
+  const overviewRequest = useRef<AbortController | null>(null);
 
   useEffect(() => () => actionRequest.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
+    overviewRequest.current = controller;
     const signal = sessionRequestSignal(controller.signal);
     void risksApi.list(signal).then(response => {
       if (signal.aborted) return;
@@ -152,6 +160,21 @@ export default function DashboardPage() {
     });
     return () => controller.abort();
   }, [request]);
+
+  useEffect(() => {
+    if (selected) return;
+    const midnight = new Date();
+    midnight.setHours(24, 0, 1, 0);
+    function checkReminders() {
+      if (document.visibilityState === "visible" && !actionRequest.current) setRequest(value => value + 1);
+    }
+    const timer = window.setTimeout(checkReminders, Math.min(5 * 60_000, midnight.getTime() - Date.now()));
+    document.addEventListener("visibilitychange", checkReminders);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkReminders);
+    };
+  }, [request, selected]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -168,6 +191,10 @@ export default function DashboardPage() {
 
   const dashboard = result && "data" in result ? result.data : undefined;
   const items = dashboard?.items ?? [];
+  const reminders = items.filter(item => item.remindMe);
+  const overdueCount = reminders.filter(item => item.urgency === "overdue").length;
+  const dueSoonCount = reminders.length - overdueCount;
+  const filter = selectedFilter === "reminders" && !reminders.length ? "all" : selectedFilter;
   const filtered = items.filter(item => matchesFilter(item, filter));
   const processed = view === "processed";
   const ready = processed ? processedResult : result;
@@ -175,13 +202,10 @@ export default function DashboardPage() {
   const records = processed ? processedItems ?? [] : filtered;
   const currentPage = Math.min(page, Math.max(1, Math.ceil(records.length / pageSize)));
   const visible = records.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const selected = selection?.view === "processed"
-    ? processedItems?.find(item => item.id === selection.itemId)
-    : items.find(item => item.id === selection?.itemId);
 
   function chooseView(value: DashboardView) {
     if (view === value || actionRequest.current) return;
-    setSelection(undefined);
+    setSelected(undefined);
     setPage(1);
     setResolutionError(undefined);
     if (value === "processed") setHistoryRequest(current => current + 1);
@@ -199,7 +223,7 @@ export default function DashboardPage() {
     if (actionRequest.current) return;
     setResult(undefined);
     setProcessedResult(undefined);
-    setSelection(undefined);
+    setSelected(undefined);
     setPage(1);
     setResolutionError(undefined);
     setNotice(undefined);
@@ -209,10 +233,12 @@ export default function DashboardPage() {
   function select(itemId: string | undefined, sourceView: DashboardView = view) {
     if (actionRequest.current) return;
     setResolutionError(undefined);
-    setSelection(itemId ? { itemId, view: sourceView } : undefined);
+    // Keep the version and assignee originally shown until the drawer is dismissed or saved.
+    const source = sourceView === "processed" ? processedItems : items;
+    setSelected(source?.find(item => item.id === itemId));
   }
 
-  async function submitRiskAction(action: RiskAction) {
+  async function submitRiskAction(action: RiskAction, assigneeId?: string) {
     const item = selected;
     if (!item || actionRequest.current || resolutionError?.refresh) return;
     const undo = action === "undo";
@@ -220,13 +246,19 @@ export default function DashboardPage() {
     if (undo) {
       if (!("status" in item) || !item.canUndo) return;
       send = signal => risksApi.undo(item, signal);
+    } else if (action === "assign") {
+      if (!("canAssign" in item) || !item.canAssign || item.kind !== "contract_expiry" || !assigneeId) return;
+      send = signal => risksApi.assign(item, assigneeId, signal);
     } else {
-      if (!("canResolve" in item) || !item.canResolve || item.kind !== "acceptance_payment_review") return;
+      if (!("canResolve" in item) || !item.canResolve) return;
+      const expiryAction = action === "renewed" || action === "terminated";
+      if (expiryAction !== (item.kind === "contract_expiry")) return;
       send = signal => risksApi.resolve(item, action, signal);
     }
     const controller = new AbortController();
     const signal = sessionRequestSignal(controller.signal);
-    const retryMessage = undo ? "撤销结果未确认，请重试。" : "处理结果未确认，请重试。";
+    const retryMessage = undo ? "撤销结果未确认，请重试。" : action === "assign"
+      ? "负责人保存结果未确认，请重试。" : "处理结果未确认，请重试。";
     actionRequest.current = controller;
     setPending(action);
     setResolutionError(undefined);
@@ -244,8 +276,11 @@ export default function DashboardPage() {
             break;
           case 404:
           case 409:
+          case 422:
             setResolutionError({
-              message: undo ? "处理记录或合同版本已变化，请刷新后查看最新状态。" : "这条待办或合同版本已变化，请刷新后查看最新状态。",
+              message: undo ? "处理记录或合同版本已变化，请刷新后查看最新状态。"
+                : item.kind === "contract_expiry" ? "负责人、待办或合同版本已变化，请刷新后查看最新状态。"
+                : "这条待办或合同版本已变化，请刷新后查看最新状态。",
               refresh: true,
             });
             break;
@@ -254,7 +289,20 @@ export default function DashboardPage() {
         }
         return;
       }
-      setSelection(undefined);
+      overviewRequest.current?.abort();
+      if (action === "assign") {
+        const refreshed = await risksApi.list(signal).catch(() => null);
+        if (signal.aborted) return;
+        if (!refreshed?.success) {
+          setResolutionError({ message: "负责人已保存，请刷新待办查看最新状态。", refresh: true });
+          return;
+        }
+        setResult({ data: refreshed.data });
+        setSelected(refreshed.data.items.find(current => current.id === item.id && current.version === item.version));
+        setNotice("已保存负责人。");
+        return;
+      }
+      setSelected(undefined);
       if (undo) {
         setResult(undefined);
         setProcessedResult(undefined);
@@ -269,7 +317,7 @@ export default function DashboardPage() {
         } : current);
         setProcessedResult(undefined);
         setHistoryRequest(value => value + 1);
-        setNotice(action === "reviewed" ? "已标记为已核对。" : "已标记为误报。");
+        setNotice(item.kind === "contract_expiry" ? `合同${statusLabels[action]}。` : `已标记为${statusLabels[action]}。`);
       }
     } catch {
       if (!signal.aborted) setResolutionError({ message: retryMessage });
@@ -294,6 +342,17 @@ export default function DashboardPage() {
         </div>
         <div className="risk-dashboard__scroll">
           <div className="risk-dashboard__content">
+            {reminders.length > 0 && <button type="button" className="risk-dashboard__reminder"
+              aria-pressed={!processed && filter === "reminders"} disabled={Boolean(pending)}
+              onClick={() => chooseFilter(!processed && filter === "reminders" ? "all" : "reminders")}>
+              <BellOutlined aria-hidden="true" />
+              <span aria-live="polite">
+                <strong>我的到期提醒</strong>
+                {dueSoonCount > 0 && <span>{dueSoonCount} 份合同将在 7 天内到期</span>}
+                {overdueCount > 0 && <span>{overdueCount} 份合同已到期</span>}
+              </span>
+              <span>{!processed && filter === "reminders" ? "查看全部" : "查看待办"} <RightOutlined aria-hidden="true" /></span>
+            </button>}
             <section className="risk-dashboard__stats" aria-label="风险统计">
               {statCards.map(({ filter: value, label, Icon }) => (
                 <button className={`risk-dashboard__stat risk-dashboard__stat--${value}`} type="button" key={value}
@@ -347,7 +406,7 @@ export default function DashboardPage() {
                         type="button" onClick={() => select(item.id)} aria-haspopup="dialog">
                         <span className="risk-dashboard__item">
                           <strong>{item.documentTitle}</strong>
-                          <span>{item.title}</span>
+                          <span>{item.title}{item.kind === "contract_expiry" && ` · 负责人 ${item.assigneeName || "未指定"}`}</span>
                         </span>
                         <RiskStatus status={"status" in item ? item.status : item.urgency} />
                         {"status" in item ? <>
@@ -377,7 +436,7 @@ export default function DashboardPage() {
         </div>
       </main>
       <RiskDetail item={selected} pending={pending} error={resolutionError} onClose={() => select(undefined)}
-        onAction={action => void submitRiskAction(action)} onRefresh={refresh} />
+        onAction={(action, assigneeId) => void submitRiskAction(action, assigneeId)} onRefresh={refresh} />
     </ConfigProvider>
   );
 }

@@ -166,7 +166,8 @@
     font-weight: 650;
     white-space: nowrap;
 
-    &--reviewed { background: #e5f3ec; color: #26694b; }
+    &--renewed, &--reviewed { background: #e5f3ec; color: #26694b; }
+    &--terminated { background: #f1efea; color: #65553e; }
   }
 
   &__chevron { flex-shrink: 0; color: var(--risk-muted, #4f655b); font-size: 10px; }

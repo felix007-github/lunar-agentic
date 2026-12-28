@@ -20,6 +20,7 @@ from psycopg import sql
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.documents.risk_resolutions import (
+    RISK_EXPIRIES_SCHEMA,
     RISK_PDF_RESOLUTIONS_SCHEMA,
     RISK_RESOLUTION_SNAPSHOTS_SCHEMA,
     RISK_RESOLUTIONS_SCHEMA,
@@ -304,6 +305,7 @@ register(
 register("documents", 12, RISK_RESOLUTIONS_SCHEMA)
 register("documents", 13, RISK_RESOLUTION_SNAPSHOTS_SCHEMA)
 register("documents", 14, RISK_PDF_RESOLUTIONS_SCHEMA)
+register("documents", 15, RISK_EXPIRIES_SCHEMA)
 
 
 _REQUIRED_TABLES = (

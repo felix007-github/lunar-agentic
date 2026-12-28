@@ -1,10 +1,13 @@
 import { WtIcon } from "@mache-hangar/components/react";
-import type { RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { TeamOutlined } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { AccountMenu } from "@/auth/AccountMenu";
 import { AuthStatus } from "@/auth/AuthStatus";
+import { canEditDocuments } from "@/auth/types";
 import { useAuth } from "@/auth/useAuth";
+import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
+import { risksApi } from "@/services/risks-api";
 
 type PlatformSidebarProps = Readonly<{
   pathname: string;
@@ -15,6 +18,43 @@ type PlatformSidebarProps = Readonly<{
   onToggleMenu: () => void;
   onToggleCollapsed: () => void;
 }>;
+
+function ExpiryReminders() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = sessionRequestSignal(controller.signal);
+    let loading = false;
+    async function refresh() {
+      if (signal.aborted || loading || document.hidden) return;
+      loading = true;
+      try {
+        const result = await risksApi.reminders(signal);
+        if (!signal.aborted) setCount(result.success ? result.data.count : 0);
+      } catch {
+        if (!signal.aborted) setCount(0);
+      } finally {
+        loading = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 5 * 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  if (!count) return null;
+  const description = `你负责的 ${count} 份合同已到期或将在 7 天内到期`;
+  return (
+    <span className="app-navigation-reminders" role="status" title={description} aria-label={description}>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
 
 export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileToggle, onCloseMenu, onToggleMenu, onToggleCollapsed }: PlatformSidebarProps) {
   const { phase, user } = useAuth();
@@ -88,6 +128,9 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
                 <WtIcon name={item.icon} size="18px" />
               </span>
               <span className="app-navigation-label">{item.label}</span>
+              {item.to === "/" && !item.active && accountId && canEditDocuments(user) && (
+                <ExpiryReminders key={accountId} />
+              )}
             </Link>
           ))}
           {accountId && (

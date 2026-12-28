@@ -1,5 +1,6 @@
 import { CalendarOutlined, FileSearchOutlined, HistoryOutlined, RightOutlined } from "@ant-design/icons";
 import type { ProcessedRisk, RiskDashboard, RiskItem } from "@/services/risks-api";
+import { statusLabels } from "./risk-status";
 import "./dashboard-side-rail.scss";
 
 type DueStatus = "due_soon" | "overdue" | "upcoming";
@@ -18,7 +19,6 @@ interface DashboardSideRailProps {
 }
 
 const deadlineOrder: Record<DueStatus, number> = { overdue: 0, due_soon: 1, upcoming: 2 };
-const deadlineLabels: Record<DueStatus, string> = { due_soon: "7 天内到期", overdue: "已到期", upcoming: "未到期" };
 const recentDate = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
@@ -74,7 +74,7 @@ export default function DashboardSideRail({
                   <span className="risk-side-rail__row-copy">
                     <strong className="risk-side-rail__title" title={item.documentTitle}>{item.documentTitle}</strong>
                     <span className={`risk-side-rail__deadline risk-side-rail__deadline--${item.urgency}`}>
-                      {deadlineLabels[item.urgency]}
+                      {statusLabels[item.urgency]}
                     </span>
                   </span>
                   <RightOutlined className="risk-side-rail__chevron" aria-hidden="true" />
@@ -129,7 +129,7 @@ export default function DashboardSideRail({
                     </span>
                   </span>
                   <span className={`risk-side-rail__result risk-side-rail__result--${item.status}`}>
-                    {item.status === "reviewed" ? "已核对" : "误报"}
+                    {statusLabels[item.status]}
                   </span>
                   <RightOutlined className="risk-side-rail__chevron" aria-hidden="true" />
                 </button>

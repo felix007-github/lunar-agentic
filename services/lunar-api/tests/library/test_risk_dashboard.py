@@ -274,6 +274,114 @@ def test_review_disposition_is_shared_and_applies_only_to_its_saved_version(tmp_
         assert client.get(contract_path, headers=admin).json() == before_false_positive
 
 
+def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_version(
+    tmp_path, monkeypatch
+):
+    from lunar_api.api import risks
+
+    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
+    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    today = date.today()
+    deadline = today + timedelta(days=8)
+    quote = f"本协议有效期至{deadline.isoformat()}。"
+    original = f"<p>{quote}</p><p>{REVIEW}</p>"
+
+    class Tomorrow(date):
+        @classmethod
+        def today(cls):
+            return today + timedelta(days=1)
+
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+
+        def user_id(headers):
+            return client.get("/api/auth/me", headers=headers).json()["user"]["id"]
+
+        def reminder_count(headers):
+            return client.get("/api/risks/reminders", headers=headers).json()["count"]
+
+        def expiry_for(headers):
+            items = client.get("/api/risks", headers=headers).json()["items"]
+            return next(item for item in items if item["kind"] == "contract_expiry")
+
+        admin = register(client, "admin")
+        editor = register(client, "editor")
+        reader = register(client, "reader")
+        colleague = register(client, "colleague")
+        editor_id, colleague_id = user_id(editor), user_id(colleague)
+        for identifier in (editor_id, colleague_id):
+            grant = client.patch(
+                f"/api/auth/users/{identifier}", json={"documentPermission": "edit"}, headers=admin
+            )
+            assert grant.status_code == 200
+
+        assert client.get("/api/risks/assignees").status_code == 401
+        assert client.get("/api/risks/reminders").status_code == 401
+        assert client.get("/api/risks/assignees", headers=reader).status_code == 403
+        people = client.get("/api/risks/assignees", headers=editor).json()["items"]
+        assert {person["username"] for person in people} == {"admin", "editor", "colleague"}
+        assert all(set(person) == {"id", "displayName", "username"} for person in people)
+
+        contract = upload(client, admin, "expiry.html", original.encode())
+        item_path = f"/api/library/items/{contract['id']}"
+        before = client.get(item_path, headers=admin).json()
+        expiry = expiry_for(editor)
+        path = f"/api/risks/items/{contract['id']}/evidence/{expiry['evidenceId']}"
+        assign, resolve = f"{path}/assign", f"{path}/resolve"
+        version = expiry["version"]
+        assignment = {"version": version, "assigneeId": editor_id, "expectedAssigneeId": None}
+        renewal = {"version": version, "status": "renewed", "expectedAssigneeId": editor_id}
+        assert expiry["canAssign"] and not expiry["canResolve"] and not expiry["remindMe"]
+        assert client.post(assign, json=assignment, headers=reader).status_code == 403
+        assert client.post(resolve, json=renewal, headers=editor).status_code == 409
+        invalid = {**assignment, "assigneeId": user_id(reader)}
+        assert client.post(assign, json=invalid, headers=admin).status_code == 409
+        forged = assign.replace(expiry["evidenceId"], "0" * 32)
+        assert client.post(forged, json=assignment, headers=admin).status_code == 404
+        assert client.post(assign, json=assignment, headers=admin).status_code == 204
+        assert not expiry_for(editor)["remindMe"] and reminder_count(editor) == 0
+
+        monkeypatch.setattr(risks, "date", Tomorrow)
+        assigned = expiry_for(editor)
+        assert assigned["urgency"] == "due_soon" and assigned["assigneeName"] == "editor"
+        assert assigned["remindMe"] and assigned["canResolve"] and reminder_count(editor) == 1
+        assert not expiry_for(admin)["remindMe"] and reminder_count(admin) == 0
+        assert not expiry_for(colleague)["canAssign"] and not expiry_for(colleague)["canResolve"]
+        assert client.post(resolve, json=renewal, headers=reader).status_code == 403
+        assert client.post(resolve, json=renewal, headers=colleague).status_code == 403
+        forged_owner = {**renewal, "expectedAssigneeId": colleague_id}
+        assert client.post(resolve, json=forged_owner, headers=colleague).status_code == 409
+        transfer = {**assignment, "assigneeId": colleague_id, "expectedAssigneeId": editor_id}
+        assert client.post(assign, json=transfer, headers=colleague).status_code == 403
+        assert client.post(assign, json=transfer, headers=editor).status_code == 204
+        assert reminder_count(editor) == 0 and reminder_count(colleague) == 1
+        assert client.post(resolve, json=renewal, headers=editor).status_code == 409
+        renewed = {**renewal, "expectedAssigneeId": colleague_id}
+        assert client.post(resolve, json=renewed, headers=admin).status_code == 204
+        assert reminder_count(colleague) == 0
+        (pending,) = client.get("/api/risks", headers=reader).json()["items"]
+        assert pending["kind"] == "acceptance_payment_review"
+        (record,) = client.get("/api/risks/processed", headers=reader).json()["items"]
+        assert record["status"] == "renewed" and record["kind"] == "contract_expiry"
+        assert record["dueDate"] == deadline.isoformat() and record["assigneeName"] == "colleague"
+        assert record["actorName"] == "admin" and record["evidence"] == expiry["evidence"]
+        assert not record["canUndo"]
+        assert client.get(item_path, headers=admin).json() == before
+
+        changed = client.put(
+            item_path + "/html",
+            json={"html": original + "<p>新版</p>", "expected_version": version},
+            headers=admin,
+        )
+        assert changed.status_code == 200
+        assert client.post(assign, json=assignment, headers=admin).status_code == 409
+        assert client.post(resolve, json=renewed, headers=admin).status_code == 409
+        current = expiry_for(editor)
+        assert current["version"] != version and current["assigneeId"] is None
+        (historical,) = client.get("/api/risks/processed", headers=admin).json()["items"]
+        assert historical["evidence"] == [{"quote": quote, "sourceUrl": None}]
+        assert not historical["canUndo"]
+
+
 def test_processed_hydrates_legacy_evidence_only_at_its_original_version(tmp_path):
     settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
     app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})

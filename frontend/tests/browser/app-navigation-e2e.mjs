@@ -66,6 +66,7 @@ try {
         ['/api/library', { items: [], total: 0, page: 1, size: 10, counts: { file: 0, reference: 0 } }],
         ['/api/risks', { items: [], coverage: { scanned: 0, unavailable: 0 } }],
         ['/api/risks/processed', { items: [] }],
+        ['/api/risks/reminders', { count: 2 }],
         ['/api/html-documents/navigation-case', reviewCase],
         ['/api/ai-editor/documents/navigation-case/messages', { items: [], has_more: false }],
         ['/api/legal/state', { configured: false, conversations: [] }],
@@ -187,6 +188,8 @@ try {
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', link => link.getAttribute('aria-label')), 'Data Bank');
   assert.equal(await page.$eval('.app-navigation a[href="/assistant"]', link => link.getAttribute('aria-label')), 'Assistant');
   assert.equal(await page.$eval('.app-navigation a[href="/"]', link => link.getAttribute('aria-label')), 'Dashboard');
+  await page.waitForSelector('.app-navigation a[href="/"] .app-navigation-reminders', { visible: true });
+  assert.equal(await page.$eval('.app-navigation-reminders', badge => badge.textContent), '2');
   assert.equal(await page.$eval('.app-brand', link => link.getAttribute('href')), '/');
   await Promise.all([
     page.waitForSelector('.app-brand wt-icon-dashboard svg'),

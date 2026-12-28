@@ -7,6 +7,7 @@ export const componentFixtureUser = Object.freeze({
 });
 
 export function componentAuthResponse(path, method) {
+  if (method === 'GET' && path === '/api/risks/reminders') return { count: 0 };
   if ((method === 'GET' && path === '/api/auth/me') || (method === 'POST' && path === '/api/auth/session/renew')) {
     return { user: componentFixtureUser };
   }

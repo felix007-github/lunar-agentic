@@ -11,11 +11,14 @@ from lunar_ai.services.search.source_location import locate_sources
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.library.contract_index import ContractIndex
+from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.services.risks.rules import detect_contract_risks
 
 _ORDER = {"overdue": 0, "due_soon": 1, "review": 2, "upcoming": 3}
 _CHANGED = "合同版本已更新，请回到 Dashboard 刷新依据。"
 _REVIEW_KIND = "acceptance_payment_review"
+_EXPIRY_KIND = "contract_expiry"
+REMINDER_DAYS = 7
 
 
 def _evidence(document):
@@ -43,7 +46,13 @@ def _deadline_status(due_on, today):
     days = (due_on - today).days
     if days < 0:
         return "overdue"
-    return "due_soon" if days <= 7 else "upcoming"
+    return "due_soon" if days <= REMINDER_DAYS else "upcoming"
+
+
+def can_manage_expiry(actor: dict, assignee_id: str | None) -> bool:
+    return can_edit_documents(actor) and (
+        assignee_id is None or actor["role"] == "admin" or assignee_id == actor["id"]
+    )
 
 
 def _source_url(item_id, evidence_id, version):
@@ -54,6 +63,7 @@ def _source_url(item_id, evidence_id, version):
 def read_dashboard(index: ContractIndex, *, today: date) -> dict:
     items = []
     review_items = defaultdict(dict)
+    expiry_items = defaultdict(dict)
     used_documents = []
     scanned = unavailable = 0
     for document in index.published_contract_documents():
@@ -66,7 +76,7 @@ def read_dashboard(index: ContractIndex, *, today: date) -> dict:
         if findings:
             used_documents.append({"itemId": item_id, "revision": document["revision"]})
         for evidence_id, risk, _ in findings:
-            expiry = risk.kind == "contract_expiry"
+            expiry = risk.kind == _EXPIRY_KIND
             version = document["version"]
             item = {
                 "id": f"{item_id}:{evidence_id}",
@@ -87,11 +97,18 @@ def read_dashboard(index: ContractIndex, *, today: date) -> dict:
                     {"quote": risk.quote, "sourceUrl": _source_url(item_id, evidence_id, version)}
                 ],
             }
-            if risk.kind == _REVIEW_KIND:
-                key = (document["documentId"], version, evidence_id)
-                review_items[(document["ownerId"], document["fileType"])][key] = item
-            else:
-                items.append(item)
+            key = (document["documentId"], version, evidence_id)
+            grouped = expiry_items if expiry else review_items
+            grouped[(document["ownerId"], document["fileType"])][key] = item
+    for (owner_id, file_type), candidates in expiry_items.items():
+        tasks = index.catalog.risk_resolutions(owner_id).expiry_for(candidates, file_type=file_type)
+        for key, item in candidates.items():
+            task = tasks.get(key)
+            if task and task["state"] is not None:
+                continue
+            item["assigneeId"] = task["assignee_id"] if task else None
+            item["assigneeName"] = task["assignee_name"] if task else None
+            items.append(item)
     for (owner_id, file_type), candidates in review_items.items():
         resolved = index.catalog.risk_resolutions(owner_id).resolved_keys(
             candidates, file_type=file_type
@@ -139,7 +156,7 @@ def read_evidence(index: ContractIndex, item_id: str, evidence_id: str, version:
     return evidence
 
 
-def _processed_evidence(index, document, record):
+def _processed_evidence(index, document, record, kind):
     quote, source_url = record["quote"], None
     item_id, evidence_id, version = (
         document["itemId"],
@@ -153,7 +170,7 @@ def _processed_evidence(index, document, record):
             if error.status not in (404, 409):
                 raise
         else:
-            if risk.kind == _REVIEW_KIND and (quote is None or quote == current["quote"]):
+            if risk.kind == kind and (quote is None or quote == current["quote"]):
                 quote = current["quote"]
                 source_url = _source_url(item_id, evidence_id, version)
     return [{"quote": quote, "sourceUrl": source_url}] if quote else []
@@ -166,41 +183,110 @@ def read_processed(index: ContractIndex) -> dict:
 
     records = []
     for (owner_id, file_type), documents in contracts.items():
-        history = index.catalog.risk_resolutions(owner_id).processed_for(
-            documents, file_type=file_type
-        )
-        records.extend((documents[record["document_id"]], record) for record in history)
+        repository = index.catalog.risk_resolutions(owner_id)
+        for kind, history in (
+            (_REVIEW_KIND, repository.processed_for(documents, file_type=file_type)),
+            (_EXPIRY_KIND, repository.processed_expiries_for(documents, file_type=file_type)),
+        ):
+            records.extend((documents[record["document_id"]], record, kind) for record in history)
 
-    legacy_actor_ids = {record["actor_id"] for _, record in records if not record["actor_name"]}
+    legacy_actor_ids = {row["actor_id"] for _, row, _ in records if not row["actor_name"]}
     legacy_actor_names = index.catalog.risk_actor_names(legacy_actor_ids)
     used_documents = {}
     items = []
-    for document, record in records:
+    for document, record, kind in records:
         item_id = document["itemId"]
         evidence_id, version = record["evidence_id"], record["html_version"]
         used_documents[item_id] = document
-        items.append(
-            {
-                "id": f"{item_id}:{version}:{evidence_id}",
-                "itemId": item_id,
-                "evidenceId": evidence_id,
-                "version": version,
-                "kind": _REVIEW_KIND,
-                "title": "验收付款核对",
-                "documentTitle": record["document_title"] or document["title"],
-                "status": record["state"],
-                "actorName": record["actor_name"]
-                or legacy_actor_names.get(record["actor_id"])
-                or "未知账号",
-                "processedAt": record["resolved_at"]
-                .astimezone(UTC)
-                .isoformat(timespec="microseconds"),
-                "evidence": _processed_evidence(index, document, record),
-            }
-        )
+        item = {
+            "id": f"{item_id}:{version}:{evidence_id}",
+            "itemId": item_id,
+            "evidenceId": evidence_id,
+            "version": version,
+            "kind": kind,
+            "title": "合同到期" if kind == _EXPIRY_KIND else "验收付款核对",
+            "documentTitle": record["document_title"] or document["title"],
+            "status": record["state"],
+            "actorName": record["actor_name"]
+            or legacy_actor_names.get(record["actor_id"])
+            or "未知账号",
+            "processedAt": record["resolved_at"].astimezone(UTC).isoformat(timespec="microseconds"),
+            "evidence": _processed_evidence(index, document, record, kind),
+        }
+        if kind == _EXPIRY_KIND:
+            item.update(assigneeName=record["assignee_name"], dueDate=record["due_date"])
+        items.append(item)
     _validate(index, used_documents.values())
     items.sort(key=lambda item: (item["processedAt"], item["id"]), reverse=True)
     return {"items": items}
+
+
+def _verified_expiry(index, item_id, evidence_id, version):
+    document, risk, evidence = _verified_evidence(index, item_id, evidence_id, version)
+    if risk.kind != _EXPIRY_KIND or risk.due_on is None:
+        raise ServiceError(404, "找不到可处理的合同到期事项，请刷新 Dashboard。")
+    return document, risk.due_on.isoformat(), evidence
+
+
+def assign_expiry(
+    index: ContractIndex,
+    item_id: str,
+    evidence_id: str,
+    version: str,
+    *,
+    assignee_id: str,
+    expected_assignee_id: str | None,
+    authorized_actor: Callable[[], dict],
+) -> None:
+    document, due_date, _ = _verified_expiry(index, item_id, evidence_id, version)
+    repository = index.catalog.risk_resolutions(document["ownerId"])
+    actor = authorized_actor()
+    if not can_manage_expiry(actor, expected_assignee_id):
+        raise ServiceError(403, "仅当前负责人或管理员可以改派该事项。")
+    assignees = index.catalog.risk_assignees(assignee_id)
+    if not assignees:
+        raise ServiceError(409, "该账号当前无法负责此事项，请重新选择负责人。")
+    repository.assign_expiry(
+        document["documentId"],
+        version,
+        evidence_id,
+        assignee_id=assignee_id,
+        assignee_name=assignees[0]["displayName"],
+        expected_assignee_id=expected_assignee_id,
+        actor_id=actor["id"],
+        due_date=due_date,
+        file_type=document["fileType"],
+    )
+
+
+def resolve_expiry(
+    index: ContractIndex,
+    item_id: str,
+    evidence_id: str,
+    version: str,
+    *,
+    status: Literal["renewed", "terminated"],
+    expected_assignee_id: str,
+    authorized_actor: Callable[[], dict],
+) -> None:
+    document, due_date, evidence = _verified_expiry(index, item_id, evidence_id, version)
+    repository = index.catalog.risk_resolutions(document["ownerId"])
+    actor = authorized_actor()
+    if not can_manage_expiry(actor, expected_assignee_id):
+        raise ServiceError(403, "仅当前负责人或管理员可以处理该事项。")
+    repository.resolve_expiry(
+        document["documentId"],
+        version,
+        evidence_id,
+        state=status,
+        expected_assignee_id=expected_assignee_id,
+        actor_id=actor["id"],
+        actor_name=actor["displayName"],
+        document_title=document["title"],
+        due_date=due_date,
+        quote=evidence["quote"],
+        file_type=document["fileType"],
+    )
 
 
 def _verified_review(index, item_id, evidence_id, version):

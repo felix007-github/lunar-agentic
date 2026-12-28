@@ -1,6 +1,6 @@
 """Authenticated dashboard and review actions for published Data Bank contracts."""
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
@@ -13,9 +13,13 @@ from lunar_api.api.documents.dependencies import (
 from lunar_api.common.errors import ServiceError
 from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.services.risks.dashboard import (
+    REMINDER_DAYS,
+    assign_expiry,
+    can_manage_expiry,
     read_dashboard,
     read_evidence,
     read_processed,
+    resolve_expiry,
     resolve_review,
     undo_review,
 )
@@ -26,6 +30,23 @@ router = APIRouter(
 ItemId = Annotated[str, Path(pattern=r"^[0-9a-f]{12}$")]
 EvidenceId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 DocumentVersion = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+AccountId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+class ExpiryAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: DocumentVersion
+    assignee_id: AccountId = Field(alias="assigneeId")
+    expected_assignee_id: AccountId | None = Field(alias="expectedAssigneeId")
+
+
+class ExpiryResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: DocumentVersion
+    status: Literal["renewed", "terminated"]
+    expected_assignee_id: AccountId = Field(alias="expectedAssigneeId")
 
 
 class ReviewResolution(BaseModel):
@@ -67,10 +88,38 @@ def _review_actor(request: Request) -> dict:
 @router.get("")
 def dashboard(request: Request):
     result = read_dashboard(_index(request), today=date.today())
-    can_resolve = can_edit_documents(_current_actor(request))
+    actor = _current_actor(request)
     for item in result["items"]:
-        item["canResolve"] = can_resolve and item["kind"] == "acceptance_payment_review"
+        if item["kind"] == "contract_expiry":
+            assignee_id = item["assigneeId"]
+            item["canAssign"] = can_manage_expiry(actor, assignee_id)
+            item["canResolve"] = item["canAssign"] and assignee_id is not None
+            item["remindMe"] = (
+                assignee_id == actor["id"]
+                and item["urgency"] in ("due_soon", "overdue")
+                and can_edit_documents(actor)
+            )
+        else:
+            item["canResolve"] = can_edit_documents(actor)
     return result
+
+
+@router.get("/assignees")
+def assignees(request: Request):
+    _review_actor(request)
+    return {"items": _index(request).catalog.risk_assignees()}
+
+
+@router.get("/reminders")
+def reminders(request: Request):
+    actor = _current_actor(request)
+    if not can_edit_documents(actor):
+        return {"count": 0}
+    count = _index(request).catalog.expiry_reminder_count(
+        actor["id"], date.today() + timedelta(days=REMINDER_DAYS)
+    )
+    _review_actor(request)
+    return {"count": count}
 
 
 @router.get("/processed")
@@ -78,7 +127,11 @@ def processed(request: Request):
     result = read_processed(_index(request))
     can_undo = can_edit_documents(_current_actor(request))
     for item in result["items"]:
-        item["canUndo"] = can_undo and any(source["sourceUrl"] for source in item["evidence"])
+        item["canUndo"] = (
+            can_undo
+            and item["kind"] == "acceptance_payment_review"
+            and any(source["sourceUrl"] for source in item["evidence"])
+        )
     return result
 
 
@@ -94,17 +147,48 @@ def evidence(
     return result
 
 
-@router.post("/items/{item_id}/evidence/{evidence_id}/resolve", status_code=204)
-def resolve(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: ReviewResolution):
+@router.post("/items/{item_id}/evidence/{evidence_id}/assign", status_code=204)
+def assign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: ExpiryAssignment):
     require_document_edit_permission(require_document_actor(request))
-    resolve_review(
+    assign_expiry(
         _index(request),
         item_id,
         evidence_id,
         body.version,
-        status=body.status,
+        assignee_id=body.assignee_id,
+        expected_assignee_id=body.expected_assignee_id,
         authorized_actor=lambda: _review_actor(request),
     )
+    return Response(status_code=204)
+
+
+@router.post("/items/{item_id}/evidence/{evidence_id}/resolve", status_code=204)
+def resolve(
+    request: Request,
+    item_id: ItemId,
+    evidence_id: EvidenceId,
+    body: ReviewResolution | ExpiryResolution,
+):
+    require_document_edit_permission(require_document_actor(request))
+    if isinstance(body, ExpiryResolution):
+        resolve_expiry(
+            _index(request),
+            item_id,
+            evidence_id,
+            body.version,
+            status=body.status,
+            expected_assignee_id=body.expected_assignee_id,
+            authorized_actor=lambda: _review_actor(request),
+        )
+    else:
+        resolve_review(
+            _index(request),
+            item_id,
+            evidence_id,
+            body.version,
+            status=body.status,
+            authorized_actor=lambda: _review_actor(request),
+        )
     return Response(status_code=204)
 
 

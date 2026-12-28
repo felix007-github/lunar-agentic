@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 from contextlib import asynccontextmanager, closing
 
 import httpx
@@ -890,7 +891,8 @@ async def test_edit_lease_hold_renews_only_while_connected_and_authenticated(
         "headers": {"Origin": ORIGIN},
     }
     module = "lunar_api.storage.documents.edit_events"
-    monkeypatch.setattr(f"{module}._HOLD_PULSE_SECONDS", 0.25)
+    pulse_seconds = 0.25
+    monkeypatch.setattr(f"{module}._HOLD_PULSE_SECONDS", pulse_seconds)
 
     async def event(frame):
         name, data = (await asyncio.wait_for(frame(), 4)).strip().splitlines()
@@ -961,7 +963,10 @@ async def test_edit_lease_hold_renews_only_while_connected_and_authenticated(
             assert await event(frame) == ("renewed", {"elapsed_ms": 0})
             initial_expiry = expiry()
             name, data = await event(frame)
-            assert name == "renewed" and data["elapsed_ms"] >= 250
+            # asyncio can wake one clock tick early. The stream truncates to whole ms.
+            clock_tick = time.get_clock_info("monotonic").resolution
+            assert name == "renewed"
+            assert data["elapsed_ms"] >= int((pulse_seconds - clock_tick) * 1000)
             assert expiry() > initial_expiry
             assert (await administrator.post(shared, json=other_token)).json()["acquired"] is False
         disconnected_expiry = expiry()

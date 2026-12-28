@@ -276,6 +276,30 @@ class SharedLibraryCatalog:
     def risk_resolutions(self, owner_id):
         return RiskResolutionRepository(self._owner_library(owner_id).database)
 
+    def risk_assignees(self, identifier: str | None = None) -> list[dict]:
+        """Only expose the public identity needed to select an active document editor."""
+        query = """
+            SELECT id, username, display_name AS "displayName"
+            FROM users
+            WHERE NOT disabled AND (role='admin' OR document_permission='edit')
+        """
+        with closing(self.database.existing_connection("auth", mapping_rows=True)) as db:
+            if identifier is not None:
+                rows = db.execute(query + " AND id=?", (identifier,))
+            else:
+                rows = db.execute(query + " ORDER BY display_name, username")
+            return [dict(row) for row in rows]
+
+    def expiry_reminder_count(self, assignee_id, through):
+        count = 0
+        for owner in self._owners():
+            library = self._library_for(owner)
+            if library is not None:
+                count += RiskResolutionRepository(library.database).expiry_reminder_count(
+                    assignee_id, through
+                )
+        return count
+
     def risk_actor_names(self, actor_ids):
         if not actor_ids:
             return {}
