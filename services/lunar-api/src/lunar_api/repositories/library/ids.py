@@ -134,3 +134,13 @@ class LibraryIdStore:
             return db.execute(
                 "SELECT owner_id,local_id FROM library_item_ids WHERE id=?", (identifier,)
             ).fetchone()
+
+    def resolve_many(self, identifiers: list[str]) -> dict[str, tuple[str, str]]:
+        with closing(self.database.connect("auth")) as db:
+            return {
+                identifier: (owner, local_id)
+                for identifier, owner, local_id in db.execute(
+                    "SELECT id, owner_id, local_id FROM library_item_ids WHERE id = ANY(?::text[])",
+                    (identifiers,),
+                )
+            }

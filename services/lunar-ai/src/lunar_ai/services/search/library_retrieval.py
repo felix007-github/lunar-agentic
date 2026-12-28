@@ -433,15 +433,7 @@ class DataBankRetrieval:
         versions = await asyncio.to_thread(self._preindex_versions, request)
         if not versions:
             return {"status": "empty", "documentCount": count}
-        if self.vector_index.ready_versions(versions, renew=True):
-            return {"status": "ready", "documentCount": count}
-        reason = self.vector_index.fallback_reason(versions, renew=True)
-        status = {
-            "vector-index-build-failed": "failed",
-            "vector-index-deferred": "deferred",
-            "vector-index-pending": "queued",
-        }[reason]
-        return {"status": status, "documentCount": count}
+        return {"status": self.vector_index.preindex_status(versions), "documentCount": count}
 
     async def _dense(self, corpus, query, limit):
         if self.vector_index is None:

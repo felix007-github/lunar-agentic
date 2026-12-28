@@ -31,6 +31,7 @@ class ProjectionTests(unittest.TestCase):
             "role": "assistant",
             "status": "complete",
             "content": "已核对的回答",
+            "retrieval": {"mode": "lexical", "fallbackReason": "vector-index-pending"},
             "attachmentContext": {
                 "id": "attachment",
                 "filename": "report.html",

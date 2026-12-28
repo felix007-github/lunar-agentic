@@ -19,6 +19,7 @@ _PUBLIC_ASSISTANT_FIELDS = (
     "kind",
     "summary",
     "sources",
+    "retrieval",
     "attachmentContext",
     "materialContext",
     "materialClarification",

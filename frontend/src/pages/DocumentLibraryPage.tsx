@@ -15,6 +15,7 @@ import type { LibraryDocumentType, LibraryDocumentTypeFilter, LibraryIntakeSourc
 import { libraryDocumentTypeOptions } from "@/models/library-document-types";
 import { getHumanLoopPath } from "@/models/library-review";
 import { useAppDispatch, useAppSelector } from "@/hooks/useStore";
+import { useLibraryIndexStatus } from "@/hooks/useLibraryIndexStatus";
 import { fetchFileList, removeDeletedRow } from "@/store/slices/documents-slice";
 import { downloadLibraryItem, libraryApi } from "@/services/library-api";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
@@ -58,6 +59,7 @@ export default function DocumentLibraryPage() {
   const [refresh, setRefresh] = React.useState(0);
   const [refreshAfterReview, setRefreshAfterReview] = React.useState(false);
   const { total, loading, tabledata = [], uploaderNames, error } = useAppSelector(state => state.filesCenter);
+  const indexStatus = useLibraryIndexStatus(tabledata, user?.id);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -138,6 +140,9 @@ export default function DocumentLibraryPage() {
     uploaderNames,
     documentTypeFilter,
     intakeSourceFilter,
+    indexStatuses: indexStatus.statuses,
+    indexRetrying: indexStatus.retrying,
+    onRetryIndex: record => { void indexStatus.retryIndex(record); },
     onIdFilter: value => { setIdFilter(value); setPage(1); },
     onTitleFilter: value => { setTitleFilter(value); setPage(1); },
     onUploaderFilter: value => { setUploaderFilter(value); setPage(1); },

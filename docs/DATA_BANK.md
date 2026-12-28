@@ -52,6 +52,8 @@ PDF 读取 `library_files` 中的上传者和业务类型。HTML 读取逻辑文
 
 「同步已有资料」为当前用户的已有 Documents 文件建立持久入库引用。同步新纳入的 HTML 会建立对应的逻辑资料，入库来源标记为「已有文档同步」。
 
+列表中的「索引状态」按当前资料版本显示排队中、构建中、已就绪或失败。已发布的历史资料首次查看状态时会补登记后台索引任务。资料缺少可索引正文时显示单独的提示，未同步的资料可通过「同步已有资料」入库。资料所有者或管理员可以重试失败的任务。Assistant 因候选资料的向量索引未就绪而使用词法检索时，会在该条回答显示提示。
+
 ## 入库来源
 
 后端在资料首次入库时写入 `intake_source`，列表和资料详情通过 `intakeSource` 返回。
@@ -106,6 +108,8 @@ HTTP 路由位于 [`api/library/routes.py`](../services/lunar-api/src/lunar_api/
 | `GET /api/library` | 逐份返回 PDF、HTML 和非演示检索资料，支持分页、分类计数及 `id`、`title`、`uploader_name`、`uploader`、`document_type`、`intake_source`、`q`、`source=all/file/reference` 筛选。`uploader_name` 精确匹配上传者显示名称，`uploader` 支持不区分大小写的部分匹配。`uploaderNames` 是所有可见资料的去重显示名称，不随筛选或分页改变。完整 `id` 按归属用户和主键定位，此时分类计数只覆盖该 ID，且响应省略 `uploaderNames`。`uploader_name`、`document_type` 和 `intake_source` 可重复传入，各自匹配任一值。例如 `intake_source=manual_upload&intake_source=unrecorded` 匹配手动上传及来源未记录的资料 |
 | `POST /api/library/files` | multipart 上传 PDF 和 HTML，每个文件独立入库，`files` 和 `document_type` 必填 |
 | `POST /api/library/import` | 同步当前用户已有的 Documents 文件，重复调用可安全重试 |
+| `POST /api/library/index-status` | 传入最多 100 个公开资料 ID 的 `itemIds`，返回 `statuses` 映射。未知或已删除的 ID 省略 |
+| `POST /api/library/items/{id}/index-retry` | 资料归属用户或管理员可重试当前版本的失败任务，返回 `202`。状态已变化时返回 `409` |
 | `GET /api/library/items/{id}` | 返回该资料的 `item` 与 `content`。HTML 和检索文本返回正文，PDF 的 `content` 为 `null`。HTML 的 `content` 与 `item.htmlVersion` 来自同一保存快照 |
 | `POST /api/library/items/{id}/edit-lease` | 提交 `lease_id`，申请或续期 HTML 资料的锁。`acquire: false` 查询状态，允许只读用户调用。返回 `acquired`、`editor` 和当前 `version` |
 | `POST /api/library/items/{id}/edit-lease/hold` | 提交 `lease_id`，通过 SSE 续期已有的锁 |

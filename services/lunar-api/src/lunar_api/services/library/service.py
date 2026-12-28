@@ -197,15 +197,17 @@ class LibraryService:
             )
         return self.project(self._file_items() + self._reference_items(), **query)
 
-    def list_item(self, identifier):
+    def list_item(self, identifier, *, published_only=False):
         """Look up metadata for one visible listing row by its exact local identifier."""
         try:
             source, local_id = self._identity(identifier)
             if source == "file":
                 row = self.documents.get_library_file(local_id)
+                if published_only and not row["retained"]:
+                    return None
                 return self._file_item(row) if row["file_type"] != "text/html" else None
             if source == "html":
-                return self._html_item(local_id)
+                return self._html_item(local_id, published_only=published_only)
         except FileNotFoundInStore:
             return None
         except ServiceError as exc:
@@ -369,12 +371,14 @@ class LibraryService:
                 )
         return self.detail(identifier)["item"]
 
-    def _html_item(self, local_id):
+    def _html_item(self, local_id, *, published_only=False):
         try:
             document = self.documents.get_html_document(local_id)
             file = self.documents.get_library_file(document["html_file_id"])
         except (FileNotFoundInStore, HtmlDocumentNotFound):
             raise _not_found() from None
+        if published_only and not file["retained"]:
+            return None
         return self._format_html_item(document, file)
 
     def _html_snapshot(self, local_id):

@@ -4,6 +4,8 @@ export type LibraryIntakeSource = "manual_upload" | "existing_sync" | "search_im
 export type LibraryIntakeSourceFilter = LibraryIntakeSource | "unrecorded";
 export type LibraryDocumentType = "law" | "case" | "contract" | "report" | "business" | "other";
 export type LibraryDocumentTypeFilter = LibraryDocumentType | "uncategorized";
+export type LibraryIndexStatus = "queued" | "building" | "ready" | "failed" | "no-text" | "disabled" | "unpublished";
+export type LibraryIndexStatuses = Partial<Record<string, LibraryIndexStatus>>;
 
 export interface LibraryOrigin {
   sourceId: string;

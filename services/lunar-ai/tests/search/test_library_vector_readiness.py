@@ -60,6 +60,9 @@ def test_concurrent_builds_are_bounded_and_only_complete_snapshots_are_ready(mon
             assert active == {"first", "second"}
             assert started.empty()
             assert index.fallback_reason([deferred]) == "vector-index-deferred"
+            assert index.preindex_status([third]) == "queued"
+            assert index.preindex_status([first, third]) == "building"
+            assert index.preindex_status([first, deferred]) == "deferred"
 
             releases["first"].set()
             assert await asyncio.wait_for(started.get(), 1) == "third"
@@ -160,11 +163,13 @@ def test_capacity_retry_and_failure_cooldown_report_distinct_readiness(monkeypat
             assert index.ready_versions([first, second, deferred]) == []
             assert index.fallback_reason([first]) == "vector-index-build-failed"
             assert index.fallback_reason([deferred]) == "vector-index-deferred"
+            assert index.preindex_status([first]) == "building"
             release_second.set()
             release.set()
             await asyncio.wait_for(index.wait_for_indexing(), 1)
             assert index.ready_versions([first]) == []
             assert index.fallback_reason([first]) == "vector-index-build-failed"
+            assert index.preindex_status([first, second]) == "failed"
             assert index.ready_versions([second]) == ["second"]
             assert attempts == ["first", "first"]
             assert "phase=publish, error=vector-store-failed, cause=ReadTimeout" in caplog.text
@@ -197,11 +202,12 @@ def test_preindex_renews_a_ready_version_without_hiding_it_from_queries(monkeypa
         index.status.update({"first": (True, expiry), "second": (True, expiry)})
         try:
             assert index.ready_versions([first, second], renew=True) == []
-            assert index.fallback_reason([first], renew=True) == "vector-index-pending"
-            assert index.fallback_reason([second], renew=True) == "vector-index-deferred"
+            assert index.preindex_status([first]) == "queued"
+            assert index.preindex_status([second]) == "deferred"
             await asyncio.wait_for(started.wait(), 1)
             assert index.ready_versions([first, second]) == ["first", "second"]
             assert index.ready_versions([first], renew=True) == []
+            assert index.preindex_status([first]) == "building"
             assert len(requests) == 1
             release.set()
             await asyncio.wait_for(index.wait_for_indexing(), 1)

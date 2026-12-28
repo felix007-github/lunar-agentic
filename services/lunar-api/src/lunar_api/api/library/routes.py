@@ -16,6 +16,7 @@ from lunar_api.api.documents.dependencies import (
 )
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.citation_html import CSP
+from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.documents.store import ALLOWED_TYPES
 from lunar_api.schemas.documents.html import (
     HtmlDocumentEditLease,
@@ -31,6 +32,13 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 class RenameItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: Annotated[str, Field(strict=True)]
+
+
+class IndexStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]] = Field(
+        alias="itemIds", min_length=1, max_length=100
+    )
 
 
 def library(request: Request, *, actor=None):
@@ -100,9 +108,24 @@ async def import_existing(request: Request):
     return await library(request).import_existing()
 
 
+@router.post("/index-status")
+def index_status(request: Request, body: IndexStatusRequest):
+    if getattr(request.app.state, "shared_library", None) is None:
+        return {"statuses": {}}
+    return {"statuses": library(request).index_statuses(body.item_ids)}
+
+
 @router.get("/items/{identifier}")
 def detail(identifier: str, request: Request):
     return library(request).detail(identifier)
+
+
+@router.post("/items/{identifier}/index-retry", status_code=202)
+def retry_index(identifier: str, request: Request):
+    if getattr(request.app.state, "shared_library", None) is None:
+        raise ServiceError(503, "索引服务暂不可用。")
+    library(request).retry_index(identifier)
+    return {"status": "queued"}
 
 
 @router.patch("/items/{identifier}")

@@ -55,6 +55,7 @@ class DataBankVectorIndex:
         self.vectors = vectors
         self.queue: asyncio.Queue[tuple[VectorDocument, int]] = asyncio.Queue(maxsize=_MAX_PENDING)
         self.pending: set[str] = set()
+        self.building: set[str] = set()
         self.retrying: set[str] = set()
         self.pending_bytes = 0
         self.status: OrderedDict[str, tuple[bool, float]] = OrderedDict()
@@ -91,10 +92,33 @@ class DataBankVectorIndex:
             self.worker = asyncio.create_task(self._work())
         return ready if len(ready) == len(documents) else []
 
-    def fallback_reason(self, documents, *, renew=False):
+    def preindex_status(self, documents):
+        """Enqueue missing versions and describe the actual state of unfinished work."""
+        if self.ready_versions(documents, renew=True):
+            return "ready"
+
+        now = time.monotonic()
+        deferred = False
+        building = False
+        for document in documents:
+            storage_id = document.storage_id
+            if storage_id in self.pending:
+                building = building or storage_id in self.building
+                continue
+            state = self.status.get(storage_id)
+            if state is not None and state[1] > now:
+                if not state[0]:
+                    return "failed"
+                if state[1] > now + _RENEW_BEFORE_SECONDS:
+                    continue
+            deferred = True
+        if deferred:
+            return "deferred"
+        return "building" if building else "queued"
+
+    def fallback_reason(self, documents):
         """Explain why a complete set was unavailable at the most recent lookup."""
         now = time.monotonic()
-        ready_until = now + (_RENEW_BEFORE_SECONDS if renew else 0)
         deferred = False
         for document in documents:
             storage_id = document.storage_id
@@ -103,7 +127,7 @@ class DataBankVectorIndex:
                 state is not None and state[1] > now and not state[0]
             ):
                 return "vector-index-build-failed"
-            if storage_id not in self.pending and (state is None or state[1] <= ready_until):
+            if storage_id not in self.pending and (state is None or state[1] <= now):
                 deferred = True
         return "vector-index-deferred" if deferred else "vector-index-pending"
 
@@ -150,7 +174,11 @@ class DataBankVectorIndex:
             document, attempt = await self.queue.get()
             retry = False
             try:
-                await self._build(document)
+                self.building.add(document.storage_id)
+                try:
+                    await self._build(document)
+                finally:
+                    self.building.remove(document.storage_id)
             except _BuildFailure as failure:
                 error = failure.error
                 code = error.code if isinstance(error, AIServiceError) else None

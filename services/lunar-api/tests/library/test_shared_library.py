@@ -17,6 +17,7 @@ from lunar_api.repositories.auth.repository import AuthRepository
 from lunar_api.repositories.library import contract_index
 from lunar_api.repositories.library.contract_index import _search_key
 from lunar_api.runtime.tenancy import user_settings
+from lunar_api.services.library import preindex as preindex_service
 from lunar_api.services.library import shared as shared
 from lunar_api.services.library.preindex import LibraryPreindex, retrieval_document
 from lunar_api.services.library.service import LibraryService
@@ -171,7 +172,7 @@ def test_preindex_old_acknowledgement_cannot_remove_a_new_save(environment):
     preindex._finish(original, None)
     current = preindex._claim()
     assert current[:2] == original[:2] and current[2] != original[2]
-    preindex._finish(current, 20 * 60)
+    preindex._finish(current, preindex_service._Progress("ready", 20 * 60))
     assert preindex._claim() is None
 
     restarted = LibraryPreindex(env.catalog, None)
@@ -180,6 +181,98 @@ def test_preindex_old_acknowledgement_cannot_remove_a_new_save(environment):
     assert pending[:2] == current[:2]
     restarted._finish(pending, None)
     assert restarted._claim() is None
+
+
+def test_index_status_and_retry_follow_current_published_revision(environment, monkeypatch):
+    env = environment
+    monkeypatch.setattr(preindex_service, "_RECHECK", 0)
+    monkeypatch.setattr(preindex_service, "_RETRY_COOLDOWN", 0)
+
+    async def scenario():
+        replies = iter(("building", "failed", "ready"))
+
+        class Client:
+            async def call(self, _operation, _payload, **_options):
+                return {"status": next(replies)}
+
+        worker = env.catalog.preindex = LibraryPreindex(env.catalog, Client())
+        worker._initialize()
+        worker.loop = asyncio.get_running_loop()
+        worker.wake = asyncio.Event()
+        owner = env.catalog.for_user(env.owner, env.owner_library)
+        member = env.catalog.for_user(env.member, env.member_library)
+        legacy = uploaded(env.owner_library, env.owner)
+        item_id = public_id(env, env.owner, legacy["id"])
+        assert member.index_statuses([item_id, "0" * 12]) == {item_id: "queued"}
+
+        async def advance():
+            job = worker._claim()
+            assert job is not None
+            worker._finish(job, await worker._dispatch(*job[:2]))
+
+        await advance()
+        assert owner.index_statuses([item_id]) == {item_id: "building"}
+        await advance()
+        assert member.index_statuses([item_id]) == {item_id: "failed"}
+        expect_status(403, member.retry_index, item_id)
+        owner.retry_index(item_id)
+        assert owner.index_statuses([item_id]) == {item_id: "queued"}
+        expect_status(409, owner.retry_index, item_id)
+        await advance()
+        assert owner.index_statuses([item_id]) == {item_id: "ready"}
+
+        # An update that missed the notification still cannot show an older version as ready.
+        env.owner_store.update_html_document(
+            legacy["htmlDocumentId"], "<p>New body</p>", expected_version=legacy["htmlVersion"]
+        )
+        assert member.index_statuses([item_id]) == {item_id: "queued"}
+        stale_job = worker._claim()
+        worker._finish(stale_job, None)
+
+        pdf = uploaded_pdf(owner, env.owner)
+        await advance()
+        assert owner.index_statuses([pdf["id"]]) == {pdf["id"]: "no-text"}
+        expect_status(409, owner.retry_index, pdf["id"])
+        assert worker._claim() is None
+
+    asyncio.run(scenario())
+
+
+def test_index_status_reads_each_owner_before_opening_another_owner_pool():
+    resolved = {
+        "a" * 12: ("owner-a", "html:first"),
+        "b" * 12: ("owner-b", "html:second"),
+        "c" * 12: ("owner-a", "html:third"),
+    }
+    opens = []
+    current_pool = None
+
+    def owner_library(owner_id):
+        nonlocal current_pool
+        opens.append(owner_id)
+        pool = current_pool = object()
+
+        def list_item(local_id, *, published_only=False):
+            assert pool is current_pool, "Opening another owner evicted this pool"
+            assert published_only
+            return {"id": local_id, "revision": "revision:" + local_id}
+
+        return SimpleNamespace(list_item=list_item)
+
+    def statuses(versions):
+        assert versions == {key: "revision:" + key[1] for key in resolved.values()}
+        return {key: "ready" for key in versions}
+
+    catalog = SimpleNamespace(
+        ids=SimpleNamespace(resolve_many=lambda _ids: resolved),
+        contract_index=SimpleNamespace(preindex_revision=lambda item: item["revision"]),
+        preindex=SimpleNamespace(statuses=statuses),
+        _owner_library=owner_library,
+    )
+    view = shared.SharedLibraryView(catalog, {"id": "viewer"}, None)
+
+    assert view.index_statuses(list(resolved)) == dict.fromkeys(resolved, "ready")
+    assert opens == ["owner-a", "owner-b"]
 
 
 def test_same_file_hash_and_reference_id_keep_each_owners_names_metadata_and_content(environment):

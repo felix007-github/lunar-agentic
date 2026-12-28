@@ -202,7 +202,9 @@ async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snap
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("first_answer", ["valid", "abstention", "invalid-quote", "invalid-model"])
+@pytest.mark.parametrize(
+    "first_answer", ["valid", "abstention", "invalid-quote", "invalid-model", "index-pending"]
+)
 async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_fallback(
     first_answer,
 ):
@@ -230,13 +232,15 @@ async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_f
             retrieval.update(
                 mode="hybrid" if fallback else "pageindex", _modelCalls=int(not fallback)
             )
+            if fallback and first_answer == "index-pending":
+                retrieval.update(mode="lexical", fallbackReason="vector-index-pending")
             return httpx.Response(200, json={"result": retrieval})
         assert operation == "search.library_answer"
         retrieval = payload["retrieval"]
         answer = await engine_answer(payload["question"], retrieval, model)
         answer["_modelCalls"] = 1
         if retrieval["mode"] == "pageindex":
-            if first_answer == "abstention":
+            if first_answer in ("abstention", "index-pending"):
                 answer["sources"] = []
             elif first_answer == "invalid-quote":
                 answer["sources"][0]["text"] = "不是资料中的原文。"
@@ -263,10 +267,15 @@ async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_f
         expected_operations *= 2
         assert packets[2]["payload"] == {**packets[0]["payload"], "strategy": "hybrid"}
         assert result["retrieval"]["fallbackReason"] == "pageindex_no_verified_answer"
+        if first_answer == "index-pending":
+            assert result["retrieval"]["vectorFallbackReason"] == "vector-index-pending"
     assert [packet["operation"] for packet in packets] == expected_operations
     assert verified == [authorized["documents"]] * (5 if fallback else 3)
     assert result["_modelCalls"] == (3 if fallback else 2)
-    assert result["retrieval"]["mode"] == ("hybrid" if fallback else "pageindex")
+    expected_mode = (
+        "lexical" if first_answer == "index-pending" else "hybrid" if fallback else "pageindex"
+    )
+    assert result["retrieval"]["mode"] == expected_mode
 
 
 @pytest.mark.anyio

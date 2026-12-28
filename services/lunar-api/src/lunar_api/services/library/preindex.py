@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager, closing, suppress
+from typing import NamedTuple
 
 from lunar_ai.common.search.citations import TABLE_ROW_BLOCK_PREFIX
 from lunar_ai.errors import AIServiceError
@@ -14,6 +15,9 @@ _log = logging.getLogger(__name__)
 _RECHECK = 5
 _RETRY = 30
 _RENEW = 20 * 60
+_RETRY_COOLDOWN = 15
+_INSERT = "INSERT INTO data_bank_preindex (owner_id, local_id, token) VALUES (?,?,?) "
+_RESET = "token=excluded.token, due_at=now(), status='queued', revision=NULL"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_bank_preindex (
     owner_id TEXT NOT NULL,
@@ -22,8 +26,16 @@ CREATE TABLE IF NOT EXISTS data_bank_preindex (
     due_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, local_id)
 );
+ALTER TABLE data_bank_preindex ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'queued';
+ALTER TABLE data_bank_preindex ADD COLUMN IF NOT EXISTS revision TEXT;
 CREATE INDEX IF NOT EXISTS data_bank_preindex_due ON data_bank_preindex (due_at);
 """
+
+
+class _Progress(NamedTuple):
+    status: str
+    delay: int | None
+    revision: str | None = None
 
 
 def retrieval_document(document, *, body_only=False):
@@ -72,15 +84,14 @@ class LibraryPreindex:
             # Refresh previously warmed versions when the platform itself restarts.
             db.execute(
                 "UPDATE data_bank_preindex SET due_at=now() "
-                "WHERE due_at > now() + interval '2 minutes'"
+                "WHERE due_at > now() + interval '2 minutes' AND due_at < 'infinity'"
             )
 
     def _enqueue(self, owner_id, local_ids, *, replace=True):
-        conflict = "DO UPDATE SET token=excluded.token, due_at=now()" if replace else "DO NOTHING"
+        conflict = "DO UPDATE SET " + _RESET if replace else "DO NOTHING"
         with closing(self.database.connect("search")) as db, db:
             db.executemany(
-                "INSERT INTO data_bank_preindex (owner_id, local_id, token) VALUES (?,?,?) "
-                "ON CONFLICT (owner_id, local_id) " + conflict,
+                _INSERT + "ON CONFLICT (owner_id, local_id) " + conflict,
                 [
                     (owner_id, identifier, uuid.uuid4().hex)
                     for identifier in dict.fromkeys(local_ids)
@@ -89,15 +100,72 @@ class LibraryPreindex:
 
     def schedule(self, owner_id, local_ids):
         """Called after a successful save. The worker reads the current committed revision."""
-        loop, wake = self.loop, self.wake
-        if loop is None or not local_ids:
+        if self.loop is None or not local_ids:
             return
         try:
             self._enqueue(owner_id, local_ids)
-            loop.call_soon_threadsafe(wake.set)
+            self._notify()
         except Exception as error:
             # The document is already committed and still available to on-demand indexing.
             _log.warning("Could not schedule Data Bank indexing (%s)", type(error).__name__)
+
+    def _notify(self):
+        loop = self.loop
+        if loop is not None:
+            loop.call_soon_threadsafe(self.wake.set)
+
+    def statuses(self, versions):
+        if not versions or self.loop is None:
+            return {}
+        owners, identifiers = map(list, zip(*versions, strict=True))
+        with closing(self.database.connect("search")) as db, db:
+            rows = {
+                (owner, identifier): (status, revision)
+                for owner, identifier, status, revision in db.execute(
+                    "SELECT job.owner_id, job.local_id, job.status, job.revision "
+                    "FROM unnest(?::text[], ?::text[]) AS items(owner_id, local_id) "
+                    "JOIN data_bank_preindex AS job USING (owner_id, local_id)",
+                    (owners, identifiers),
+                )
+            }
+            result, missing, stale = {}, [], []
+            for key, revision in versions.items():
+                state = rows.get(key)
+                if state is None:
+                    missing.append((*key, uuid.uuid4().hex))
+                elif state[1] is not None and state[1] != revision:
+                    stale.append((uuid.uuid4().hex, *key, state[1]))
+                else:
+                    result[key] = state[0]
+                    continue
+                result[key] = "queued"
+            if missing:
+                db.executemany(_INSERT + "ON CONFLICT DO NOTHING", missing)
+            if stale:
+                db.executemany(
+                    "UPDATE data_bank_preindex SET token=?, due_at=now(), status='queued', "
+                    "revision=NULL WHERE owner_id=? AND local_id=? AND revision=?",
+                    stale,
+                )
+        if missing or stale:
+            self._notify()
+        return result
+
+    def retry_failed(self, owner_id, local_id, revision):
+        if self.loop is None:
+            return False
+        with closing(self.database.connect("search")) as db, db:
+            # Keep the AI worker's cooldown while bringing its next attempt forward.
+            queued = db.execute(
+                "UPDATE data_bank_preindex SET token=?, status='queued', "
+                "due_at=LEAST(due_at, now() + ? * interval '1 second') "
+                "WHERE owner_id=? AND local_id=? AND status='failed' "
+                "AND (revision IS NULL OR revision=?) RETURNING 1",
+                (uuid.uuid4().hex, _RETRY_COOLDOWN, owner_id, local_id, revision),
+            ).fetchone()
+        if queued:
+            self._notify()
+        return bool(queued)
 
     def _claim(self):
         with closing(self.database.connect("search")) as db, db:
@@ -115,16 +183,18 @@ class LibraryPreindex:
                 (uuid.uuid4().hex,),
             ).fetchone()
 
-    def _finish(self, job, delay):
+    def _finish(self, job, progress):
         # A newer save or another worker's reclaimed lease invalidates this acknowledgement.
         match = " WHERE owner_id=? AND local_id=? AND token=?"
         with closing(self.database.connect("search")) as db, db:
-            if delay is None:
+            if progress is None:
                 db.execute("DELETE FROM data_bank_preindex" + match, job)
             else:
                 db.execute(
-                    "UPDATE data_bank_preindex SET due_at=now() + ? * interval '1 second'" + match,
-                    (delay, *job),
+                    "UPDATE data_bank_preindex SET status=?, "
+                    "due_at=COALESCE(now() + ? * interval '1 second', 'infinity'), "
+                    "revision=COALESCE(?, revision)" + match,
+                    (*progress, *job),
                 )
 
     async def _dispatch(self, owner_id, local_id):
@@ -142,7 +212,8 @@ class LibraryPreindex:
         payloads = [retrieval_document(document)]
         if any(block.get("supplemental") for block in document["blocks"]):
             payloads.append(retrieval_document(document, body_only=True))
-        delays = []
+        progress = []
+        revision = document["revision"]
         for payload in payloads:
             if not payload["blocks"]:
                 continue
@@ -157,16 +228,24 @@ class LibraryPreindex:
                     _log.warning(
                         "Data Bank version exceeds preindex input limits (%s)", error.status
                     )
+                    progress.append(_Progress("failed", None, revision))
                     continue
                 raise
             status = response.get("status")
+            if status == "deferred":
+                status = "queued"
             if status in ("ready", "disabled"):
-                delays.append(_RENEW)
-            elif status in ("queued", "deferred"):
-                delays.append(_RECHECK)
+                progress.append(_Progress(status, _RENEW, revision))
+            elif status in ("queued", "building"):
+                progress.append(_Progress(status, _RECHECK, revision))
             elif status != "empty":
-                delays.append(_RETRY)
-        return min(delays) if delays else None
+                progress.append(_Progress("failed", _RETRY, revision))
+        if not progress:
+            return _Progress("no-text", None, revision)
+        order = ("failed", "building", "queued", "disabled", "ready")
+        status = min((item.status for item in progress), key=order.index)
+        delay = min((item.delay for item in progress if item.delay is not None), default=None)
+        return _Progress(status, delay, revision)
 
     async def _work(self, wake):
         while True:
@@ -178,11 +257,11 @@ class LibraryPreindex:
                         await asyncio.wait_for(wake.wait(), _RECHECK)
                     continue
                 try:
-                    delay = await self._dispatch(*job[:2])
+                    progress = await self._dispatch(*job[:2])
                 except Exception as error:
                     _log.warning("Data Bank preindex will retry (%s)", type(error).__name__)
-                    delay = _RETRY
-                await run_blocking(self._finish, job, delay)
+                    progress = _Progress("failed", _RETRY)
+                await run_blocking(self._finish, job, progress)
             except Exception as error:
                 _log.warning("Data Bank preindex queue unavailable (%s)", type(error).__name__)
                 await asyncio.sleep(_RETRY)

@@ -750,6 +750,10 @@ class ContractIndex:
             "documentType": source.item.get("documentType"),
         }
 
+    @staticmethod
+    def preindex_revision(item):
+        return _Source({}, item).snapshot_revision
+
     def preindex_snapshot(self, owner_id, local_id):
         """Read one current published version using the same identity as QA."""
         owners = self.catalog._owners(owner_id)
@@ -764,9 +768,10 @@ class ContractIndex:
         with self._transaction() as db:
             self._refresh(db, {key: source}, include_related=True, complete=False)
             rows = self._snapshot_rows(db, [key])
-        if not rows or not rows[0][3]:
-            return None
-        document = {**self._snapshot_metadata(owner_id, source), "blocks": rows[0][3]}
+        document = {
+            **self._snapshot_metadata(owner_id, source),
+            "blocks": rows[0][3] if rows else [],
+        }
         self.validate_snapshot([document])
         return self._scope(), document
 

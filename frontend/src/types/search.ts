@@ -23,6 +23,7 @@ export type Message = {
   };
   summary?: { conclusion: string; points: { text: string; citationIds: string[] }[]; limitations: string };
   sources?: AnswerSource[];
+  retrieval?: { mode: 'lexical'; fallbackReason: 'vector-index-pending' | 'vector-index-deferred' };
 };
 export type Conversation = { id: string; title?: string; messages: Message[] };
 export type ChatState = {

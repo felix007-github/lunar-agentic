@@ -308,6 +308,8 @@ async def answer_library_question(
         if key in retrieval
     }
     if fallback_reason is not None:
+        if retrieval_metadata.get("mode") == "lexical" and "fallbackReason" in retrieval_metadata:
+            retrieval_metadata["vectorFallbackReason"] = retrieval_metadata["fallbackReason"]
         retrieval_metadata["fallbackReason"] = fallback_reason
     return {
         **result,

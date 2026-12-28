@@ -92,6 +92,58 @@ def assert_private(response):
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
+def test_library_index_status_and_retry_use_current_session_and_permissions(environment):
+    app, _settings, _database = environment
+
+    class PreindexClient:
+        async def call(self, _operation, _payload, **_options):
+            return {"status": "failed"}
+
+    app.state.shared_library.preindex.client = PreindexClient()
+    headers = {"Origin": ORIGIN}
+    status_path = "/api/library/index-status"
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        assert (
+            client.post(status_path, headers=headers, json={"itemIds": ["0" * 12]}).status_code
+            == 401
+        )
+        register(client, "index-owner")
+        assert (
+            client.post(
+                status_path, headers=headers, json={"itemIds": ["private-path"]}
+            ).status_code
+            == 422
+        )
+        uploaded = client.post(
+            "/api/library/files",
+            headers=headers,
+            files={"files": ("index.html", b"<p>Index fixture</p>", "text/html")},
+            data={"document_type": "contract"},
+        )
+        assert uploaded.status_code == 201
+        item_id = uploaded.json()["items"][0]["id"]
+        query = {"itemIds": [item_id, "0" * 12]}
+        deadline = time.monotonic() + 8
+        while True:
+            read = client.post(status_path, headers=headers, json=query)
+            assert read.status_code == 200
+            if read.json() == {"statuses": {item_id: "failed"}}:
+                break
+            assert time.monotonic() < deadline, read.json()
+            time.sleep(0.05)
+
+        owner_cookies = dict(client.cookies)
+        client.cookies.clear()
+        register(client, "index-reader")
+        assert client.post(status_path, headers=headers, json=query).json() == read.json()
+        retry_path = f"/api/library/items/{item_id}/index-retry"
+        assert client.post(retry_path, headers=headers).status_code == 403
+        client.cookies.clear()
+        client.cookies.update(owner_cookies)
+        retry = client.post(retry_path, headers=headers)
+        assert retry.status_code == 202 and retry.json() == {"status": "queued"}
+
+
 def test_search_conversation_timing_is_correlated_and_metadata_only(environment, caplog):
     app, _settings, _database = environment
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:

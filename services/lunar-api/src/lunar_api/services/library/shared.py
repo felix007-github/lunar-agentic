@@ -417,6 +417,52 @@ class SharedLibraryView:
         item = library.list_item(local_id)
         return {**item, "ownerId": owner_id} if item is not None else None
 
+    def index_statuses(self, identifiers):
+        preindex = self.catalog.preindex
+        if preindex is None:
+            return {}
+        by_owner = defaultdict(list)
+        for identifier, (owner_id, local_id) in self.catalog.ids.resolve_many(identifiers).items():
+            by_owner[owner_id].append((identifier, local_id))
+
+        versions, keys, result = {}, {}, {}
+        for owner_id, entries in by_owner.items():
+            try:
+                library = (
+                    self.local
+                    if owner_id == self.owner_id
+                    else self.catalog._owner_library(owner_id)
+                )
+            except ServiceError as error:
+                if error.status != 404:
+                    raise
+                continue
+            for identifier, local_id in entries:
+                item = library.list_item(local_id, published_only=True)
+                if item is not None:
+                    key = owner_id, item["id"]
+                    keys[identifier] = key
+                    versions[key] = self.catalog.contract_index.preindex_revision(item)
+                elif library.list_item(local_id) is not None:
+                    result[identifier] = "unpublished"
+        statuses = preindex.statuses(versions)
+        result.update(
+            {identifier: statuses[key] for identifier, key in keys.items() if key in statuses}
+        )
+        return result
+
+    def retry_index(self, identifier):
+        owner_id, local_id, library = self._writable(identifier, require_content=False)
+        item = library.list_item(local_id, published_only=True)
+        if item is None:
+            raise _not_found()
+        preindex = self.catalog.preindex
+        if preindex is None:
+            raise ServiceError(503, "索引服务暂不可用。")
+        revision = self.catalog.contract_index.preindex_revision(item)
+        if not preindex.retry_failed(owner_id, item["id"], revision):
+            raise ServiceError(409, "资料索引状态已变化，请刷新后重试。")
+
     def detail(self, identifier):
         owner_id, local_id, library = self._route(identifier)
         detail = library.detail(local_id)

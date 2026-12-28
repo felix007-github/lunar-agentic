@@ -272,7 +272,7 @@ def test_real_rpc_reuses_embedding_adapter_and_qdrant_in_an_independent_collecti
                         if preindex:
                             assert await asyncio.wait_for(
                                 bound.call("search.library_preindex", upload_snapshot), 2
-                            ) == {"status": "queued", "documentCount": 1}
+                            ) == {"status": "building", "documentCount": 1}
                             assert not app.state.context.data_bank_retrieval.cache
                             assert app.state.context.data_bank_pageindex is None
                             assert "search" not in app.state.context.models

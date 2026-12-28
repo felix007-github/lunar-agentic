@@ -115,3 +115,30 @@ class ChatTurnStorageTests(unittest.TestCase):
         self.assertTrue(self.repository.execution(result["id"])["cancelled"])
         self.repository.finish_turn(cid, copy.deepcopy(result), failed=True)
         self.assertEqual(len(recorded_executions(self.repository)), 1)
+
+    def test_history_and_cached_turn_preserve_only_index_availability_fallbacks(self):
+        pending = {"mode": "lexical", "fallbackReason": "vector-index-pending"}
+        deferred = {"mode": "lexical", "fallbackReason": "vector-index-deferred"}
+        for retrieval, expected in (
+            ({**pending, "indexId": "private-index-id"}, pending),
+            (deferred, deferred),
+            ({**pending, "mode": "hybrid"}, None),
+            ({**pending, "fallbackReason": "vector-index-build-failed"}, None),
+            ({"mode": "lexical", "fallbackReason": "vector-search-timeout"}, None),
+            (
+                {
+                    "mode": "lexical",
+                    "fallbackReason": "pageindex_no_verified_answer",
+                    "vectorFallbackReason": "vector-index-pending",
+                },
+                pending,
+            ),
+        ):
+            with self.subTest(retrieval=retrieval):
+                cid, result = self.prepare()
+                result["retrieval"] = retrieval
+                self.repository.finish_turn(cid, result)
+                reloaded = Repository(self.repository.path)
+                cached, _ = reloaded.cached_turn(cid, "请回答我的问题。", result["id"])
+                assert cached == reloaded.for_request(result["id"])
+                assert cached["messages"][-1].get("retrieval") == expected

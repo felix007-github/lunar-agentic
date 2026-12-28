@@ -1,7 +1,7 @@
 import serve from "./http-client";
 import { API_BASE_URL } from "./api-config";
 import { authenticatedFetch, sessionRequestSignal } from "./authenticated-fetch.mjs";
-import type { LibraryDocumentType, LibraryImport, LibraryItem, LibraryItemContent, LibraryList, LibraryQuery, LibraryUpload } from "@/types/library";
+import type { LibraryDocumentType, LibraryImport, LibraryIndexStatuses, LibraryItem, LibraryItemContent, LibraryList, LibraryQuery, LibraryUpload } from "@/types/library";
 
 const itemPath = (id: string) => "/library/items/" + encodeURIComponent(id);
 const downloadUrl = (id: string) => API_BASE_URL + itemPath(id) + "/download";
@@ -10,6 +10,12 @@ export const libraryApi = {
   list: (params: LibraryQuery, signal?: AbortSignal) => serve.get<LibraryList>("/library", {
     baseURL: API_BASE_URL, params, paramsSerializer: { indexes: null }, signal,
   }),
+  indexStatuses: (itemIds: string[], signal?: AbortSignal) => serve.post<{ statuses: LibraryIndexStatuses }>(
+    "/library/index-status", { itemIds }, { baseURL: API_BASE_URL, signal },
+  ),
+  retryIndex: (id: string, signal?: AbortSignal) => serve.post<{ status: "queued" }>(
+    itemPath(id) + "/index-retry", {}, { baseURL: API_BASE_URL, signal },
+  ),
   item: (id: string, signal?: AbortSignal) => serve.get<LibraryItemContent>(itemPath(id), { baseURL: API_BASE_URL, signal }),
   saveHtml: (id: string, html: string, expectedVersion: string, signal?: AbortSignal, leaseId?: string) => serve.put<LibraryItemContent>(
     itemPath(id) + "/html", { html, expected_version: expectedVersion, lease_id: leaseId }, { baseURL: API_BASE_URL, signal },

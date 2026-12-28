@@ -1,7 +1,7 @@
-import { Avatar, Tag, Tooltip, type TableProps } from "antd";
+import { Avatar, Button, Tag, Tooltip, type TableProps } from "antd";
 import { UserOutlined } from "@ant-design/icons";
 import type { DocumentListRow } from "@/types/documents";
-import type { LibraryDocumentTypeFilter, LibraryIntakeSourceFilter } from "@/types/library";
+import type { LibraryDocumentTypeFilter, LibraryIndexStatus, LibraryIndexStatuses, LibraryIntakeSourceFilter } from "@/types/library";
 import { LibraryItemActions } from "@/components/library/LibraryItemActions";
 import { LibraryCheckboxFilter, LibraryTextFilter } from "@/components/library/LibraryColumnFilters";
 import { formatTime } from "@/utils/date-time";
@@ -9,6 +9,15 @@ import { libraryDocumentTypeNames, libraryDocumentTypeOptions } from "@/models/l
 import { fileTypeName, intakeSourceName, intakeSourceOptions } from "./document-column-definitions";
 
 const documentTypeOptions = [...libraryDocumentTypeOptions, { value: "uncategorized", label: "未分类" }] as const;
+const indexStatusLabels: Record<LibraryIndexStatus, { label: string; color?: string; title?: string }> = {
+  queued: { label: "排队中", color: "gold" },
+  building: { label: "构建中", color: "processing" },
+  ready: { label: "已就绪", color: "success" },
+  failed: { label: "失败", color: "error" },
+  "no-text": { label: "未提取到正文" },
+  disabled: { label: "向量索引未启用" },
+  unpublished: { label: "未同步", title: "同步资料后可构建索引" },
+};
 
 export const tableColumns = (params: {
   idFilter: string;
@@ -17,6 +26,9 @@ export const tableColumns = (params: {
   uploaderNames: readonly string[];
   documentTypeFilter?: readonly LibraryDocumentTypeFilter[];
   intakeSourceFilter?: readonly LibraryIntakeSourceFilter[];
+  indexStatuses?: LibraryIndexStatuses;
+  indexRetrying: (id: string) => boolean;
+  onRetryIndex: (record: DocumentListRow) => void;
   onIdFilter: (value: string) => void;
   onTitleFilter: (value: string) => void;
   onUploaderFilter: (value?: readonly string[]) => void;
@@ -66,6 +78,21 @@ export const tableColumns = (params: {
       value={params.intakeSourceFilter} onChange={params.onIntakeSourceFilter} />,
     dataIndex: "intakeSource", width: 112,
     render: (source: DocumentListRow["intakeSource"]) => <Tag>{intakeSourceName(source)}</Tag>,
+  },
+  {
+    title: "索引状态", key: "indexStatus", width: 140,
+    render: (_value, record) => {
+      const status = params.indexStatuses?.[record.id];
+      const presentation = status ? indexStatusLabels[status] : undefined;
+      return presentation ? <div className="library-index-status">
+        <Tag color={presentation.color} title={presentation.title}>{presentation.label}</Tag>
+        {status === "failed" && record.canRename && <Button type="link" size="small"
+          loading={params.indexRetrying(record.id)} aria-label={`重试索引 ${record.title || record.filename}`}
+          onClick={() => params.onRetryIndex(record)}>重试</Button>}
+      </div> : <span className="library-index-status-placeholder">
+        {params.indexStatuses ? "暂无法查询" : "查询中"}
+      </span>;
+    },
   },
   {
     title: "Last Modified", dataIndex: "updatedAt", width: 130,

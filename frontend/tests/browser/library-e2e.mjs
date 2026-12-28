@@ -107,6 +107,10 @@ const filterFillers = [
     material('file:fixture-filter-filler-' + index, 'file', 'background-' + index + '.html', 'text/html', { documentType: 'report' })),
 ];
 let materials = [...baseMaterials, ...filterFillers, reportMatch, uncategorizedMatch, contractMatch, syncedReportMatch];
+const indexStatuses = new Map([
+  [html.id, 'failed'], [pdf.id, 'no-text'], [originalReviewed.review.id, 'building'],
+  [originalPdf.id, 'queued'], [otherReference.id, 'disabled'], [background.id, 'unpublished'],
+]);
 const text = 'Reference source text. <script>This must remain literal text.</script>';
 const sourceHtml = '<!doctype html><html><body><h1>Read-only library content</h1><p>Safe <em>formatted</em> material.</p><img src="https://data-bank-trap.invalid/image" onerror="window.__libraryInjected=true"><script>window.__libraryInjected=true</script></body></html>';
 const uploadedHtml = '<p>Uploaded independent HTML</p>';
@@ -194,6 +198,12 @@ try {
       if ((method === 'GET' && path === '/api/auth/me') || (method === 'POST' && path === '/api/auth/session/renew')) {
         return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, documentPermission: actorPermission, active: true, createdAt } });
       }
+      if (method === 'POST' && path === '/api/library/index-status') {
+        const { itemIds } = JSON.parse(request.postData());
+        assert.ok(itemIds.length > 0 && itemIds.length <= 100);
+        return json({ statuses: Object.fromEntries(itemIds.filter(id => materials.some(item => item.id === id))
+          .map(id => [id, indexStatuses.get(id) ?? 'ready'])) });
+      }
       if (method !== 'GET') writes.push(method + ' ' + path);
       if (path === '/api/auth/status') return json({ setupRequired: false, registrationEnabled: true });
       const standaloneDocument = standaloneDocuments.find(document => [
@@ -280,11 +290,18 @@ try {
       if (path.startsWith('/api/library/items/')) {
         const download = path.endsWith('/download');
         const savingHtml = path.endsWith('/html') && method === 'PUT';
-        const requestedId = path.slice('/api/library/items/'.length).replace(/\/(download|html)$/, '');
+        const retryingIndex = path.endsWith('/index-retry') && method === 'POST';
+        const requestedId = path.slice('/api/library/items/'.length).replace(/\/(download|html|index-retry)$/, '');
         const id = [originalReviewed, memberReviewed].find(fixture => fixture.html.id === requestedId)?.review.id ?? requestedId;
         const document = standaloneDocuments.find(value => value.itemId === id);
         const item = materials.find(value => value.id === id);
         if (!item) return json({ error: 'Unknown fixture material' }, 404);
+        if (retryingIndex) {
+          if (!forActor(item).canRename) return json({ message: 'Fixture retry denied' }, 403);
+          if (indexStatuses.get(id) !== 'failed') return json({ message: 'Index already changed' }, 409);
+          indexStatuses.set(id, 'queued');
+          return json({ status: 'queued' }, 202);
+        }
         if (savingHtml) {
           if (!item.htmlDocumentId || !forActor(item).canEdit) return json({ message: 'Fixture edit denied' }, 403);
           const { html, expected_version } = JSON.parse(request.postData());
@@ -382,6 +399,16 @@ try {
     await handle.dispose();
   }
   const waitRow = id => page.waitForSelector(row(id));
+  const waitIndexStatus = (id, label) => page.waitForFunction((selector, expected) =>
+    document.querySelector(selector)?.textContent.trim() === expected,
+  { timeout: 10000 }, row(id) + ' .library-index-status .ant-tag', label);
+  await waitIndexStatus(html.id, '失败');
+  await waitIndexStatus(pdf.id, '未提取到正文');
+  await waitIndexStatus(originalReviewed.review.id, '构建中');
+  await waitIndexStatus(originalPdf.id, '排队中');
+  await waitIndexStatus(otherReference.id, '向量索引未启用');
+  await waitIndexStatus(background.id, '未同步');
+  assert.equal(await page.$(row(pdf.id) + ' .library-index-status button'), null);
   const actionMenu = '.library-row-dropdown:not(.ant-dropdown-hidden) [role="menu"]';
   async function chooseRowAction(id, label) {
     await press(row(id), '更多操作');
@@ -850,6 +877,16 @@ try {
   await waitForVisibleRows(...baseMaterials.map(item => item.id));
   assert.deepEqual(writes, [], 'Applying and clearing column filters must be read-only');
 
+  const listingBeforeIndexRetry = listingCount();
+  await press(row(html.id) + ' .library-index-status', '重试索引 standalone.html', 'button');
+  await waitIndexStatus(html.id, '排队中');
+  indexStatuses.set(html.id, 'building');
+  await waitIndexStatus(html.id, '构建中');
+  indexStatuses.set(html.id, 'ready');
+  await waitIndexStatus(html.id, '已就绪');
+  assert.equal(writes.filter(value => value === `POST /api/library/items/${html.id}/index-retry`).length, 1);
+  assert.equal(listingCount(), listingBeforeIndexRetry, 'Index retry and poll must not reload the full listing');
+
   await press(row(html.id), '更多操作');
   await page.waitForSelector(actionMenu, { visible: true });
   const rowActionTrigger = row(html.id) + ' wt-button[aria-label="更多操作"]';
@@ -1201,11 +1238,15 @@ try {
   await enterRenameTitle('Identity change waiting');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.library-rename-modal wt-button[aria-busy="true"]'));
+  indexStatuses.set(html.id, 'failed');
   await changeIdentity(memberActorId, 'member', 'read');
   await page.waitForSelector('.library-rename-modal', { hidden: true });
   releaseLateRename();
   assert.equal(materials.find(item => item.id === reference.id).title, reference.title, 'Changing identity must cancel the pending rename');
   await waitForVisibleRows(...materials.map(item => item.id));
+  await waitIndexStatus(html.id, '失败');
+  assert.equal(await page.$(row(html.id) + ' .library-index-status button'), null,
+    'A reader can see the failed shared index without being able to retry it');
   assert.equal(await moreActionDisabled(memberReviewed.review.id), 'false', 'The new identity must manage its own HTML');
   for (const item of [reference, pdf, html, originalReviewed.review, originalPdf]) {
     assert.ok(await page.$(row(item.id)), 'Changing accounts must retain shared material visibility');

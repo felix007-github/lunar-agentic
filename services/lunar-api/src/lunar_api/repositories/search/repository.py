@@ -17,6 +17,17 @@ CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,created_at TEXT NOT
 CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL);
 """
 
+
+def _index_fallback_metadata(result):
+    retrieval = result.get("retrieval")
+    if not isinstance(retrieval, dict) or retrieval.get("mode") != "lexical":
+        return {}
+    reason = retrieval.get("vectorFallbackReason", retrieval.get("fallbackReason"))
+    if reason in ("vector-index-pending", "vector-index-deferred"):
+        return {"retrieval": {"mode": "lexical", "fallbackReason": reason}}
+    return {}
+
+
 def _migrate_execution_history(db: DBConnection) -> None:
     """Preserve old request links for replies saved before conversations existed."""
     last_id = None
@@ -65,6 +76,7 @@ def _migrate_execution_history(db: DBConnection) -> None:
                         "summary": execution["summary"],
                         "sources": execution["sources"],
                         "kind": execution.get("kind", "search"),
+                        **_index_fallback_metadata(execution),
                     },
                 ],
             }
@@ -265,6 +277,8 @@ class Repository:
             if answer is None:
                 raise ServiceError(409, '此请求没有对应的助手消息。')
             answer.update(content=result['text'],status=status,summary=result['summary'],sources=result['sources'],kind=result.get('kind','reply'))
+            if not failed:
+                answer.update(_index_fallback_metadata(result))
             for key in ('materialContext','materialClarification','attachmentContext','attachmentClarification'):
                 if result.get(key):
                     answer[key]=result[key]

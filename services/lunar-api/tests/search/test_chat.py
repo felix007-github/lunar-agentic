@@ -110,6 +110,11 @@ class ChatTests(AssistantChatTestCase):
             "summary": {"conclusion": "已保存的检索总结。", "points": [], "limitations": ""},
             "sources": [{"id": "historical-source", "title": "已归档资料"}],
             "skillId": "legal-skill-v1",
+            "retrieval": {
+                "mode": "lexical",
+                "fallbackReason": "vector-index-deferred",
+                "indexId": "historical-index",
+            },
         }
         first_created = "2026-11-21T00:00:00.000Z"
         first_chat_id = "history:" + first["id"]
@@ -187,6 +192,9 @@ class ChatTests(AssistantChatTestCase):
         self.assertEqual(messages[1]["content"], first["text"])
         self.assertEqual(messages[1]["summary"], first["summary"])
         self.assertEqual(messages[1]["sources"], first["sources"])
+        self.assertEqual(
+            messages[1]["retrieval"], {"mode": "lexical", "fallbackReason": "vector-index-deferred"}
+        )
         self.assertEqual(linked.status_code, 200, linked.text)
         self.assertEqual(linked.json(), current["conversation"])
         self.assertEqual(len(self.provider.calls), 1)

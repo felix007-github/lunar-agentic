@@ -71,6 +71,18 @@
   .library-action-menu-trigger,
   .library-action-tooltip { display: inline-flex; }
 
+  .library-index-status {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+
+    .ant-tag { margin-inline-end: 0; }
+    .ant-btn { padding-inline: 4px; }
+  }
+
+  .library-index-status-placeholder { color: var(--library-muted); }
+
   wt-button.library-icon-action.plain {
     --wt-button-height-sm: 32px;
     width: 32px;
