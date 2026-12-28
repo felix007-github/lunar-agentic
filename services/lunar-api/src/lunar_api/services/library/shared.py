@@ -70,11 +70,19 @@ class SharedLibraryCatalog:
         return self.contract_index.search_related(term)
 
     def retrieval_snapshot(
-        self, question: str = "", *, search_terms=(), require_explicit_contract=False
+        self,
+        question: str = "",
+        *,
+        search_terms=(),
+        require_explicit_contract=False,
+        item_id=None,
     ) -> dict:
         self._require_open()
         return self.contract_index.snapshot(
-            question, search_terms=search_terms, require_explicit_contract=require_explicit_contract
+            question,
+            search_terms=search_terms,
+            require_explicit_contract=require_explicit_contract,
+            item_id=item_id,
         )
 
     def validate_retrieval_snapshot(self, documents) -> None:
@@ -462,6 +470,11 @@ class SharedLibraryView:
         revision = self.catalog.contract_index.preindex_revision(item)
         if not preindex.retry_failed(owner_id, item["id"], revision):
             raise ServiceError(409, "资料索引状态已变化，请刷新后重试。")
+
+    def require_published_item(self, identifier):
+        _, local_id, library = self._route(identifier)
+        if library.list_item(local_id, published_only=True) is None:
+            raise ServiceError(404, "选中的资料已不存在或尚未同步至 Data Bank。")
 
     def detail(self, identifier):
         owner_id, local_id, library = self._route(identifier)

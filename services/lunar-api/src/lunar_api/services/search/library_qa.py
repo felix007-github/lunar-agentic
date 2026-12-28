@@ -201,6 +201,21 @@ async def answer_library_question(
     options = {"search_terms": search_terms} if search_terms else {}
     authorized = await run_blocking(snapshot, question, **options)
     documents = authorized["documents"]
+    if authorized.get("selection") == "scope" and not documents:
+        return {
+            "summary": {
+                "conclusion": "选中的资料没有可读取的正文，无法依据它回答。",
+                "points": [],
+                "limitations": "可查看原件，或选择一份包含可读取正文的资料。",
+            },
+            "sources": [],
+            "evaluation": {
+                "passed": True,
+                "checks": [{"id": "evidence-required", "passed": True}],
+                "abstained": True,
+                "semanticFaithfulness": None,
+            },
+        }
     body_only = bool(_ORIGINAL_TEXT.search(question))
     # Keep the full authorized blocks for citation occurrence and adjacent text.
     # Retrieval receives only the eligible text within the same candidate set.

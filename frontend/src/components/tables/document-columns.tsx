@@ -34,6 +34,7 @@ export const tableColumns = (params: {
   onUploaderFilter: (value?: readonly string[]) => void;
   onDocumentTypeFilter: (value?: readonly LibraryDocumentTypeFilter[]) => void;
   onIntakeSourceFilter: (value?: readonly LibraryIntakeSourceFilter[]) => void;
+  onAsk: (record: DocumentListRow) => void;
   onDownload: (record: DocumentListRow) => void;
   onOpen: (record: DocumentListRow) => void;
   onRename: (record: DocumentListRow) => void;
@@ -80,7 +81,7 @@ export const tableColumns = (params: {
     render: (source: DocumentListRow["intakeSource"]) => <Tag>{intakeSourceName(source)}</Tag>,
   },
   {
-    title: "索引状态", key: "indexStatus", width: 140,
+    title: "Index Status", key: "indexStatus", width: 140,
     render: (_value, record) => {
       const status = params.indexStatuses?.[record.id];
       const presentation = status ? indexStatusLabels[status] : undefined;
@@ -123,7 +124,7 @@ export const tableColumns = (params: {
   {
     title: "Action", key: "action", fixed: "right", width: 130, align: "center",
     render: (_value, record) => <LibraryItemActions item={record}
-      onOpen={() => params.onOpen(record)} onDownload={() => params.onDownload(record)} onRename={() => params.onRename(record)}
+      onOpen={() => params.onOpen(record)} onAsk={() => params.onAsk(record)} onDownload={() => params.onDownload(record)} onRename={() => params.onRename(record)}
       onDelete={() => params.onDelete(record)} />,
   },
 ];

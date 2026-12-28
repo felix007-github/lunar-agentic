@@ -49,22 +49,27 @@ class ChatAgent:
 
     async def execute(
         self, chat_id, message, request_id, emit=None, *,
-        attachment_id=None, clarification_request_id=None,
+        attachment_id=None, clarification_request_id=None, library_item_id=None,
     ):
         try:
             return await self._execute(
                 chat_id, message, request_id, emit,
                 attachment_id=attachment_id, clarification_request_id=clarification_request_id,
+                library_item_id=library_item_id,
             )
         except asyncio.CancelledError:
             with CancelScope(shield=True):
                 await run_blocking(self.repository.fail_cancelled_turn, chat_id, request_id)
             raise
 
-    async def _execute(self, chat_id, message, request_id, emit, *, attachment_id, clarification_request_id):
+    async def _execute(
+        self, chat_id, message, request_id, emit, *,
+        attachment_id, clarification_request_id, library_item_id,
+    ):
         chat, cached = await run_blocking(
             self.repository.begin_turn, chat_id, message, request_id,
             attachment_id=attachment_id, clarification_request_id=clarification_request_id,
+            library_item_id=library_item_id,
         )
         if cached:
             return {"conversation": chat, "result": cached, "cached": True}
@@ -75,7 +80,7 @@ class ChatAgent:
                                 include_library=self.material_reader is not None)
         material_candidates=relevant_materials(saved_chat,materials)
         focused=previous_material(saved_chat,materials)
-        choice=resume_material_question(saved_chat,materials,message)
+        choice=resume_material_question(saved_chat,materials,message) if library_item_id is None else None
         question=choice['question'] if choice else message
         memory=conversation_memory(chat,question,history)
         previous_attachment=None
@@ -154,11 +159,13 @@ class ChatAgent:
             if not self.provider.public().get('configured'):
                 raise ServiceError(503, '助手尚未配置模型。')
             await notify('start', {'conversationId':chat_id,'requestId':request_id})
-            if not choice:
+            if library_item_id is None and not choice:
                 remote=getattr(self.provider, 'capability', None)
                 messages=(await remote('search.plan_messages', {'message':message,'history':history,'context':planner_context})
                           if remote is not None else plan_messages(message,history,planner_context))
-            if choice:
+            if library_item_id is not None:
+                plan={'mode':'library_qa'}
+            elif choice:
                 plan={'mode':'document'}
                 legacy_choice=legacy_attachment_clarification(choice['clarification']) is not None
                 trace.append({
@@ -226,10 +233,11 @@ class ChatAgent:
             elif plan['mode']=='library_qa' or scoped_contract:
                 if self.library_snapshot is None or self.library_validate is None:
                     raise ServiceError(503,'资料库全文问答尚未配置。')
-                snapshot = (
-                    partial(self.library_snapshot, require_explicit_contract=True)
-                    if scoped_contract else self.library_snapshot
-                )
+                snapshot = self.library_snapshot
+                if library_item_id is not None:
+                    snapshot = partial(snapshot, item_id=library_item_id)
+                elif scoped_contract:
+                    snapshot = partial(snapshot, require_explicit_contract=True)
                 await notify('stage',{'text':'正在检索 Data Bank 原文并核对引用…'})
                 started=monotonic()
                 async def complete_library(inputs):
@@ -245,7 +253,7 @@ class ChatAgent:
                 trace.append({
                     'id':'library-qa','kind':'library_qa','name':'检索资料库并依据原文回答',
                     'status':'success','durationMs':round((monotonic()-started)*1000,2),
-                    'input':{'question':question},
+                    'input':{'question':question, **({'libraryItemId':library_item_id} if library_item_id else {})},
                     'output':{'itemIds':list(dict.fromkeys(source['itemId'] for source in result['sources'])),
                               'retrieval':result.get('retrieval',{})},
                 })

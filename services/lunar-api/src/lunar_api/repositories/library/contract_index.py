@@ -775,8 +775,32 @@ class ContractIndex:
         self.validate_snapshot([document])
         return self._scope(), document
 
+    def _scoped_snapshot(self, item_id, question):
+        key = self.catalog.resolve_identity(item_id)
+        selected = self.preindex_snapshot(*key) if key is not None else None
+        if selected is None:
+            raise ServiceError(404, "选中的资料已不存在或未入库。")
+        library_scope, document = selected
+        evidence_terms = _literal_evidence_terms(
+            unicodedata.normalize("NFKC", question[:640]).casefold()
+        )
+        documents = [document] if document["blocks"] else []
+        return {
+            "scope": self._candidate_scope(library_scope, documents),
+            "library_scope": library_scope,
+            "documents": documents,
+            "selection": "scope",
+            "lexical_evidence_terms": list(evidence_terms),
+        }
+
+    @staticmethod
+    def _candidate_scope(library_scope, documents):
+        # Different shortlists use separate bounded AI cache slots.
+        candidate_ids = sorted(document["itemId"] for document in documents)
+        return hashlib.sha256(json.dumps([library_scope, candidate_ids]).encode()).hexdigest()
+
     def snapshot(
-        self, question: str = "", *, search_terms=(), require_explicit_contract=False
+        self, question: str = "", *, search_terms=(), require_explicit_contract=False, item_id=None
     ) -> dict:
         """Read authorized text for exact selections or ranked query candidates.
 
@@ -784,6 +808,8 @@ class ContractIndex:
         attachments and editor history are never candidates for this snapshot.
         Existing content rows are reused; only changed content is parsed again.
         """
+        if item_id is not None:
+            return self._scoped_snapshot(item_id, question)
         with self._transaction() as db:
             all_sources = self._sources()
             sources = (
@@ -851,13 +877,9 @@ class ContractIndex:
             else:
                 unreadable.append({**metadata, "fileType": current["fileType"]})
         library_scope = self._scope()
-        scope = library_scope
-        if keys is not None:
-            # Keep different shortlists in separate bounded AI cache slots.
-            # Repeated questions over the same set reuse the corpus; revision
-            # changes are still part of the AI's snapshot identity.
-            candidate_ids = sorted(document["itemId"] for document in documents)
-            scope = hashlib.sha256(json.dumps([scope, candidate_ids]).encode()).hexdigest()
+        scope = (
+            self._candidate_scope(library_scope, documents) if keys is not None else library_scope
+        )
         # Explicit document selection still carries literal terms into passage ranking.
         evidence_terms = english[3] if english else ()
         if selection is not None:

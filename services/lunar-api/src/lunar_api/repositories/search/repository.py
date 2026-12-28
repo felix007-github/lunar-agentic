@@ -193,7 +193,7 @@ class Repository:
             db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat['id']))
             return chat
 
-    def cached_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
+    def cached_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None,library_item_id=None):
         """Read an existing idempotent result without starting a new turn."""
         with closing(self.connect()) as db:
             chat=self._conversation(db,chat_id)
@@ -201,7 +201,8 @@ class Repository:
             if old:
                 user=next((m for m in chat['messages'] if m.get('id')=='user:'+request_id),None)
                 if (old[0]!=chat_id or not user or user['content']!=message or user.get('attachmentId')!=attachment_id
-                        or user.get('clarificationRequestId')!=clarification_request_id):
+                        or user.get('clarificationRequestId')!=clarification_request_id
+                        or user.get('libraryItemId')!=library_item_id):
                     raise ServiceError(409,'请求编号已用于其他消息。')
                 if old[1]=='complete':return chat,json.loads(db.execute('SELECT data FROM executions WHERE id=?',(request_id,)).fetchone()[0])
                 raise ServiceError(409,'这条消息正在处理或已失败，请查看会话后再发送新消息。')
@@ -224,14 +225,15 @@ class Repository:
             db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
         search_event('request.finished', request_id, chat_id, status='cancelled', errorCode='request-cancelled')
 
-    def begin_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None):
+    def begin_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None,library_item_id=None):
         with closing(self.connect()) as db,db:
             db.begin_write();chat=self._conversation(db,chat_id)
             old=db.execute('SELECT conversation_id,status FROM chat_turns WHERE id=?',(request_id,)).fetchone()
             if old:
                 user=next((m for m in chat['messages'] if m.get('id')=='user:'+request_id),None)
                 if (old[0]!=chat_id or not user or user['content']!=message or user.get('attachmentId')!=attachment_id
-                        or user.get('clarificationRequestId')!=clarification_request_id):
+                        or user.get('clarificationRequestId')!=clarification_request_id
+                        or user.get('libraryItemId')!=library_item_id):
                     raise ServiceError(409,'请求编号已用于其他消息。')
                 if old[1]=='complete':return chat,json.loads(db.execute('SELECT data FROM executions WHERE id=?',(request_id,)).fetchone()[0])
                 raise ServiceError(409,'这条消息正在处理或已失败，请查看会话后再发送新消息。')
@@ -246,6 +248,8 @@ class Repository:
                 user['attachmentId']=attachment_id
             if clarification_request_id:
                 user['clarificationRequestId']=clarification_request_id
+            if library_item_id:
+                user['libraryItemId']=library_item_id
             chat['messages'].extend([user,
                                      {'id':'assistant:'+request_id,'role':'assistant','content':'','status':'pending','createdAt':now(),'requestId':request_id}])
             if chat['title']=='新的对话' and not chat.get('titleEdited'):chat['title']=message[:32]

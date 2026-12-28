@@ -1,5 +1,7 @@
 """Assistant HTTP contracts; resources and adapters come from application state."""
 
+import re
+
 from fastapi import APIRouter, Request
 
 from lunar_api.api.search.stream import chat_response
@@ -82,9 +84,22 @@ async def chat(request: Request):
         if "clarificationRequestId" in value
         else None
     )
+    library_item_id = (
+        required_text(value["libraryItemId"], "资料编号", 12) if "libraryItemId" in value else None
+    )
+    if library_item_id is not None:
+        if re.fullmatch(r"[0-9a-f]{12}", library_item_id) is None:
+            raise ServiceError(400, "资料编号格式无效。")
+        if attachment_id is not None or clarification_id is not None:
+            raise ServiceError(400, "指定 Data Bank 资料时，请先移除附件或资料选择。")
     if clarification_id and attachment_context.attachment_ordinal(message) is None:
         raise ServiceError(400, "文件选项需要提供有效的序号。")
-    context = {"attachment_id": attachment_id, "clarification_request_id": clarification_id}
+    context = {
+        "attachment_id": attachment_id,
+        "clarification_request_id": clarification_id,
+        "library_item_id": library_item_id,
+    }
+    catalog = getattr(request.app.state, "shared_library", None)
     async with resources.locks.hold(chat_id) as lease:
         cached = await run_blocking(
             resources.repository.cached_turn,
@@ -93,6 +108,11 @@ async def chat(request: Request):
             request_id,
             **context,
         )
+        if library_item_id is not None:
+            if catalog is None:
+                raise ServiceError(503, "资料库全文问答尚未配置。")
+            library = catalog.for_user(request.state.user, request.app.state.library)
+            await run_blocking(library.require_published_item, library_item_id)
         if cached:
             worker = resources.chat_worker()
         else:
@@ -110,13 +130,13 @@ async def chat(request: Request):
                 )
                 if all(file["id"] != attachment_id for file in files):
                     raise ServiceError(404, "当前会话中找不到该附件。")
-            catalog = getattr(request.app.state, "shared_library", None)
             if catalog is None:
                 worker = resources.chat_worker()
             else:
                 settings = request.app.state.settings
                 company = settings.data_bank_company_name
-                library = catalog.for_user(request.state.user, request.app.state.library)
+                if library_item_id is None:
+                    library = catalog.for_user(request.state.user, request.app.state.library)
                 worker = resources.chat_worker(
                     contract_lookup=catalog.search_contracts if company else None,
                     contract_company=company,

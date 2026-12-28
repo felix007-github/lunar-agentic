@@ -5,6 +5,7 @@ import json
 import re
 import time
 from contextlib import asynccontextmanager, closing
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -142,6 +143,124 @@ def test_library_index_status_and_retry_use_current_session_and_permissions(envi
         client.cookies.update(owner_cookies)
         retry = client.post(retry_path, headers=headers)
         assert retry.status_code == 202 and retry.json() == {"status": "queued"}
+
+
+def test_assistant_scopes_search_to_one_shared_item(environment, monkeypatch):
+    app, _settings, _database = environment
+    quote = "项目验收以正式签收单为准，必须由交付团队保存副本。"
+    observed = []
+
+    async def complete(_provider, messages):
+        payload = json.loads(messages[-1]["content"])
+        observed.append(payload)
+        if "evidence" not in payload:
+            return json.dumps({"mode": "reply", "content": "已恢复普通对话。"})
+        hit = next(hit for hit in payload["evidence"] if hit["text"] == quote)
+        return json.dumps(
+            {
+                "answer": "项目验收以正式签收单为准。",
+                "citations": [{"chunkId": hit["chunkId"], "quote": quote}],
+            }
+        )
+
+    monkeypatch.setattr(OfflineSearchProvider, "public", lambda _self: {"configured": True})
+    monkeypatch.setattr(OfflineSearchProvider, "complete", complete, raising=False)
+    headers = {"Origin": ORIGIN}
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        register(client)
+
+        def upload(name, text, mime="text/html"):
+            response = client.post(
+                "/api/library/files",
+                headers=headers,
+                files={"files": (name, text.encode(), mime)},
+                data={"document_type": "report"},
+            )
+            assert response.status_code == 201, response.text
+            return response.json()["items"][0]["id"]
+
+        selected = upload("交付说明.html", f"<p>{quote}</p>")
+        other = upload("交付说明.html", "<p>另一份交付说明规定以项目群消息为准。</p>")
+        pdf = upload("扫描件.pdf", "%PDF-1.4 fixture", "application/pdf")
+        assert selected != other
+        owner_cookies = dict(client.cookies)
+        client.cookies.clear()
+        register(client, "scope-reader")
+        reader_cookies = dict(client.cookies)
+        cid = client.post("/api/legal/conversations", headers=headers, json={}).json()["id"]
+        payload = {
+            "conversationId": cid,
+            "requestId": uuid4().hex,
+            "message": f"翻查资料 ID {other}，项目验收以什么为准？",
+            "libraryItemId": selected,
+        }
+        chat = "/api/legal/chat"
+        response = client.post(chat, headers=headers, json=payload)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["conversation"]["messages"][0]["libraryItemId"] == selected
+        assert result["result"]["sources"][0]["itemId"] == selected
+        assert result["result"]["sources"][0]["text"] == quote
+        assert len(observed) == 1
+        assert {hit["itemId"] for hit in observed[0]["evidence"]} == {selected}
+
+        assert client.post(chat, headers=headers, json=payload).json()["cached"] is True
+        assert (
+            client.post(chat, headers=headers, json={**payload, "libraryItemId": other}).status_code
+            == 409
+        )
+        unscoped = {key: value for key, value in payload.items() if key != "libraryItemId"}
+        assert client.post(chat, headers=headers, json=unscoped).status_code == 409
+        assert (
+            client.post(
+                chat, headers=headers, json={**payload, "attachmentId": "private"}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                chat, headers=headers, json={**payload, "libraryItemId": [selected]}
+            ).status_code
+            == 400
+        )
+        assert len(observed) == 1
+
+        streamed = client.post(
+            chat,
+            headers={**headers, "Accept": "text/event-stream"},
+            json={**payload, "requestId": uuid4().hex},
+        )
+        assert streamed.status_code == 200, streamed.text
+        done = next(
+            event for event in streamed.text.split("\n\n") if event.startswith("event: done\n")
+        )
+        receipt = json.loads(done.split("\ndata: ", 1)[1])
+        assert receipt["assistantMessage"]["sources"][0]["itemId"] == selected
+        assert len(observed) == 2
+
+        unreadable = client.post(
+            chat, headers=headers, json={**payload, "requestId": uuid4().hex, "libraryItemId": pdf}
+        )
+        assert unreadable.status_code == 200, unreadable.text
+        assert unreadable.json()["result"]["sources"] == []
+        assert unreadable.json()["result"]["evaluation"]["abstained"] is True
+        assert "没有可读取的正文" in unreadable.json()["result"]["summary"]["conclusion"]
+        assert len(observed) == 2
+
+        ordinary = client.post(
+            chat, headers=headers, json={**unscoped, "requestId": uuid4().hex, "message": "你好"}
+        )
+        assert ordinary.status_code == 200, ordinary.text
+        assert "evidence" not in observed[-1]
+
+        client.cookies.clear()
+        client.cookies.update(owner_cookies)
+        removed = client.delete(f"/api/library/items/{selected}", headers=headers)
+        assert removed.status_code == 204, removed.text
+        client.cookies.clear()
+        client.cookies.update(reader_cookies)
+        assert client.post(chat, headers=headers, json=payload).status_code == 404
+        assert len(observed) == 3
 
 
 def test_search_conversation_timing_is_correlated_and_metadata_only(environment, caplog):

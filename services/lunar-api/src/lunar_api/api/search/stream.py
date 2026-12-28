@@ -94,6 +94,7 @@ async def chat_response(
     lease,
     attachment_id=None,
     clarification_request_id=None,
+    library_item_id=None,
     actor=None,
     reauthenticate=None,
 ):
@@ -114,6 +115,7 @@ async def chat_response(
                     emit=emit,
                     attachment_id=attachment_id,
                     clarification_request_id=clarification_request_id,
+                    library_item_id=library_item_id,
                 )
                 receipt = _completion_receipt(result, chat_id, request_id)
                 if "assistantMessage" in receipt and (

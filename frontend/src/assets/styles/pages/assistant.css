@@ -96,6 +96,9 @@
   #status { min-height: 18px; margin: 0 0 9px; color: var(--muted); font-size: 11px; line-height: 1.8; }
   #chat-form { padding: 15px 16px 13px; border: 1px solid #cdd8ce; border-radius: 16px; background: var(--search-surface); box-shadow: 0 5px 22px #293e3807; transition: border-color .18s ease, box-shadow .18s ease; }
   #chat-form:focus-within { border-color: #91aa98; box-shadow: 0 0 0 3px #31584f08, 0 5px 22px #293e3807; }
+  .composer-library-scope { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin-bottom: 10px; padding: 4px 6px 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--search-sage); color: var(--search-ink); font-size: 12px; }
+  .composer-library-scope > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer-library-scope > :is(wt-icon, wt-button) { flex: none; }
   #message { display: block; resize: vertical; width: 100%; min-height: 55px; max-height: 160px; padding: 0 2px; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--search-ink); font-size: 14px; line-height: 1.9; }
   #message::placeholder { color: #7b8a82; }
   #message:focus-visible { outline: 0; }

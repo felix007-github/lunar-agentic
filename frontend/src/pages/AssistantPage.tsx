@@ -13,6 +13,7 @@ import { MessageNavigator } from '../components/chat/MessageNavigator';
 import { messageNavigationEntries } from '../models/message-navigation';
 import { readConversationPreference, writeBookmarks, writeConversationPreference } from '../models/search-preferences';
 import { UiButton } from '../components/common/UiButton';
+import { useAssistantLibraryScope } from '../hooks/useAssistantLibraryScope';
 import { citationsApi } from '../services/citations-api';
 import { committedAssistantMessage, streamChat } from '../services/search-stream.mjs';
 import type { AssistantAiStatus, ChatState, Conversation, Message } from '../types/search';
@@ -71,7 +72,8 @@ export function AssistantPage() {
   const [initialParams] = useState(() => new URLSearchParams(search));
   const [state, setState] = useState<ChatState>();
   const [aiStatus, setAiStatus] = useState<AssistantAiStatus | 'checking'>('checking');
-  const canSend = aiStatus === 'ready';
+  const libraryScope = useAssistantLibraryScope(search);
+  const canSend = aiStatus === 'ready' && (!libraryScope || libraryScope.status === 'ready');
   const [conversation, setConversation] = useState<Conversation>();
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -117,21 +119,23 @@ export function AssistantPage() {
     return () => { cancelled = true; };
   }, [preview]);
 
-  const remember = useCallback((id: string | null) => {
+  const remember = useCallback((id: string | null, libraryItemId?: string) => {
     setCurrentId(id);
     writeConversationPreference(id);
-    const query = id ? `?${new URLSearchParams({ conversation: id })}` : '';
-    void navigate({ search: query }, { replace: true });
+    const params = new URLSearchParams();
+    if (id) params.set('conversation', id);
+    if (libraryItemId !== undefined) params.set('libraryItemId', libraryItemId);
+    void navigate({ search: params.size ? `?${params}` : '' }, { replace: true });
   }, [navigate]);
-  const showConversation = useCallback((chat: Conversation) => {
+  const showConversation = useCallback((chat: Conversation, libraryItemId?: string) => {
     follow.current = true;
-    setConversation(chat); remember(chat.id); setSidebar(false); setPreview(undefined);
+    setConversation(chat); remember(chat.id, libraryItemId); setSidebar(false); setPreview(undefined);
     previewTrigger.current = null;
   }, [remember]);
-  const select = useCallback(async (id: string) => {
+  const select = useCallback(async (id: string, libraryItemId?: string) => {
     const signal = lifetime.current?.signal;
     const chat = await searchApi.conversation(id, signal);
-    if (!signal?.aborted) showConversation(chat);
+    if (!signal?.aborted) showConversation(chat, libraryItemId);
   }, [showConversation]);
   const probeAiStatus = useCallback((signal: AbortSignal) => searchApi.aiStatus(signal).then(
     next => { if (!signal.aborted) setAiStatus(next.status); },
@@ -146,23 +150,29 @@ export function AssistantPage() {
         setState(next);
         const citationId = initialParams.get('citation');
         const requestId = initialParams.get('request');
+        const libraryItemId = initialParams.get('libraryItemId') ?? undefined;
         if (citationId) {
           const chat = await citationsApi.conversation(citationId, controller.signal);
           if (controller.signal.aborted) return;
-          showConversation(chat);
+          showConversation(chat, libraryItemId);
           setStatus('已载入文件所在的会话。');
           const updated = await searchApi.state(controller.signal);
           if (!controller.signal.aborted) setState(updated);
         } else if (requestId) {
           const chat = await searchApi.forRequest(requestId, controller.signal);
           if (controller.signal.aborted) return;
-          showConversation(chat); setStatus('已载入此请求所在的会话。');
+          showConversation(chat, libraryItemId); setStatus('已载入此请求所在的会话。');
         } else {
-          const id = initialParams.get('conversation') || readConversationPreference() || next.conversations[0]?.id;
+          const id = initialParams.get('conversation') || (libraryItemId === undefined
+            ? readConversationPreference() || next.conversations[0]?.id
+            : undefined);
           if (id && next.conversations.some(item => item.id === id)) {
-            await select(id);
+            await select(id, libraryItemId);
             if (!controller.signal.aborted) setStatus('继续这段对话，或新建一个问题。');
-          } else { remember(null); setStatus(''); }
+          } else {
+            if (libraryItemId === undefined) remember(null);
+            setStatus('');
+          }
         }
       } catch (error) {
         if (!controller.signal.aborted) setStatus(errorText(error));
@@ -242,6 +252,12 @@ export function AssistantPage() {
     previewTrigger.current = null;
     setStatus(''); textarea.current?.focus();
   }
+  function removeLibraryScope() {
+    const params = new URLSearchParams(search);
+    params.delete('libraryItemId');
+    void navigate({ search: params.size ? `?${params}` : '' }, { replace: true });
+    textarea.current?.focus();
+  }
   async function streamReply(chat: Conversation, requestId: string, payload: unknown, instruction: string) {
     const signal = lifetime.current?.signal;
     const pending: Message = { id: 'assistant:' + requestId, role: 'assistant', content: '', status: 'pending', requestId };
@@ -252,7 +268,7 @@ export function AssistantPage() {
       const answer = saved.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
       if (answer?.status !== 'complete') return false;
       const { kind, sources } = answer;
-      setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document') && !sources?.length)
+      setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document' || kind === 'library_qa') && !sources?.length)
         ? '可以继续补充条件或追问。' : '回答完成，可展开查看本轮引用资料。');
       return true;
     };
@@ -309,10 +325,11 @@ export function AssistantPage() {
     const submittedAt = import.meta.env.DEV ? browserTime() : 0;
     const clarificationRequestId = choice?.message.requestId;
     const clarification = choice?.message.materialClarification ?? choice?.message.attachmentClarification;
-    if (choice && (!clarificationRequestId || choice.message !== conversation?.messages.at(-1) ||
+    if (choice && (libraryScope || !clarificationRequestId || choice.message !== conversation?.messages.at(-1) ||
       !clarification?.options[choice.index])) return;
     const text = choice ? '第' + (choice.index + 1) + '份' : input.trim();
     if (busyRef.current || !text || !canSend) return;
+    const libraryItemId = libraryScope?.id;
     await action(async () => {
       const requestId = crypto.randomUUID();
       if (import.meta.env.DEV) {
@@ -333,7 +350,7 @@ export function AssistantPage() {
         if (startedAt !== undefined && timing?.requestId === requestId) {
           timing.creation = { startedAt, returnedAt: browserTime() };
         }
-        remember(chat.id);
+        remember(chat.id, libraryItemId);
       }
       if (lifetime.current?.signal.aborted || !chat) return;
       if (!choice) setInput('');
@@ -341,7 +358,8 @@ export function AssistantPage() {
         conversationId: chat.id,
         message: text,
         requestId,
-        ...(clarificationRequestId ? { clarificationRequestId } : preview?.open ? { attachmentId: preview.id } : {}),
+        ...(libraryItemId !== undefined ? { libraryItemId } :
+          clarificationRequestId ? { clarificationRequestId } : preview?.open ? { attachmentId: preview.id } : {}),
       }, text);
     });
   }
@@ -352,7 +370,7 @@ export function AssistantPage() {
     await action(async () => {
       const signal = lifetime.current?.signal;
       const chat = conversation || await searchApi.createConversation(signal);
-      remember(chat.id);
+      remember(chat.id, libraryScope?.id);
       setConversation(chat);
       setStatus('正在上传 HTML…');
       await citationsApi.upload(file, chat.id, signal);
@@ -428,7 +446,8 @@ export function AssistantPage() {
               message={message}
               actionsDisabled={busy || !canSend}
               onViewFile={viewFile}
-              onSelectMaterial={index === conversation.messages.length - 1 ? option => void send({ message, index: option }) : undefined}
+              onSelectMaterial={!libraryScope && index === conversation.messages.length - 1
+                ? option => void send({ message, index: option }) : undefined}
             />}</div>) :
           <section className="welcome">
             <div className="welcome-emblem" aria-hidden="true"><WtIcon name="article" size="23px" /></div>
@@ -455,8 +474,16 @@ export function AssistantPage() {
           </nav>
         </div>
         <form id="chat-form" onSubmit={event => { event.preventDefault(); void send(); }}>
+          {libraryScope && <div className="composer-library-scope" role="group" aria-label="资料范围">
+            <WtIcon name="article" size="15px" aria-hidden="true" />
+            <span role="status" title={libraryScope.status === 'ready' ? libraryScope.title : undefined}>
+              {libraryScope.status === 'ready' ? libraryScope.title :
+                libraryScope.status === 'loading' ? '正在读取资料…' : '所选资料不可用'}
+            </span>
+            <UiButton plain size="min" disabled={busy} aria-label="移除资料范围" onPress={removeLibraryScope}>移除</UiButton>
+          </div>}
           <label className="sr-only" htmlFor="message">输入你的问题</label>
-          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder="输入问题，或围绕已上传的 HTML 追问…" value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+          <textarea id="message" ref={textarea} rows={2} maxLength={6000} placeholder={libraryScope ? '围绕所选资料提问…' : '输入问题，或围绕已上传的 HTML 追问…'} value={input} disabled={busy} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <input ref={fileInput} type="file" accept=".html,.htm,text/html" aria-label="选择 HTML 文件" className="citation-file-input" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadHtml(file); }} />
           <div className="composer-bottom">
             <div className="composer-tools">

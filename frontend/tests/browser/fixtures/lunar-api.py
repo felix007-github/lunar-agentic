@@ -155,6 +155,17 @@ class SearchModel:
                     "mode": "reply",
                     "content": "你好，可以直接告诉我需要检索什么资料，也可以上传 HTML 原文继续追问。",
                 }
+        elif data.get("question", "").startswith("请核对本资料的验收证据"):
+            quote = "双方对软件交付是否达到验收标准有分歧。"
+            hits = data["evidence"]
+            hit = next(hit for hit in hits if quote in hit["text"])
+            if any(other["itemId"] != hit["itemId"] for other in hits):
+                raise AssertionError("The scoped query must not retrieve the same-name competitor")
+            result = {
+                "answer": quote,
+                "support": "direct",
+                "citations": [{"chunkId": hit["chunkId"], "quote": quote}],
+            }
         elif block := re.search(r"^\[(b\d+)\] .*验收.*$", data.get("document", ""), re.M):
             result = {"content": "双方对软件交付是否达到验收标准有分歧。", "blockIds": [block[1]]}
         else:

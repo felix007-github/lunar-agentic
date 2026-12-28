@@ -1,4 +1,5 @@
 import React from "react";
+import { useNavigate } from "react-router-dom";
 import Loading from "@/components/common/loading";
 import { InboxOutlined, SyncOutlined, UploadOutlined } from "@ant-design/icons";
 import { Alert, ConfigProvider, Form, Modal, Pagination, Select, Table, Upload } from "antd";
@@ -37,6 +38,7 @@ const libraryTheme: ThemeConfig = {
 
 export default function DocumentLibraryPage() {
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const mayEdit = canEditDocuments(user);
   const lifetime = React.useRef<AbortController | null>(null);
@@ -148,6 +150,7 @@ export default function DocumentLibraryPage() {
     onUploaderFilter: value => { setUploaderFilter(value); setPage(1); },
     onDocumentTypeFilter: value => { setDocumentTypeFilter(value); setPage(1); },
     onIntakeSourceFilter: value => { setIntakeSourceFilter(value); setPage(1); },
+    onAsk: record => { void navigate({ pathname: "/assistant", search: new URLSearchParams({ libraryItemId: record.id }).toString() }); },
     onDownload: record => { void downloadLibraryItem(record).catch(failure => notify.error(failure instanceof Error ? failure.message : "下载失败，请重试。")); },
     onOpen: openMaterial,
     onRename: record => { if (record.canRename === true) setRenameItem(record); },

@@ -70,6 +70,7 @@ try {
   await page.setViewport({ width: 1440, height: 1000 });
 
   const apiWrites = [];
+  const chatRequests = [];
   const completionReads = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -78,6 +79,9 @@ try {
     }
     // Opening the picker with the keyboard can renew the login session.
     if (path === '/api/auth/session/renew') return;
+    if (request.method() === 'POST' && path === '/api/legal/chat') {
+      chatRequests.push(JSON.parse(request.postData()));
+    }
     if (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
       apiWrites.push(`${request.method()} ${path}`);
     }
@@ -131,6 +135,7 @@ try {
   assert.equal(await page.$('.stream-status'), null);
   const greeting = await page.$eval('.assistant .message-content', node => node.textContent);
   assert.match(greeting, /你好，可以直接告诉我需要检索什么资料/);
+  assert.equal(Object.hasOwn(chatRequests.at(-1), 'libraryItemId'), false);
   assert.deepEqual(completionReads, [], 'The verified completion can render without rereading history');
   const timing = await page.$eval('#status', node => ({
     answerRequestMs: node.dataset.answerRequestMs,
@@ -193,6 +198,62 @@ try {
   assert.equal(saved.sources[0].itemId, item.id);
   assert.equal(saved.sources[0].text, excerpt);
 
+  const duplicate = new FormData();
+  duplicate.set('document_type', 'case');
+  duplicate.append('files', new Blob([
+    '<h1>软件实施案例</h1><p>验收证据：另一份资料中的软件验收标准。</p>',
+  ], { type: 'text/html' }), '软件实施案例.html');
+  const uploadedDuplicate = await backend.fetch('/api/library/files', { method: 'POST', body: duplicate });
+  assert.equal(uploadedDuplicate.status, 201);
+  const [otherItem] = (await uploadedDuplicate.json()).items;
+  assert.notEqual(otherItem.id, item.id);
+  assert.equal(otherItem.filename, item.filename);
+
+  const removeScope = '.composer-wrap [aria-label="移除资料范围"]';
+  const scopedCitationSelector = '.assistant.complete .message-content .library-citation';
+  const scopedUrl = ui + '/assistant?' + new URLSearchParams({ libraryItemId: item.id });
+  await page.goto(scopedUrl, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(removeScope, { visible: true });
+  await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
+  await page.waitForFunction(title => (
+    document.querySelector('.composer-wrap [aria-label="资料范围"] [role="status"]')?.textContent === title
+  ), {}, item.title || item.filename);
+  assert.equal(await page.$('.message'), null, 'Opening a Data Bank item starts a fresh conversation');
+
+  const scopedQuestion = `请核对本资料的验收证据，并留意同名资料 ${otherItem.id}`;
+  await page.type('#message', scopedQuestion);
+  const [scopedResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/legal/chat'
+      && response.request().method() === 'POST'),
+    page.click('#send'),
+  ]);
+  assert.equal(scopedResponse.status(), 200);
+  assert.match(scopedResponse.headers()['content-type'], /^text\/event-stream/);
+  await page.waitForSelector(scopedCitationSelector);
+  assert.equal(chatRequests.at(-1).message, scopedQuestion);
+  assert.equal(chatRequests.at(-1).libraryItemId, item.id);
+  const scopedCitation = await page.$eval(scopedCitationSelector, link => link.getAttribute('href'));
+  assert.match(scopedCitation, new RegExp(`^/human-loop/${item.id}#.*citation=`));
+  const scopedConversation = new URL(page.url()).searchParams.get('conversation');
+  assert.ok(scopedConversation);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(removeScope, { visible: true });
+  await page.waitForSelector(scopedCitationSelector);
+  assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), item.id);
+  await page.click(removeScope);
+  await page.waitForFunction(selector => !document.querySelector(selector), {}, removeScope);
+  assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), null);
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), scopedConversation);
+  await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
+  await page.type('#message', '你好');
+  await page.click('#send');
+  await page.waitForFunction(() => {
+    const replies = [...document.querySelectorAll('.assistant.complete .message-content')];
+    return replies.length === 2 && replies.at(-1).textContent.includes('你好');
+  });
+  assert.equal(Object.hasOwn(chatRequests.at(-1), 'libraryItemId'), false);
+
   const cache = new URL('../../../.cache/search/', import.meta.url);
   mkdirSync(cache, { recursive: true });
   await page.screenshot({
@@ -201,8 +262,20 @@ try {
   assert.equal(await page.$('a[href^="/flows"]'), null);
   await page.setViewport({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+  const missingItemId = '000000000000';
+  assert.ok(![item.id, otherItem.id].includes(missingItemId));
+  await page.goto(ui + '/assistant?' + new URLSearchParams({ libraryItemId: missingItemId }), { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => (
+    document.querySelector('.composer-wrap [aria-label="资料范围"] [role="status"]')?.textContent === '所选资料不可用'
+    && document.querySelector('#connection')?.textContent.includes('已连接')
+    && document.querySelector('#message')?.disabled === false
+  ));
+  await page.type('#message', '请核对验收证据');
+  assert.equal(await page.$eval('#send', element => element.disabled), true);
+  assert.equal(await page.$('.message'), null);
   assert.deepEqual(errors, []);
-  console.log('PASS: incremental preview, stream failure, Data Bank lookup, contextual follow-up, citation links and saved history.');
+  console.log('PASS: streamed replies, saved citations, and explicit Data Bank scope with a same-name competitor and removal.');
 } catch (error) {
   console.error('NAVIGATION', JSON.stringify(navigation));
   console.error('FRONTEND', frontendLogs);

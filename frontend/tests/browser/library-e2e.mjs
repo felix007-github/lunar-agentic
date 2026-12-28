@@ -138,6 +138,7 @@ const legacyPrivatePaths = new Map([
   ...[memberDocumentPath, memberHtmlPath, memberHistoryPath].map(path => [path, memberReviewed]),
 ]);
 const writes = [], requests = [], errors = [], unexpected = [], consoleErrors = [];
+let scopedAssistantNavigation = false;
 let releaseUploadFailure;
 const uploadFailure = new Promise(resolve => { releaseUploadFailure = resolve; });
 let standaloneDeleteAttempts = 0;
@@ -206,6 +207,10 @@ try {
       }
       if (method !== 'GET') writes.push(method + ' ' + path);
       if (path === '/api/auth/status') return json({ setupRequired: false, registrationEnabled: true });
+      if (scopedAssistantNavigation && method === 'GET') {
+        if (path === '/api/legal/state') return json({ conversations: [] });
+        if (path === '/api/legal/ai-status') return json({ status: 'ready' });
+      }
       const standaloneDocument = standaloneDocuments.find(document => [
         '/api/html-documents/' + document.id,
         '/api/html-documents/' + document.id + '/html',
@@ -410,10 +415,19 @@ try {
   await waitIndexStatus(background.id, '未同步');
   assert.equal(await page.$(row(pdf.id) + ' .library-index-status button'), null);
   const actionMenu = '.library-row-dropdown:not(.ant-dropdown-hidden) [role="menu"]';
+  const rowMenuItems = actionMenu + ' [role="menuitem"]';
   async function chooseRowAction(id, label) {
     await press(row(id), '更多操作');
     await page.waitForSelector(actionMenu, { visible: true });
-    await mousePress(actionMenu + ' [role="menuitem"]', label);
+    await mousePress(rowMenuItems, label);
+    await page.waitForSelector(actionMenu, { hidden: true });
+  }
+  async function assertDownloadOnlyMenu(id) {
+    await press(row(id), '更多操作');
+    await page.waitForSelector(actionMenu, { visible: true });
+    assert.deepEqual(await page.$$eval(rowMenuItems, items => items.map(item => item.textContent.trim())), ['下载']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(actionMenu, { hidden: true });
   }
   async function openRename(id, keyboard = false) {
     if (keyboard) {
@@ -642,7 +656,7 @@ try {
   })));
   assert.ok(actionButtons.length > 0);
   for (const button of actionButtons) {
-    assert.ok(['编辑文档', '人工审核', '预览', '下载', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
+    assert.ok(['编辑文档', '人工审核', '预览', '问这份资料', '更多操作'].includes(button.label), 'Actions must expose a meaningful accessible name');
     assert.equal(button.text, '', 'Row actions must display icons without persistent labels');
     assert.equal(button.role, 'button');
     assert.equal(button.icon, true, 'An icon action must render its icon');
@@ -652,12 +666,14 @@ try {
     id: row.dataset.rowKey,
     actions: [...row.querySelectorAll('wt-button[aria-label="编辑文档"], wt-button[aria-label="人工审核"], wt-button[aria-label="预览"]')]
       .map(button => button.getAttribute('aria-label')),
+    ask: row.querySelectorAll('wt-button[aria-label="问这份资料"]').length,
   })));
   assert.ok(rowWorkspaceActions.length > 0);
-  for (const { id, actions } of rowWorkspaceActions) {
+  for (const { id, actions, ask } of rowWorkspaceActions) {
     const item = materials.find(item => item.id === id);
     assert.ok(item, 'Each rendered row must map to a fixture material');
     assert.deepEqual(actions, [workspaceAction(item)], 'Each material must expose the action for its type and edit permission');
+    assert.equal(ask, 1, 'Each material must expose a single scoped Assistant action');
   }
   assert.equal(await page.$eval('.header-title', element => element.textContent), 'Data Bank');
   assert.equal(await page.$eval('.app-navigation a[href="/files-center"]', element => element.getAttribute('aria-label')), 'Data Bank');
@@ -719,14 +735,9 @@ try {
     await page.waitForSelector(dialog, { hidden: true });
   }
   async function openIdFilter() {
-    // The preceding ID tooltip can still intercept clicks during its exit animation.
-    await page.waitForFunction(selector => {
-      const trigger = document.querySelector(selector);
-      if (!trigger) return false;
-      const { x, y, width, height } = trigger.getBoundingClientRect();
-      return width > 0 && height > 0 && trigger.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }, {}, idFilter);
-    await page.click(idFilter);
+    // Activate with the keyboard so the preceding ID tooltip cannot intercept a pointer click.
+    await page.focus(idFilter);
+    await page.keyboard.press('Enter');
     await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, idInput);
   }
   assert.equal(await page.$(row(reportMatch.id)), null, 'Matching fixtures must begin outside the first page');
@@ -962,10 +973,10 @@ try {
   assert.equal(await moreActionDisabled(originalPdf.id), 'false', 'The owner can manage the independent archived PDF');
   assert.equal(await page.$(row(originalReviewed.html.id)), null, 'The current review HTML must appear only once');
   const reviewActions = await page.$$eval(row(originalReviewed.review.id) + ' wt-button', buttons => buttons.map(button => button.getAttribute('aria-label')));
-  assert.deepEqual(reviewActions, ['编辑文档', '下载', '更多操作']);
+  assert.deepEqual(reviewActions, ['编辑文档', '问这份资料', '更多操作']);
   await press(row(originalReviewed.review.id), '编辑文档');
   assert.deepEqual(await page.evaluate(() => window.__libraryOpened[0]), ['/human-loop/' + originalReviewed.review.id, '_blank', 'noopener,noreferrer']);
-  await mousePress(row(originalReviewed.review.id) + ' wt-button', '下载');
+  await chooseRowAction(originalReviewed.review.id, '下载');
   for (let attempt = 0; attempt < 100 && !existsSync(directory + 'Renamed legacy HTML.html'); attempt++) await delay(100);
   assert.equal(readFileSync(directory + 'Renamed legacy HTML.html', 'utf8'), legacyHtml);
 
@@ -1018,7 +1029,7 @@ try {
   await page.waitForSelector('.ant-modal-confirm', { hidden: true });
   assert.equal(writes.some(value => value === 'DELETE /api/library/items/' + reference.id), false, 'Cancelling deletion must retain the selected reference');
   await waitRow(reference.id);
-  await mousePress(row(reference.id) + ' wt-button', '下载');
+  await chooseRowAction(reference.id, '下载');
   for (let attempt = 0; attempt < 100 && !existsSync(directory + 'reference.txt'); attempt++) await delay(100);
   assert.equal(readFileSync(directory + 'reference.txt', 'utf8'), text);
 
@@ -1215,12 +1226,14 @@ try {
   assert.equal(memberDuplicatePdf.sourceId, pdf.sourceId);
   assert.notEqual(memberDuplicatePdf.id, pdf.id, 'The same content hash under two owners must produce two opaque row IDs');
   assert.ok(await page.$(row(pdf.id)));
-  assert.equal(await moreActionDisabled(memberReviewed.review.id), 'true', 'An ordinary member cannot manage another owner’s HTML');
   await page.waitForSelector(row(memberReviewed.review.id) + ' wt-button[aria-label="编辑文档"]');
-  assert.equal(await moreActionDisabled(memberDuplicatePdf.id), 'true');
-  assert.equal(await page.$eval(moreAction(memberReviewed.review.id), button => button.tabIndex), -1);
-  await page.click(moreAction(memberReviewed.review.id));
-  assert.equal(await page.$('.library-row-dropdown [role="menu"]'), null, 'Clicking the disabled action must not open a menu');
+  assert.equal(await page.$eval(moreAction(memberReviewed.review.id), button => button.tabIndex), 0);
+  await assertDownloadOnlyMenu(memberReviewed.review.id);
+  await assertDownloadOnlyMenu(memberDuplicatePdf.id);
+  await chooseRowAction(memberReviewed.review.id, '下载');
+  const memberArchiveDownload = directory + 'member-archive.html';
+  for (let attempt = 0; attempt < 100 && !existsSync(memberArchiveDownload); attempt++) await delay(100);
+  assert.equal(readFileSync(memberArchiveDownload, 'utf8'), memberLegacyHtml);
 
   async function changeIdentity(nextActorId, role = 'member', documentPermission = 'edit') {
     await waitRow(reference.id);
@@ -1250,8 +1263,8 @@ try {
   assert.equal(await moreActionDisabled(memberReviewed.review.id), 'false', 'The new identity must manage its own HTML');
   for (const item of [reference, pdf, html, originalReviewed.review, originalPdf]) {
     assert.ok(await page.$(row(item.id)), 'Changing accounts must retain shared material visibility');
-    assert.equal(await moreActionDisabled(item.id), 'true', 'Read-only material must have a disabled more action');
   }
+  await assertDownloadOnlyMenu(originalReviewed.review.id);
 
   const sharedDownloadDirectory = directory + 'shared/';
   mkdirSync(sharedDownloadDirectory, { recursive: true });
@@ -1321,7 +1334,7 @@ try {
 
   await changeIdentity(originalActorId);
   await waitRow(memberUploadId);
-  assert.equal(await moreActionDisabled(memberUploadId), 'true', 'The previous owner can read a new member upload without gaining management');
+  await assertDownloadOnlyMenu(memberUploadId);
   assert.equal(await moreActionDisabled(originalReviewed.review.id), 'false');
   assert.ok(await page.$(row(pdf.id)));
   assert.ok(await page.$(row(memberDuplicatePdf.id)), 'Identical content under different owners must remain separate after identity changes');
@@ -1405,12 +1418,11 @@ try {
   await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
   await press(row(memberReviewed.review.id), '更多操作');
   await page.waitForSelector(actionMenu, { visible: true });
-  const reviewMenuItems = actionMenu + ' [role="menuitem"]';
   assert.deepEqual(
-    await page.$$eval(reviewMenuItems, items => items.map(item => item.textContent.trim())),
-    ['重命名', '删除资料'],
+    await page.$$eval(rowMenuItems, items => items.map(item => item.textContent.trim())),
+    ['重命名', '下载', '删除资料'],
   );
-  await mousePress(reviewMenuItems, '删除资料');
+  await mousePress(rowMenuItems, '删除资料');
   await page.waitForSelector('.ant-modal-confirm-content');
   assert.match(await page.$eval('.ant-modal-confirm-content', element => element.textContent), /该文档的聊天记录也会永久删除/);
   const deletedReviewedHtml = page.waitForResponse(response => response.request().method() === 'DELETE'
@@ -1450,14 +1462,29 @@ try {
   await assertNoPdfAction();
   assert.equal(versionFor(originalReviewed.review.htmlDocumentId), versionBeforePdfDelete);
 
-  assert.deepEqual(errors, []);
-  assert.deepEqual(unexpected, []);
   const privateRequests = requests.filter(value => /\/api\/(files|review-cases|html-documents|ai-editor|legal|citations)(?:\/|\?|$)/.test(value));
   const legacyPrivateRequests = [...legacyPrivatePaths.keys()].map(path => 'GET ' + path);
   assert.ok(privateRequests.every(value => standaloneDocuments.some(document => value.includes(document.id) || value.includes(document.fileId))
     || legacyPrivateRequests.includes(value.split('?')[0])), 'Only the owner’s HTML workspaces may call private document APIs');
+
+  await page.goto(origin + '/files-center', { waitUntil: 'domcontentloaded' });
+  await waitRow(originalReviewed.review.id);
+  scopedAssistantNavigation = true;
+  const scopeRead = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/api/library'
+      && url.searchParams.get('id') === originalReviewed.review.id;
+  });
+  await press(row(originalReviewed.review.id), '问这份资料');
+  await page.waitForFunction(id => location.pathname === '/assistant'
+    && location.search === '?' + new URLSearchParams({ libraryItemId: id }), {}, originalReviewed.review.id);
+  assert.equal((await scopeRead).status(), 200);
+  assert.deepEqual(await page.evaluate(() => window.__libraryOpened), [], 'Opening the scoped Assistant must use the current tab');
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(unexpected, []);
   assert.equal(sourceDigest(), startingSourceDigest, 'The fixture source must not change while its browser run is in progress');
-  console.log('PASS: Data Bank shared visibility, admin HTML editing via Human Loop, private owner assistant, scoped shared downloads and read-only reviews, identity cancellation, rename, filters, upload metadata and responsive layout.');
+  console.log('PASS: Data Bank shared visibility, admin HTML editing via Human Loop, private owner assistant, scoped shared downloads and read-only reviews, identity cancellation, rename, filters, upload metadata, responsive layout and scoped Assistant navigation.');
   console.log('Artifacts: ' + directory);
 } catch (error) {
   if (page) console.error((await page.evaluate(() => document.body.innerText).catch(() => '')).slice(0, 6000));
