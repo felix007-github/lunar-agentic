@@ -47,6 +47,13 @@ class CachedEmbeddings:
         if not texts:
             return []
         hashes = [hashlib.sha256(text.encode()).hexdigest() for text in texts]
+        if not background and len(hashes) == 1:
+            # Only an explicitly non-blocking cache may run on the event loop.
+            lookup = getattr(self.storage, "try_get_embedding", None)
+            if lookup is not None:
+                vector = lookup(self.namespace, hashes[0])
+                if vector is not None:
+                    return validate_vectors([vector], 1)
         unique = dict(zip(hashes, texts, strict=True))
         cached = await asyncio.to_thread(self.storage.get_embeddings, self.namespace, list(unique))
         missing = [(key, text) for key, text in unique.items() if key not in cached]

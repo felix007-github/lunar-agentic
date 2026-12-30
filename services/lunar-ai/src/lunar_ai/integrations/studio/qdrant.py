@@ -145,6 +145,10 @@ class QdrantVectorStore:
                 "with_vector": False,
             },
         )
+        return self._search_chunk_ids(result)
+
+    @staticmethod
+    def _search_chunk_ids(result) -> list[str]:
         try:
             ids = [point["payload"]["chunkId"] for point in result["points"]]
             if any(not isinstance(chunk_id, str) for chunk_id in ids):

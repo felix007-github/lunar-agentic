@@ -173,8 +173,10 @@ def _retrieval(case, result):
     answer = [row for row in case.get("rpc", []) if row["operation"] == "search.library_answer"]
     if summary.get("mode") in _MODES:
         actual = summary["mode"]
-        consistent = bool(retrieve and retrieve[-1].get("mode") == actual)
         relevant_rpc = retrieve[-1] if retrieve else {}
+        consistent = relevant_rpc.get("mode") == actual and relevant_rpc.get(
+            "vectorCoverage"
+        ) == summary.get("vectorCoverage")
         evidence = answer[-1].get("answerEvidence", []) if answer else []
     else:
         specialized = [
@@ -195,6 +197,8 @@ def _retrieval(case, result):
             "actualMode": row.get("mode") or _SPECIALIZED.get(row["operation"]),
             "httpStatus": row.get("httpStatus"),
             "fallbackReason": row.get("fallbackReason"),
+            "vectorCoverage": row.get("vectorCoverage"),
+            "vectorFallbackReason": row.get("vectorFallbackReason"),
         }
         for row in case.get("rpc", [])
         if row["operation"] == "search.library_retrieve" or row["operation"] in _SPECIALIZED
@@ -204,7 +208,10 @@ def _retrieval(case, result):
             "actualMode": actual,
             "attempts": attempts,
             "fallbackReason": summary.get("fallbackReason"),
-            "vectorFallbackReason": summary.get("vectorFallbackReason"),
+            "vectorCoverage": summary.get("vectorCoverage", relevant_rpc.get("vectorCoverage")),
+            "vectorFallbackReason": summary.get(
+                "vectorFallbackReason", relevant_rpc.get("vectorFallbackReason")
+            ),
             "modeConsistent": consistent,
         },
         relevant_rpc.get("candidates", []),
@@ -513,6 +520,7 @@ def score_business_run(manifest: dict, run: dict, *, read_original=_read_origina
             # to return the same quote. The two refusal probes can legitimately fail
             # to obtain PageIndex evidence and repeat the question with hybrid.
             "retrievalPath": mode["actualMode"] != "lexical"
+            and mode["vectorCoverage"] != "partial"
             and (not changed_from_pageindex or (not claims and mode["actualMode"] == "hybrid")),
             "candidateCoverage": not candidates["missing"] and not candidates["staleOrUnknown"],
             "validCitations": not errors and not invalid_links,
@@ -583,6 +591,9 @@ def score_business_run(manifest: dict, run: dict, *, read_original=_read_origina
             "totalCitations": sum(case["citations"]["count"] for case in evaluated),
             "actualModes": dict(
                 Counter(case["retrieval"]["actualMode"] or "unobserved" for case in evaluated)
+            ),
+            "partialHybridCases": sum(
+                case["retrieval"]["vectorCoverage"] == "partial" for case in evaluated
             ),
         },
     }

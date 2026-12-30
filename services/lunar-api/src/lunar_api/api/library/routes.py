@@ -9,11 +9,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from lunar_api.api.documents.dependencies import (
-    edit_lease_hold_stream,
-    edit_lease_stream,
-    require_document_actor,
-)
+from lunar_api.api.auth.http import require_actor
+from lunar_api.api.documents.dependencies import edit_lease_hold_stream, edit_lease_stream
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.citation_html import CSP
 from lunar_api.common.errors import ServiceError
@@ -149,7 +146,7 @@ def html_edit_lease(
     identifier: str,
     body: HtmlDocumentEditLeaseRequest,
     request: Request,
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
     renew_only: bool = False,
 ):
     return library(request).edit_lease(
@@ -157,7 +154,7 @@ def html_edit_lease(
     )
 
 
-@router.get("/items/{identifier}/edit-lease/events", dependencies=[Depends(require_document_actor)])
+@router.get("/items/{identifier}/edit-lease/events", dependencies=[Depends(require_actor)])
 def html_edit_lease_events(identifier: str, request: Request):
     return edit_lease_stream(request, library(request).html_edit_watch(identifier))
 
@@ -167,7 +164,7 @@ def hold_html_edit_lease(
     identifier: str,
     body: HtmlDocumentEditLeaseToken,
     request: Request,
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
 ):
     def renew(current):
         return library(request, actor=current).edit_lease(
@@ -182,7 +179,7 @@ def release_html_edit_lease(
     identifier: str,
     body: HtmlDocumentEditLeaseToken,
     request: Request,
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
 ) -> Response:
     library(request).release_edit_lease(identifier, actor=actor, lease_id=body.lease_id)
     return Response(status_code=204)

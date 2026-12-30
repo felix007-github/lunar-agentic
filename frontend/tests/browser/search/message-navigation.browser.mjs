@@ -103,6 +103,10 @@ const api = createServer(async (request, response) => {
     }
     const account = componentAuthResponse(url.pathname, request.method);
     if (account) return json(response, account);
+    if (request.method === 'GET' && url.pathname === '/api/risks/reminders/stream') {
+      response.writeHead(204);
+      return response.end();
+    }
     if (url.pathname === '/api/legal/state') return json(response, {
       configured: true, conversations: [...chats.values()].map(({ id, title }) => ({ id, title })),
     });

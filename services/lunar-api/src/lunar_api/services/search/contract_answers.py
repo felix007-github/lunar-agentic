@@ -17,7 +17,7 @@ async def answer_contract_question(lookup, company, counterparty, question, comp
         })
     # A caller-supplied model is an explicit in-process test dependency, never an outage fallback.
     try:
-        return await engine_answer(lambda *_args, **_kwargs: contracts, company, counterparty,
+        return await engine_answer(contracts, company, counterparty,
             question, complete, company_aliases=company_aliases)
     except EngineError as error:
         raise ServiceError(error.status, error.message) from error

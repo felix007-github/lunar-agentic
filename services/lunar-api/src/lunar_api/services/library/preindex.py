@@ -64,10 +64,12 @@ def retrieval_document(document, *, body_only=False):
                 {
                     key: value
                     for key, value in block.items()
-                    if key not in {"supplemental", "tableEvidence"}
+                    if key not in {"supplemental", "tableEvidence", "page"}
                 }
             )
-    return {**document, "blocks": blocks}
+    return {key: value for key, value in document.items() if key != "pdfVersion"} | {
+        "blocks": blocks
+    }
 
 
 class LibraryPreindex:

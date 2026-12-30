@@ -6,7 +6,7 @@
 
 - [Studio 架构、已知问题与历史性能数据](lunar-studio-architecture-notes.md)
 - [2026-11-14 迁移与验证记录](migration-and-verification-2026-11-14.md)
-- [2026-11-18 迁移验收](../MIGRATION_STATUS.md)
+- [2026-11-18 迁移验收](migration-and-verification-2026-11-18.md)
 - [SourceUnit 迁移与验证记录](../LUNAR_SOURCE_UNIT_MIGRATION.md)
 
 ## 已完成的工程阶段

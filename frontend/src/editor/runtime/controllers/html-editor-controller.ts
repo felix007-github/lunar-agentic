@@ -49,16 +49,6 @@ import type {
   PreviewEditorPort,
   RichEditorPort,
 } from './editor-ports';
-import {
-  type CodeEditorWithSelectionVersion,
-  type CodeEditorWithSessionHistory,
-  type PreviewWithScrollPosition,
-  type RichEditorWithChangeState,
-  type RichEditorWithHistory,
-  type RichEditorWithScrollPosition,
-  type RichEditorWithSelectionFormatting,
-  type RichEditorWithSourceState,
-} from './editor-ports';
 import { HtmlEditorAiBridge } from './html-editor-ai-bridge';
 
 export class HtmlEditorController extends EditorController {
@@ -243,9 +233,7 @@ export class HtmlEditorController extends EditorController {
   async getHistoryState(): Promise<LunarHistoryState> {
     if (this.readOnly || this.editorMode !== 'rich') return EMPTY_LUNAR_HISTORY_STATE;
     return (
-      (
-        this.richEditorEl as RichEditorWithHistory | undefined
-      )?.getHistoryState?.() ?? EMPTY_LUNAR_HISTORY_STATE
+      this.richEditorEl?.getHistoryState?.() ?? EMPTY_LUNAR_HISTORY_STATE
     );
   }
 
@@ -263,18 +251,12 @@ export class HtmlEditorController extends EditorController {
 
   async undo(): Promise<boolean> {
     if (this.readOnly || this.editorMode !== 'rich') return false;
-    return (
-      (this.richEditorEl as RichEditorWithHistory | undefined)?.undo?.() ??
-      false
-    );
+    return this.richEditorEl?.undo?.() ?? false;
   }
 
   async redo(): Promise<boolean> {
     if (this.readOnly || this.editorMode !== 'rich') return false;
-    return (
-      (this.richEditorEl as RichEditorWithHistory | undefined)?.redo?.() ??
-      false
-    );
+    return this.richEditorEl?.redo?.() ?? false;
   }
 
   async getHtml(): Promise<string> {
@@ -337,24 +319,6 @@ export class HtmlEditorController extends EditorController {
     }
   }
 
-  async getRemainingChangeCount() {
-    if (this.editorMode === 'raw') {
-      return this.session.countRemainingChangesFromCode(
-        (await this.codeEditorEl?.getValue(false)) ?? this.codeEditorHtml
-      );
-    }
-
-    return this.richEditorEl?.countRemainingChangeTags() || 0;
-  }
-
-  async focusFirstRemainingChange() {
-    if (this.editorMode === 'raw') {
-      return;
-    }
-
-    await this.richEditorEl?.focusFirstRemainingChange();
-  }
-
   async revealTarget(target: RichEditorTarget) {
     if (this.editorMode === 'raw') {
       if (typeof target === 'function') return false;
@@ -374,9 +338,7 @@ export class HtmlEditorController extends EditorController {
   }
 
   async getSourceState(): Promise<LunarSourceSnapshot | undefined> {
-    return (
-      this.richEditorEl as RichEditorWithSourceState | undefined
-    )?.getSourceState?.();
+    return this.richEditorEl?.getSourceState?.();
   }
 
   async getSelectionFormattingState(): Promise<LunarSelectionFormattingState> {
@@ -384,9 +346,7 @@ export class HtmlEditorController extends EditorController {
       return EMPTY_LUNAR_SELECTION_FORMATTING_STATE;
     }
     return (
-      (
-        this.richEditorEl as RichEditorWithSelectionFormatting | undefined
-      )?.getSelectionFormattingState?.() ??
+      this.richEditorEl?.getSelectionFormattingState?.() ??
       EMPTY_LUNAR_SELECTION_FORMATTING_STATE
     );
   }
@@ -397,11 +357,7 @@ export class HtmlEditorController extends EditorController {
     if (this.readOnly || this.editorMode !== 'rich') {
       return false;
     }
-    return (
-      (
-        this.richEditorEl as RichEditorWithSelectionFormatting | undefined
-      )?.toggleInlineFormatting?.(tagName) ?? false
-    );
+    return this.richEditorEl?.toggleInlineFormatting?.(tagName) ?? false;
   }
 
   async getAiContext(
@@ -478,9 +434,7 @@ export class HtmlEditorController extends EditorController {
 
   async restoreLastSynchronizedSource() {
     if (this.readOnly) return false;
-    const richEditor = this.richEditorEl as
-      | RichEditorWithSourceState
-      | undefined;
+    const richEditor = this.richEditorEl;
     const sourceState = await richEditor?.getSourceState?.();
     if (
       this.readOnly || !sourceState ||
@@ -527,9 +481,7 @@ export class HtmlEditorController extends EditorController {
   }
 
   async getRichSourceCommit(): Promise<LunarSourceCommit> {
-    const richEditor = this.richEditorEl as
-      | RichEditorWithSourceState
-      | undefined;
+    const richEditor = this.richEditorEl;
     const commit = await richEditor?.getSourceCommit();
     if (!commit) {
       throw new LunarSourceExportError(
@@ -550,9 +502,7 @@ export class HtmlEditorController extends EditorController {
     if (nextMode === 'preview') {
       this.pendingPreviewScrollPosition =
         this.editorMode === 'rich'
-          ? await (
-              this.richEditorEl as RichEditorWithScrollPosition | undefined
-            )?.getScrollPosition?.()
+          ? await this.richEditorEl?.getScrollPosition?.()
           : undefined;
       if (!isCurrent()) return;
       try {
@@ -567,17 +517,13 @@ export class HtmlEditorController extends EditorController {
           const result = this.session.commitCodeEditorHtml(rawHtml);
           const sessionState = this.session.getState();
           this.applySessionProjectionState(sessionState);
-          await (
-            this.richEditorEl as RichEditorWithSourceState | undefined
-          )?.setSourceInput(
+          await this.richEditorEl?.setSourceInput(
             sessionState.editorHtml,
             sessionState.richSourceVersion
           );
           if (!isCurrent()) return;
           await this.codeEditorEl?.markClean();
-          await (
-            this.codeEditorEl as CodeEditorWithSessionHistory | undefined
-          )?.resetHistory?.();
+          await this.codeEditorEl?.resetHistory?.();
           this.publishCreatedCheckpoint(result.checkpoint);
         } else {
           const commit = await this.getRichSourceCommit();
@@ -597,9 +543,8 @@ export class HtmlEditorController extends EditorController {
     }
 
     if (this.editorMode === 'preview' && nextMode === 'rich') {
-      this.pendingRichScrollPosition = await (
-        this.previewEditorEl as PreviewWithScrollPosition | undefined
-      )?.getScrollPosition?.();
+      this.pendingRichScrollPosition =
+        await this.previewEditorEl?.getScrollPosition?.();
       if (!isCurrent()) return;
       this.editorMode = 'rich';
       await this.richEditorEl?.whenReady?.();
@@ -609,13 +554,11 @@ export class HtmlEditorController extends EditorController {
     }
 
     if (nextMode === 'raw') {
-      this.pendingRichScrollPosition = await (
-        this.richEditorEl as RichEditorWithScrollPosition | undefined
-      )?.getScrollPosition?.();
+      this.pendingRichScrollPosition =
+        await this.richEditorEl?.getScrollPosition?.();
       this.pendingCodeRevealTarget =
-        (await (
-          this.richEditorEl as RichEditorWithChangeState | undefined
-        )?.getCurrentRevealTarget?.()) || this.lastRichEditorTarget;
+        (await this.richEditorEl?.getCurrentRevealTarget?.()) ||
+        this.lastRichEditorTarget;
       if (!isCurrent()) return;
       this.editorMode = 'raw';
       this.codeEditorBusy = true;
@@ -629,9 +572,7 @@ export class HtmlEditorController extends EditorController {
     if (!isCurrent()) return;
     if (!codeChanged) {
       const currentSelectionVersion =
-        (await (
-          this.codeEditorEl as CodeEditorWithSelectionVersion | undefined
-        )?.getUserSelectionVersion?.()) || 0;
+        (await this.codeEditorEl?.getUserSelectionVersion?.()) || 0;
       if (!isCurrent()) return;
       this.editorMode = 'rich';
 
@@ -677,15 +618,14 @@ export class HtmlEditorController extends EditorController {
     );
     const sessionState = this.session.getState();
     this.applySessionProjectionState(sessionState);
-    await (
-      this.richEditorEl as RichEditorWithSourceState | undefined
-    )?.setSourceInput(sessionState.editorHtml, sessionState.richSourceVersion);
+    await this.richEditorEl?.setSourceInput(
+      sessionState.editorHtml,
+      sessionState.richSourceVersion
+    );
     if (!isCurrent()) return;
     this.hasCodeSnapshot = true;
     await this.codeEditorEl?.markClean();
-    await (
-      this.codeEditorEl as CodeEditorWithSessionHistory | undefined
-    )?.resetHistory?.();
+    await this.codeEditorEl?.resetHistory?.();
     this.publishCreatedCheckpoint(nextState.checkpoint);
     this.clearSourceIssue();
     this.editorMode = 'rich';
@@ -735,9 +675,7 @@ export class HtmlEditorController extends EditorController {
     if (renderVersion !== this.codeRenderVersion) return;
 
     const richSource = await this.getRichSourceCommit();
-    const richChanged = await (
-      this.richEditorEl as RichEditorWithChangeState | undefined
-    )?.isChanged?.();
+    const richChanged = await this.richEditorEl?.isChanged?.();
     if (renderVersion !== this.codeRenderVersion) return;
 
     if (richChanged) {
@@ -750,9 +688,7 @@ export class HtmlEditorController extends EditorController {
       }
       this.codeEditorHtml = nextState.content;
       this.hasCodeSnapshot = true;
-      await (
-        this.richEditorEl as RichEditorWithChangeState | undefined
-      )?.markClean?.();
+      await this.richEditorEl?.markClean?.();
     } else {
       this.session.commitRichEditorSource(richSource);
     }
@@ -780,9 +716,7 @@ export class HtmlEditorController extends EditorController {
     await this.codeEditorEl?.layout();
     await this.codeEditorEl?.revealTarget(this.pendingCodeRevealTarget);
     this.codeEntrySelectionVersion =
-      (await (
-        this.codeEditorEl as CodeEditorWithSelectionVersion | undefined
-      )?.getUserSelectionVersion?.()) || 0;
+      (await this.codeEditorEl?.getUserSelectionVersion?.()) || 0;
     this.pendingCodeRevealTarget = {};
     this.codeEditorBusy = false;
   }
@@ -790,9 +724,7 @@ export class HtmlEditorController extends EditorController {
   async restorePendingRichScrollPosition() {
     const scrollPosition = this.pendingRichScrollPosition;
     this.pendingRichScrollPosition = undefined;
-    await (
-      this.richEditorEl as RichEditorWithScrollPosition | undefined
-    )?.restoreScrollPosition?.(scrollPosition || {});
+    await this.richEditorEl?.restoreScrollPosition?.(scrollPosition || {});
   }
 
   async restorePendingPreviewScrollPosition() {
@@ -805,9 +737,7 @@ export class HtmlEditorController extends EditorController {
     await this.waitForNextFrame();
     await this.previewEditorEl?.whenReady?.();
     await this.waitForNextFrame();
-    await (
-      this.previewEditorEl as PreviewWithScrollPosition | undefined
-    )?.restoreScrollPosition?.(scrollPosition);
+    await this.previewEditorEl?.restoreScrollPosition?.(scrollPosition);
   }
 
   async finalizeCodeCommit(checkpoint?: HtmlSourceCheckpointDetail) {
@@ -818,9 +748,7 @@ export class HtmlEditorController extends EditorController {
     this.applySessionProjectionState(state);
     this.hasCodeSnapshot = true;
     await this.codeEditorEl?.markClean();
-    await (
-      this.codeEditorEl as CodeEditorWithSessionHistory | undefined
-    )?.resetHistory?.();
+    await this.codeEditorEl?.resetHistory?.();
     this.publishCreatedCheckpoint(checkpoint);
   }
 
@@ -869,14 +797,9 @@ export class HtmlEditorController extends EditorController {
     this.clearSourceIssue();
     if (this.editorMode === 'raw') {
       await this.codeEditorEl?.setValue(state.documentHtml);
-      await (
-        this.codeEditorEl as CodeEditorWithSessionHistory | undefined
-      )?.resetHistory?.();
+      await this.codeEditorEl?.resetHistory?.();
     } else {
-      const richEditor = this.richEditorEl as
-        | RichEditorWithSourceState
-        | undefined;
-      await richEditor?.setSourceInput(
+      await this.richEditorEl?.setSourceInput(
         state.editorHtml,
         state.richSourceVersion
       );
@@ -983,9 +906,7 @@ export class HtmlEditorController extends EditorController {
     if (formattedHtml !== currentHtml) {
       await codeEditor.setValue(formattedHtml);
     }
-    await (
-      codeEditor as CodeEditorWithSessionHistory | undefined
-    )?.resetHistory?.();
+    await codeEditor?.resetHistory?.();
     // Formatting this display projection is not a user edit. Otherwise merely
     // visiting Raw mode commits a new source document and clears Rich undo.
     await codeEditor.markClean?.();

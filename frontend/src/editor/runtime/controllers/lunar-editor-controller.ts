@@ -288,10 +288,6 @@ export class LunarEditorController extends EditorController {
     return this.view ? getLunarEditorSourceCommit(this.view) : undefined;
   }
 
-  async setHtml(value: string) {
-    this.setEditorHtml(value || '');
-  }
-
   async setSourceInput(value: string, sourceVersion: LunarSourceVersion) {
     this.setEditorHtml(
       value || '',
@@ -469,22 +465,6 @@ export class LunarEditorController extends EditorController {
     return true;
   }
 
-  async countRemainingChangeTags() {
-    return this.view?.dom.querySelectorAll('add, del').length || 0;
-  }
-
-  async focusFirstRemainingChange() {
-    const change = this.view?.dom.querySelector<HTMLElement>('add, del');
-    change?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    change?.classList.add('review-change--attention');
-    if (change) {
-      this.setDelay(
-        () => change.classList.remove('review-change--attention'),
-        1600
-      );
-    }
-  }
-
   async revealTarget(target: RichEditorTarget) {
     if (typeof target === 'function') {
       const view = this.view;
@@ -608,7 +588,7 @@ export class LunarEditorController extends EditorController {
     this.setEditorHtml(value, sourceVersion.revision, sourceVersion.generation);
   }
 
-  setEditorHtml(value: string, sourceRevision = 0, sourceGeneration = 0) {
+  setEditorHtml(value: string, sourceRevision: number, sourceGeneration: number) {
     if (!this.view) {
       return;
     }

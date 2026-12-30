@@ -4,11 +4,12 @@ import asyncio
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from psycopg import Connection, sql
 
 from lunar_api.common.company_aliases import CompanyAliases
 from lunar_api.common.errors import ServiceError
@@ -502,6 +503,7 @@ def test_original_public_alias_can_still_select_the_current_html_in_rag(environm
     (document,) = snapshot["documents"]
     assert document["itemId"] == canonical
     assert document["blocks"][0]["text"] == "Latest contract clause."
+    env.catalog.validate_retrieval_snapshot([{**document, "itemId": alias}])
     view.delete(canonical)
     uploaded(env.member_library, env.member, kind="contract")
     env.catalog.migrate_existing_documents()
@@ -626,6 +628,44 @@ def test_admin_management_grants_shared_editing_but_not_private_workspace_access
     admin.delete(review_id)
     expect_status(404, admin.detail, review_id)
     assert env.member_store.list_files() == []
+
+
+def test_batch_html_metadata_reads_owner_local_items_and_retention(environment, monkeypatch):
+    env = environment
+    published = uploaded(env.member_library, env.member)
+    foreign = uploaded(env.owner_library, env.owner, body=b"<p>Foreign fixture.</p>")
+    raw, _ = env.member_store.save_file("private.html", "text/html", b"<p>Private fixture.</p>")
+    document = env.member_store.create_html_document(raw["id"])
+    private_id = "html:" + document["id"]
+    private = env.member_library.list_item(private_id)
+    execute = Connection.execute
+    statements = []
+
+    def record(connection, statement, *args, **kwargs):
+        statements.append(
+            statement.as_string(connection) if isinstance(statement, sql.Composable) else statement
+        )
+        return execute(connection, statement, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(Connection, "execute", record)
+        identifiers = [published["id"], private_id, foreign["id"], published["id"]]
+        assert env.member_library.list_html_items(identifiers) == {
+            published["id"]: (published, True),
+            private_id: (private, False),
+        }
+        assert len(statements) == 1
+
+        file_ids = [published["htmlFileId"], raw["id"], foreign["htmlFileId"]]
+        assert env.member_store.retained_file_ids(file_ids) == {published["htmlFileId"]}
+        assert len(statements) == 2
+        owner_schema = env.member_store.database.schema_name("documents")
+        assert f'"{owner_schema}"."html_documents"' in statements[0]
+        assert f'"{owner_schema}"."library_files"' in statements[1]
+
+        assert env.member_library.list_html_items([]) == {}
+        assert env.member_store.retained_file_ids([]) == set()
+        assert len(statements) == 2
 
 
 def test_unpublished_html_blob_does_not_have_a_separate_resource_lifecycle(environment):
@@ -772,7 +812,7 @@ def test_exact_id_resolves_one_owner_and_preserves_shared_listing_permissions(
         pytest.fail("Exact shared ID lookup must not enumerate libraries or read document files")
 
     monkeypatch.setattr(env.catalog, "_owners", targeted_owners)
-    for name in ("list", "_file_items", "_reference_items", "resolve"):
+    for name in ("list", "list_catalog", "resolve"):
         monkeypatch.setattr(LibraryService, name, forbidden)
     for name in ("list_files", "list_html_documents", "file_path"):
         monkeypatch.setattr(type(env.owner_store), name, forbidden)
@@ -865,13 +905,15 @@ def test_registry_reads_never_select_auth_credentials_and_reject_untrusted_owner
 
 def test_storage_root_mismatch_fails_closed_without_caching_a_foreign_library(environment):
     env = environment
-    uploaded(env.member_library, env.member)
     wrong = Settings(data_dir=env.settings.data_dir / "wrong-root", environ={}, env_file=None)
     catalog = SharedLibraryCatalog(wrong, env.database)
     try:
-        view = catalog.for_user(env.owner, env.owner_library)
+        owner = catalog._owners(env.member["id"])[0]
         with pytest.raises(ValueError, match="directory"):
-            view.list()
+            catalog._library_for(owner, published_only=True)
+        uploaded(env.member_library, env.member)
+        with pytest.raises(ValueError, match="directory"):
+            catalog._owner_library(env.member["id"])
         assert env.member["id"] not in catalog._libraries
     finally:
         catalog.close()
@@ -902,6 +944,105 @@ def test_pool_cache_has_small_foreign_pools_closes_only_owned_resources_and_neve
     expect_status(503, view.list)
     expect_status(503, env.catalog.for_user, env.owner, env.owner_library)
     assert len(created) == 1
+
+
+@pytest.mark.parametrize("publication", ["html", "reference"])
+def test_retrieval_skips_a_private_only_owner_until_a_publication(environment, publication):
+    env = environment
+    home = uploaded(env.owner_library, env.owner)
+    home_id = public_id(env, env.owner, home["id"])
+    env.member_store.save_file("private.html", "text/html", b"<p>Private attachment</p>")
+
+    initial = env.catalog.retrieval_snapshot()["documents"]
+    assert [document["itemId"] for document in initial] == [home_id]
+    assert env.member["id"] not in env.catalog._libraries
+
+    if publication == "html":
+        item = uploaded(env.member_library, env.member, body=b"<p>Published by the member.</p>")
+        member_id = public_id(env, env.member, item["id"])
+    else:
+        seed_snapshots(env.member_library, [reference("Published reference from the member.")])
+        (item,) = env.member_library.list()["items"]
+        member_id = public_id(env, env.member, item["id"])
+
+    refreshed = env.catalog.retrieval_snapshot()["documents"]
+    assert {document["itemId"] for document in refreshed} == {home_id, member_id}
+    assert env.member["id"] in env.catalog._libraries
+    assert "Private attachment" not in str(refreshed)
+
+
+def test_cold_owner_open_keeps_cached_reads_available_and_shares_one_pool(environment, monkeypatch):
+    env = environment
+    catalog = env.catalog
+    owner = catalog._owners(env.owner["id"])[0]
+    member = catalog._owners(env.member["id"])[0]
+    cached = catalog._library_for(owner)
+    checking, release = Event(), Event()
+    validate_root = PostgresDatabase.validate_file_root
+    checks = []
+
+    def pause_check(database, directory):
+        checks.append(database.schema_prefix)
+        checking.set()
+        assert release.wait(5)
+        return validate_root(database, directory)
+
+    monkeypatch.setattr(PostgresDatabase, "validate_file_root", pause_check)
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        first = executor.submit(catalog._library_for, member)
+        try:
+            assert checking.wait(5)
+            second = executor.submit(catalog._library_for, member)
+            assert executor.submit(catalog._library_for, owner).result(timeout=3) is cached
+        finally:
+            release.set()
+        library = first.result(timeout=5)
+        assert second.result(timeout=5) is library
+
+    assert checks == [member["storage_prefix"]]
+
+
+def test_close_waits_for_and_disposes_an_unpublished_owner_pool(environment, monkeypatch):
+    catalog = environment.catalog
+    owner = catalog._owners(environment.member["id"])[0]
+    opened, release, draining = Event(), Event(), Event()
+    stripe = Lock()
+    open_library = catalog._open_library
+    created = []
+
+    class ObservedLock:
+        def __enter__(self):
+            if opened.is_set():
+                draining.set()
+            stripe.acquire()
+
+        def __exit__(self, *_):
+            stripe.release()
+
+    def pause_open(scoped, *, published_only):
+        library = open_library(scoped, published_only=published_only)
+        created.append(library.owned_database)
+        opened.set()
+        assert release.wait(5)
+        return library
+
+    monkeypatch.setattr(catalog, "_owner_open_locks", (ObservedLock(),))
+    monkeypatch.setattr(catalog, "_open_library", pause_open)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        opening = executor.submit(catalog._library_for, owner)
+        try:
+            assert opened.wait(5)
+            closing_catalog = executor.submit(catalog.close)
+            assert draining.wait(5)
+            assert not closing_catalog.done()
+        finally:
+            release.set()
+        expect_status(503, opening.result, 5)
+        closing_catalog.result(timeout=5)
+
+    assert not catalog._libraries
+    assert len(created) == 1 and created[0]._pool.closed
+    assert not environment.database._pool.closed
 
 
 def test_fresh_views_use_current_roles_without_caching_an_old_admin_permission(environment):
@@ -940,10 +1081,10 @@ async def test_import_is_async_local_only_and_preserves_the_four_result_fields(e
     view = env.catalog.for_user(env.member, env.member_library)
     first = await view.import_existing()
     assert first == {"files": 1, "references": 0, "skippedSynthetic": 0, "warnings": []}
-    assert env.owner_library._reference_items() == []
+    assert env.owner_library.list(source="reference")["items"] == []
     assert env.owner_store.list_files()[0]["retained"] is False
     assert env.member_store.list_files()[0]["retained"] is True
-    (original,) = env.member_library._reference_items()
+    (original,) = env.member_library.list(source="reference")["items"]
     assert original["lastModifiedBy"] == env.member["username"]
     assert original["lastModifiedAt"] == original["createdAt"]
     assert await view.import_existing() == {
@@ -952,7 +1093,7 @@ async def test_import_is_async_local_only_and_preserves_the_four_result_fields(e
         "skippedSynthetic": 0,
         "warnings": [],
     }
-    assert env.member_library._reference_items() == [original]
+    assert env.member_library.list(source="reference")["items"] == [original]
     source_id = public_id(env, env.member, original["id"])
     owner_view = env.catalog.for_user(env.owner, env.owner_library)
     renamed = owner_view.rename(source_id, "Renamed reference")

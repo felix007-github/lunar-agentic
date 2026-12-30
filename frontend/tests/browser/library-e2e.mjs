@@ -196,6 +196,7 @@ try {
       requests.push(method + ' ' + path + url.search);
       const json = (value, status = 200) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(value) });
       if (method === 'GET' && path === '/api/risks/reminders') return json({ count: 0 });
+      if (method === 'GET' && path === '/api/risks/reminders/stream') return request.respond({ status: 204 });
       if ((method === 'GET' && path === '/api/auth/me') || (method === 'POST' && path === '/api/auth/session/renew')) {
         return json({ user: { id: actorId, username: 'library-test', displayName: currentActorName(), role: actorRole, documentPermission: actorPermission, active: true, createdAt } });
       }

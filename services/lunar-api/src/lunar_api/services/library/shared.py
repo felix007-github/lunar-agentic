@@ -15,17 +15,21 @@ from lunar_api.repositories.documents.risk_resolutions import RiskResolutionRepo
 from lunar_api.repositories.documents.store import Store
 from lunar_api.repositories.library.contract_index import ContractIndex
 from lunar_api.repositories.library.ids import LibraryIdStore
+from lunar_api.repositories.library.listing import ListingQuery
 from lunar_api.runtime.tenancy import user_settings
 from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.services.library.service import LibraryService
+from lunar_api.services.risks.scanner import RULES_VERSION, RiskScanner
 from lunar_api.storage.database import PostgresDatabase
 from lunar_api.storage.migrations import apply_migrations
+from lunar_api.storage.risk_reminders import RiskReminderEvents
 
 _OWNER = re.compile(r"[0-9a-f]{32}\Z")
 _OWNER_CACHE_SECONDS = 30.0
 _ITEMS_CACHE_SECONDS = 10.0
 _MAX_OWNER_LIBRARIES = 64
 _MAX_ITEMS_ENTRIES = 64
+_OWNER_OPEN_STRIPES = 4
 
 
 def _not_found():
@@ -47,11 +51,15 @@ class SharedLibraryCatalog:
         self.database = base_database
         self.ids = LibraryIdStore(base_database)
         self.contract_index = ContractIndex(self)
+        self.risk_scanner = RiskScanner(self)
+        self.risk_reminders = RiskReminderEvents(base_database)
         self.preindex = None
         self._libraries: OrderedDict[str, _OwnerLibrary] = OrderedDict()
         self._owners_cache: tuple[float, list[dict]] | None = None
         self._items_cache: OrderedDict[str, tuple[int, float, list[dict]]] = OrderedDict()
+        self._source_generation = 0
         self._lock = threading.RLock()
+        self._owner_open_locks = tuple(threading.Lock() for _ in range(_OWNER_OPEN_STRIPES))
         self._closed = False
 
     def _require_open(self):
@@ -164,51 +172,77 @@ class SharedLibraryCatalog:
                 )
             owners = [dict(row) for row in rows]
             if identifier is None:
-                self._owners_cache = (now, owners)
+                # A startup scan can precede the first registration. There may
+                # be no upload notification before the first catalog read.
+                self._owners_cache = (now, owners) if owners else None
             return list(owners)
 
-    def _library_for(self, owner):
+    def _library_for(self, owner, *, published_only=False):
         """Resolve paths and namespaces exclusively from the server's account registry."""
+        owner_id, prefix = owner["id"], owner["storage_prefix"]
+        scoped = user_settings(
+            self.settings, self.database, {"id": owner_id, "storagePrefix": prefix}
+        )
+        cached = self.cached_library(owner_id, prefix)
+        if cached is not None:
+            return cached
+
+        # Bound concurrent cold opens and serialize opens for the same owner.
+        # A pool checkout must never hold the shared catalog cache lock.
+        with self._owner_open_locks[hash(owner_id) % len(self._owner_open_locks)]:
+            cached = self.cached_library(owner_id, prefix)
+            if cached is not None:
+                return cached
+
+            opened = self._open_library(scoped, published_only=published_only)
+            evicted = None
+            try:
+                with self._lock:
+                    self._require_open()
+                    if opened is None:
+                        return None
+                    self._libraries[owner_id] = opened
+                    if len(self._libraries) > _MAX_OWNER_LIBRARIES:
+                        _, evicted = self._libraries.popitem(last=False)
+            except BaseException:
+                if opened is not None and opened.owned_database is not None:
+                    opened.owned_database.close()
+                raise
+            if evicted is not None and evicted.owned_database is not None:
+                evicted.owned_database.close()
+            self._require_open()
+            return opened.library
+
+    def cached_library(self, owner_id, prefix):
+        """Only reuse an already opened store for a candidate's routing hint."""
         with self._lock:
             self._require_open()
-            owner_id, prefix = owner["id"], owner["storage_prefix"]
-            scoped = user_settings(
-                self.settings, self.database, {"id": owner_id, "storagePrefix": prefix}
-            )
             cached = self._libraries.get(owner_id)
-            if cached is not None:
-                if cached.prefix != prefix:
-                    raise ServiceError(503, "资料存储身份已变化，请重启服务后重试。")
-                self._libraries.move_to_end(owner_id)
-                return cached.library
-            # Checking through an existing root schema creates neither an empty
-            # user's documents schema nor a pool for every registered account.
-            with closing(self.database.existing_connection("auth")) as db:
-                exists = db.execute(
-                    "SELECT to_regclass(?)", (prefix + "_documents.files",)
-                ).fetchone()[0]
-            if exists is None:
+            if cached is None:
                 return None
-            owned = None
-            database = self.database
-            if prefix != self.database.schema_prefix:
-                owned = database = PostgresDatabase(self.database.dsn, prefix, max_size=2)
-            try:
-                database.validate_file_root(scoped.paths["documents"])
-                # Shared reads must not run DDL or create owner directories.
-                documents = Store(scoped.paths["documents"], database=database, initialize=False)
-                library = LibraryService(documents, initialize=False)
-            except BaseException:
-                if owned is not None:
-                    owned.close()
-                raise
-            self._libraries[owner_id] = _OwnerLibrary(prefix, library, owned)
+            if cached.prefix != prefix:
+                raise ServiceError(503, "资料存储身份已变化，请重启服务后重试。")
             self._libraries.move_to_end(owner_id)
-            while len(self._libraries) > _MAX_OWNER_LIBRARIES:
-                _evicted_id, evicted = self._libraries.popitem(last=False)
-                if evicted.owned_database is not None:
-                    evicted.owned_database.close()
-            return library
+            return cached.library
+
+    def _open_library(self, scoped, *, published_only):
+        prefix, directory = scoped.database_schema_prefix, scoped.paths["documents"]
+        # Checking through the root registry pool avoids creating a schema or
+        # pool for an account without document storage.
+        if not self.database.has_owner_documents(prefix, directory, published_only=published_only):
+            return None
+        owned = None
+        database = self.database
+        if prefix != database.schema_prefix:
+            owned = database = PostgresDatabase(database.dsn, prefix, max_size=2)
+        try:
+            database.validate_file_root(directory)
+            documents = Store(directory, database=database, initialize=False)
+            return _OwnerLibrary(prefix, LibraryService(documents, initialize=False), owned)
+        except BaseException:
+            if owned is not None:
+                owned.close()
+            raise
 
     def _items_for(self, owner, library):
         owner_id = owner["id"]
@@ -233,17 +267,30 @@ class SharedLibraryCatalog:
                 self._items_cache.popitem(last=False)
         return list(items)
 
+    @property
+    def source_generation(self):
+        with self._lock:
+            return self._source_generation
+
     def invalidate(self, owner_id=None):
         with self._lock:
             if self._closed:
                 return
+            self._source_generation += 1
             if owner_id is None:
                 self._items_cache.clear()
+                self._owners_cache = None
             else:
                 self._items_cache.pop(owner_id, None)
+                # Startup discovery may have cached the registry before this owner joined.
+                if self._owners_cache is not None and not any(
+                    owner["id"] == owner_id for owner in self._owners_cache[1]
+                ):
+                    self._owners_cache = None
 
     def record_change(self, owner_id, local_ids):
         self.invalidate(owner_id)
+        self.risk_scanner.schedule(owner_id, local_ids)
         if self.preindex is not None:
             self.preindex.schedule(owner_id, local_ids)
 
@@ -282,7 +329,9 @@ class SharedLibraryCatalog:
         return owner_id, local_id
 
     def risk_resolutions(self, owner_id):
-        return RiskResolutionRepository(self._owner_library(owner_id).database)
+        return RiskResolutionRepository(
+            self._owner_library(owner_id).database, platform_prefix=self.database.schema_prefix
+        )
 
     def risk_assignees(self, identifier: str | None = None) -> list[dict]:
         """Only expose the public identity needed to select an active document editor."""
@@ -298,15 +347,39 @@ class SharedLibraryCatalog:
                 rows = db.execute(query + " ORDER BY display_name, username")
             return [dict(row) for row in rows]
 
-    def expiry_reminder_count(self, assignee_id, through):
+    def risk_assignee_issues(self, identifiers) -> dict[str, str]:
+        """Check live account permissions without exposing the account directory."""
+        requested = set(identifiers)
+        if not requested:
+            return {}
+        issues = dict.fromkeys(requested, "unavailable")
+        with closing(self.database.existing_connection("auth")) as db:
+            for identifier, disabled, role, permission in db.execute(
+                "SELECT id, disabled, role, document_permission FROM users WHERE id=ANY(?::text[])",
+                (list(requested),),
+            ):
+                if disabled:
+                    issues[identifier] = "disabled"
+                elif can_edit_documents({"role": role, "documentPermission": permission}):
+                    del issues[identifier]
+                else:
+                    issues[identifier] = "read_only"
+        return issues
+
+    def expiry_reminders(self, assignee_id, through, *, include_reassignments):
         count = 0
+        assigned = []
         for owner in self._owners():
-            library = self._library_for(owner)
+            library = self._library_for(owner, published_only=True)
             if library is not None:
-                count += RiskResolutionRepository(library.database).expiry_reminder_count(
-                    assignee_id, through
-                )
-        return count
+                repository = RiskResolutionRepository(library.database)
+                count += repository.expiry_reminder_count(assignee_id, through)
+                if include_reassignments:
+                    assigned.extend(
+                        repository.pending_expiry_assignees(rules_version=RULES_VERSION)
+                    )
+        issues = self.risk_assignee_issues(assigned)
+        return count, sum(identifier in issues for identifier in assigned)
 
     def risk_actor_names(self, actor_ids):
         if not actor_ids:
@@ -332,6 +405,10 @@ class SharedLibraryCatalog:
             self._libraries.clear()
             self._items_cache.clear()
             self._owners_cache = None
+        # Openers stop at the closed check and dispose of any unpublished pool.
+        for lock in self._owner_open_locks:
+            with lock:
+                pass
         for database in owned:
             database.close()
 
@@ -393,23 +470,20 @@ class SharedLibraryView:
 
     def list(self, *, item_id: str = "", **params):
         self.catalog._require_open()
-        items = []
         if identifier := item_id.strip():
-            item = self._list_item(identifier)
-            if item is not None:
-                items.append(item)
+            result = self.local.exact_listing(
+                self._list_item(identifier), ListingQuery(include_uploader_names=False, **params)
+            )
         else:
+            schemas = []
             for owner in self.catalog._owners():
                 owner_id = owner["id"]
                 library = (
                     self.local if owner_id == self.owner_id else self.catalog._library_for(owner)
                 )
                 if library is not None:
-                    items.extend(
-                        {**item, "ownerId": owner_id}
-                        for item in self.catalog._items_for(owner, library)
-                    )
-        result = LibraryService.project(items, include_uploader_names=not identifier, **params)
+                    schemas.append((owner_id, library.database.schema_name("documents")))
+            result = self.local.list_catalog(schemas, ListingQuery(**params))
         result["items"] = self._publish_items(
             (item.pop("ownerId"), item) for item in result["items"]
         )

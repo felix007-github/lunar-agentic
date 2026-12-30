@@ -259,8 +259,8 @@ def test_id_filter_reads_only_visible_metadata_without_enumerating_documents(
         pytest.fail("Exact ID lookup must not enumerate resources or read document files")
 
     library = app.state.library
-    for name in ("_file_items", "_reference_items", "resolve"):
-        monkeypatch.setattr(library, name, forbidden)
+    monkeypatch.setattr(library, "list_catalog", forbidden)
+    monkeypatch.setattr(library, "resolve", forbidden)
     for name in ("list_files", "list_html_documents", "file_path"):
         monkeypatch.setattr(app.state.documents.store, name, forbidden)
 
@@ -281,6 +281,28 @@ def test_id_filter_reads_only_visible_metadata_without_enumerating_documents(
         assert response.status_code == 200, response.text
         assert response.json()["items"] == []
         assert response.json()["counts"] == {"file": 0, "reference": 0}
+
+
+def test_listing_accepts_null_characters_and_large_pages(environment):
+    client, app = environment
+    upload(client, [("Policy.html", b"<p>Fixture policy</p>", "text/html")])
+    seed_snapshots(app.state.library, [reference("REAL", "Reference body")])
+    original = client.get("/api/library").json()
+    assert original["total"] == 2
+    assert original["counts"] == {"file": 1, "reference": 1}
+    assert original["uploaderNames"] == ["原始文档"]
+
+    for filter_name in ("q", "title", "uploader", "uploader_name"):
+        response = client.get("/api/library", params={filter_name: "原始\0文档"})
+        assert response.status_code == 200, response.text
+        assert response.json() == original | {"items": [], "total": 0}
+    mixed = client.get("/api/library", params={"uploader_name": ["原始\0文档", "原始文档"]})
+    assert mixed.json() == original
+
+    page = 2**63 + 1
+    response = client.get("/api/library", params={"page": page, "size": 2})
+    assert response.status_code == 200, response.text
+    assert response.json() == original | {"items": [], "page": page, "size": 2}
 
 
 def test_standalone_uploads_are_listed_downloadable_and_retained(environment):

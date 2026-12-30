@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from contextlib import closing
 from secrets import token_hex
 
+from psycopg import sql
+
 from lunar_api.storage.database import DBConnection, PostgresDatabase
 from lunar_api.storage.migrations import apply_migrations, register
 
@@ -59,12 +61,26 @@ class LibraryIdStore:
         unique_ids = list(dict.fromkeys(local_ids))
         if not unique_ids:
             return {}
+        # Already published items need only a single read, without setting
+        # search_path or starting an allocation transaction on every snapshot.
+        table = sql.Identifier(self.database.schema_name("auth"), "library_item_ids")
+        ids = dict(
+            self.database.read_rows(
+                sql.SQL(
+                    "SELECT local_id,id FROM {} WHERE owner_id=%s AND local_id = ANY(%s::text[])"
+                ).format(table),
+                (owner_id, unique_ids),
+            )
+        )
+        if len(ids) == len(unique_ids):
+            return ids
         with closing(self.database.connect("auth")) as db, db:
+            # Another publisher may have allocated some or all IDs in the meantime.
+            db.begin_write()
             ids = self._lookup(db, owner_id, unique_ids)
             missing = [local_id for local_id in unique_ids if local_id not in ids]
             if not missing:
                 return ids
-            db.begin_write()
             for _ in range(8):
                 db.execute(
                     "INSERT INTO library_item_ids (owner_id,local_id,id) "
@@ -144,3 +160,56 @@ class LibraryIdStore:
                     (identifiers,),
                 )
             }
+
+    def resolve_registered(self, identifiers: Iterable[str]) -> dict[str, tuple[str, str, str]]:
+        """Read public mappings and their owners' current storage identities in one query."""
+        valid = list(
+            {
+                identifier
+                for identifier in identifiers
+                if isinstance(identifier, str) and _PUBLIC_ID.fullmatch(identifier)
+            }
+        )
+        if not valid:
+            return {}
+        schema = self.database.schema_name("auth")
+        rows = self.database.read_rows(
+            sql.SQL("""
+                SELECT item.id, item.owner_id, item.local_id, owner.storage_prefix
+                FROM {} AS item JOIN {} AS owner ON owner.id = item.owner_id
+                WHERE item.id = ANY(%s::text[])
+                """).format(
+                sql.Identifier(schema, "library_item_ids"), sql.Identifier(schema, "users")
+            ),
+            (valid,),
+        )
+        return {
+            identifier: (owner_id, local_id, prefix)
+            for identifier, owner_id, local_id, prefix in rows
+        }
+
+    def registered_html_documents(self, store, owner_id, bindings):
+        """Verify public IDs, current storage ownership and publication in one statement."""
+        schema = self.database.schema_name("auth")
+        query = sql.SQL("""
+            SELECT doc.* FROM unnest(%s::text[], %s::text[]) AS expected(public_id, document_id)
+            JOIN {items} item ON item.id = expected.public_id
+                AND item.local_id = 'html:' || expected.document_id
+            JOIN {users} account ON account.id = item.owner_id
+            JOIN ({documents}) doc ON doc.id = expected.document_id
+            WHERE account.id = %s AND account.storage_prefix = %s AND doc.retained
+            """).format(
+            documents=store.library_html_query(),
+            items=sql.Identifier(schema, "library_item_ids"),
+            users=sql.Identifier(schema, "users"),
+        )
+        return store.database.read_rows(
+            query,
+            (
+                list(bindings),
+                [key.removeprefix("html:") for key in bindings.values()],
+                owner_id,
+                store.database.schema_prefix,
+            ),
+            mapping_rows=True,
+        )

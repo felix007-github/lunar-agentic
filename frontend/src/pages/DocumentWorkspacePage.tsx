@@ -40,6 +40,7 @@ import { useRevealContractCitation } from "../hooks/editor/useRevealContractCita
 
 const STALE_RISK_CITATION = "资料版本已变化，请返回 Dashboard 刷新后查看。";
 const UNAVAILABLE_RISK_CITATION = "无法核验这条原文依据，请返回 Dashboard 后重试。";
+const STALE_PDF_CHAT_CITATION = "无法核验这条 PDF 引用的资料版本，请返回 Assistant 重新提问。";
 
 type RiskCitation = { version: string; issue?: string };
 type CitationResolution = { citation?: ContractCitation; issue?: string };
@@ -178,9 +179,14 @@ function LibraryReadOnlyWorkspace({ detail, onClose, contractCitation, citationP
   const isPdf = detail.item.fileType === "application/pdf";
   const version = isPdf ? detail.item.pdfVersion : detail.item.htmlVersion;
   const wrongFormat = riskCitation && contractCitation && isPdf !== (contractCitation.page !== undefined);
-  const citationIssue = riskCitationIssue(riskCitation, version) ?? (wrongFormat ? UNAVAILABLE_RISK_CITATION : undefined);
+  const riskIssue = riskCitationIssue(riskCitation, version) ?? (wrongFormat ? UNAVAILABLE_RISK_CITATION : undefined);
+  const invalidPdfChatCitation = !riskCitation && contractCitation?.page !== undefined
+    && (!isPdf || !contractCitation.pdfVersion || contractCitation.pdfVersion !== version);
+  const citationIssue = riskIssue ?? (invalidPdfChatCitation ? STALE_PDF_CHAT_CITATION : undefined);
   return <LibraryMaterialPreview detail={detail} onClose={onClose} contractCitation={citationIssue ? undefined : contractCitation}
-    workspaceNotice={<RiskCitationNotice issue={citationIssue} />}
+    workspaceNotice={invalidPdfChatCitation
+      ? <Alert type="warning" showIcon message={STALE_PDF_CHAT_CITATION} />
+      : <RiskCitationNotice issue={riskIssue} />}
     editPresence={lease.editor ? <DocumentEditPresence state="locked" editor={lease.editor} /> : undefined} />;
 }
 

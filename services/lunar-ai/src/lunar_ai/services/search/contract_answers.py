@@ -1,7 +1,6 @@
 """Grounded Assistant answers over company matches in the Data Bank."""
 
 import re
-from asyncio import to_thread as run_blocking
 from collections import Counter, deque
 from dataclasses import dataclass
 from datetime import date
@@ -426,7 +425,7 @@ def _citation_ids(value, evidence):
 
 
 async def answer_contract_question(
-    lookup,
+    contracts,
     company,
     counterparty,
     question,
@@ -435,16 +434,15 @@ async def answer_contract_question(
     company_aliases: CompanyAliases | None = None,
 ):
     aliases = company_aliases or CompanyAliases()
-    contracts = await run_blocking(lookup, counterparty, company, question=question)
     if not contracts:
         if not counterparty:
             return _result(
                 "没有找到指定的可检索合同资料。",
-                "请提供有效的资料 ID、合同名称或对方公司名称，并确认资料具有可读 HTML 正文。",
+                "请提供有效的资料 ID、合同名称或对方公司名称，并确认 HTML 或 PDF 正文可读。",
             )
         return _result(
             f"在 Data Bank 的「合同协议」中没有找到同时提及{company}和{counterparty}的可检索正文。",
-            "可以提供对方全称，或确认合同已入库并具备可读的 HTML 正文。",
+            "可以提供对方全称，或确认合同已入库且 HTML 或 PDF 正文可读。",
         )
     if len(contracts) > 1:
         titles = "\n".join(
@@ -564,5 +562,7 @@ async def answer_contract_question(
         f"根据 Data Bank 中的《{contract['title']}》整理如下。",
         "".join(limitations) or "依据这份合同当前可检索的正文。",
         points=points,
-        sources=_locate_sources(contract["blocks"], used.values()),
+        sources=_locate_sources(
+            contract["blocks"], used.values(), pdf_version=contract.get("pdfVersion")
+        ),
     )

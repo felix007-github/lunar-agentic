@@ -8,11 +8,7 @@ import type {
   CreateAiEditorContextOptions,
 } from '../../plugins/ai/index';
 import type { HtmlEditorMode } from '../utils/types';
-import type {
-  RichEditorPort,
-  RichEditorWithAiPreviewNavigation,
-  RichEditorWithAiRetrieval,
-} from './editor-ports';
+import type { RichEditorPort } from './editor-ports';
 const unavailableContext: AiEditorContextResult = {
   ok: false,
   code: 'source-state-unavailable',
@@ -69,9 +65,7 @@ export class HtmlEditorAiBridge {
       };
     }
     return (
-      (
-        this.getRichEditor() as RichEditorWithAiRetrieval | undefined
-      )?.getAiRetrievalCatalog?.() || unavailableRetrievalCatalog
+      this.getRichEditor()?.getAiRetrievalCatalog?.() || unavailableRetrievalCatalog
     );
   }
   async holdSelection(): Promise<boolean> {
@@ -106,9 +100,7 @@ export class HtmlEditorAiBridge {
       return false;
     }
     return (
-      (await (
-        this.getRichEditor() as RichEditorWithAiPreviewNavigation | undefined
-      )?.revealAiEditPreviewChange?.(operationId)) || false
+      (await this.getRichEditor()?.revealAiEditPreviewChange?.(operationId)) || false
     );
   }
   async acceptPreview(): Promise<AiEditPreviewActionResult> {
@@ -126,9 +118,7 @@ export class HtmlEditorAiBridge {
   async revealNode(reference: AiEditNodeReference): Promise<boolean> {
     if (this.getMode() !== 'rich') return false;
     return (
-      (await (
-        this.getRichEditor() as RichEditorWithAiPreviewNavigation | undefined
-      )?.revealAiEditNode?.(reference)) || false
+      (await this.getRichEditor()?.revealAiEditNode?.(reference)) || false
     );
   }
   async rejectPreview(): Promise<AiEditPreviewActionResult> {

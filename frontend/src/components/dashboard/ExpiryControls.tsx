@@ -1,6 +1,7 @@
-import { Button } from "antd";
+import { Button, Popconfirm } from "antd";
 import { useEffect, useState } from "react";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
+import { subscribeRiskReminders } from "@/services/risk-reminders";
 import { risksApi, type RiskAssignee, type RiskItem } from "@/services/risks-api";
 import type { RiskAction } from "./risk-status";
 
@@ -14,8 +15,12 @@ interface ExpiryControlsProps {
 export default function ExpiryControls({ item, pending, disabled, onAction }: Readonly<ExpiryControlsProps>) {
   const [assignees, setAssignees] = useState<RiskAssignee[] | null>();
   const [assigneeId, setAssigneeId] = useState(item.assigneeId ?? "");
-  const [retry, setRetry] = useState(0);
+  const [assigneeRequest, setAssigneeRequest] = useState(0);
   const changed = Boolean(assigneeId && assigneeId !== item.assigneeId);
+
+  useEffect(() => subscribeRiskReminders(change => {
+    if (change === "access") setAssigneeRequest(value => value + 1);
+  }), []);
 
   useEffect(() => {
     if (!item.canAssign) return;
@@ -27,17 +32,29 @@ export default function ExpiryControls({ item, pending, disabled, onAction }: Re
       if (!signal.aborted) setAssignees(null);
     });
     return () => controller.abort();
-  }, [item.canAssign, retry]);
+  }, [item.canAssign, assigneeRequest]);
 
   return (
     <>
       {item.canAssign && <div className="risk-detail__assignment">
-        <label htmlFor="risk-expiry-assignee">{item.assigneeId ? "变更负责人" : "指定负责人"}</label>
+        <div className="risk-detail__assignment-header">
+          <label htmlFor="risk-expiry-assignee">{item.reassignmentReason ? "改派负责人" : item.assigneeId ? "变更负责人" : "指定负责人"}</label>
+          {item.assigneeId && item.assignedAt && <Popconfirm
+            title={`确认取消 ${item.assigneeName || "当前负责人"} 的分派吗？`}
+            description="该事项将恢复为未指定，相关提醒将消失。"
+            placement="topRight" destroyOnHidden
+            styles={{ root: { maxWidth: "min(336px, calc(100vw - 24px))", overflowWrap: "anywhere" } }}
+            okText="确认取消" cancelText="保留分派"
+            disabled={disabled || changed} onConfirm={() => onAction("unassign")}>
+            <Button type="link" size="small" htmlType="button" disabled={disabled || changed}
+              loading={pending === "unassign"}>取消分派</Button>
+          </Popconfirm>}
+        </div>
         {assignees === null ? <div role="alert">
           负责人列表暂时无法加载。
           <Button size="small" disabled={disabled} onClick={() => {
             setAssignees(undefined);
-            setRetry(value => value + 1);
+            setAssigneeRequest(value => value + 1);
           }}>重试</Button>
         </div> : <div className="risk-detail__assignment-fields">
           <select id="risk-expiry-assignee" aria-label="负责人" value={assigneeId}

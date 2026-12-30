@@ -7,6 +7,8 @@ import { AuthStatus } from "@/auth/AuthStatus";
 import { canEditDocuments } from "@/auth/types";
 import { useAuth } from "@/auth/useAuth";
 import { sessionRequestSignal } from "@/services/authenticated-fetch.mjs";
+import { startRiskReminderStream } from "@/services/risk-reminder-stream";
+import { subscribeRiskReminders } from "@/services/risk-reminders";
 import { risksApi } from "@/services/risks-api";
 
 type PlatformSidebarProps = Readonly<{
@@ -19,36 +21,56 @@ type PlatformSidebarProps = Readonly<{
   onToggleCollapsed: () => void;
 }>;
 
-function ExpiryReminders() {
-  const [count, setCount] = useState(0);
+function ExpiryReminders({ isAdmin }: Readonly<{ isAdmin: boolean }>) {
+  const [reminders, setReminders] = useState<{ count: number; reassignCount?: number }>();
   useEffect(() => {
     const controller = new AbortController();
     const signal = sessionRequestSignal(controller.signal);
     let loading = false;
+    let refreshAgain = false;
     async function refresh() {
-      if (signal.aborted || loading || document.hidden) return;
+      if (signal.aborted) return;
+      if (loading) {
+        refreshAgain = true;
+        return;
+      }
       loading = true;
       try {
         const result = await risksApi.reminders(signal);
-        if (!signal.aborted) setCount(result.success ? result.data.count : 0);
+        if (!signal.aborted) setReminders(result.success ? result.data : undefined);
       } catch {
-        if (!signal.aborted) setCount(0);
+        if (!signal.aborted) setReminders(undefined);
       } finally {
         loading = false;
+        if (refreshAgain) {
+          refreshAgain = false;
+          void refresh();
+        }
       }
     }
-    void refresh();
-    const timer = window.setInterval(refresh, 5 * 60_000);
-    document.addEventListener("visibilitychange", refresh);
+    function refreshVisible() {
+      if (!document.hidden) void refresh();
+    }
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 5 * 60_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    const unsubscribe = subscribeRiskReminders(refresh);
     return () => {
       controller.abort();
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      unsubscribe();
     };
   }, []);
 
+  const personal = reminders?.count ?? 0;
+  const reassign = isAdmin ? reminders?.reassignCount ?? 0 : 0;
+  const count = personal + reassign;
   if (!count) return null;
-  const description = `你负责的 ${count} 份合同已到期或将在 7 天内到期`;
+  const description = [
+    personal > 0 && `你负责的 ${personal} 份合同已到期或将在 7 天内到期`,
+    reassign > 0 && `有 ${reassign} 份合同需改派`,
+  ].filter(Boolean).join("，");
   return (
     <span className="app-navigation-reminders" role="status" title={description} aria-label={description}>
       {count > 99 ? "99+" : count}
@@ -57,8 +79,11 @@ function ExpiryReminders() {
 }
 
 export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileToggle, onCloseMenu, onToggleMenu, onToggleCollapsed }: PlatformSidebarProps) {
-  const { phase, user } = useAuth();
+  const { phase, user, revalidate } = useAuth();
   const accountId = phase === "authenticated" ? user?.id : undefined;
+  useEffect(() => {
+    if (accountId) return startRiskReminderStream(revalidate);
+  }, [accountId, revalidate]);
   const collapseLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const navigation = [
     {
@@ -129,7 +154,7 @@ export function PlatformSidebar({ pathname, collapsed, navigationOpen, mobileTog
               </span>
               <span className="app-navigation-label">{item.label}</span>
               {item.to === "/" && !item.active && accountId && canEditDocuments(user) && (
-                <ExpiryReminders key={accountId} />
+                <ExpiryReminders key={`${accountId}:${user?.role}`} isAdmin={user?.role === "admin"} />
               )}
             </Link>
           ))}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import PurePath
@@ -18,6 +19,7 @@ from lunar_api.repositories.documents.store import (
     HtmlDocumentNotFound,
     InvalidHtml,
 )
+from lunar_api.repositories.library.listing import ListingQuery, read_listing
 from lunar_api.storage.database import table_columns
 from lunar_api.storage.migrations import apply_migrations, register
 
@@ -141,18 +143,10 @@ class LibraryService:
             "htmlFileId": document["html_file_id"],
         } | _provenance(document)
 
-    def _file_items(self):
-        documents, _ = self.documents.list_html_documents(size=2**31 - 1)
-        by_id = {row["id"]: row for row in self.documents.list_files()}
-        return [
-            self._format_html_item(document, by_id[document["html_file_id"]])
-            for document in documents
-            if document["html_file_id"] in by_id
-        ] + [self._file_item(row) for row in by_id.values() if row["file_type"] != "text/html"]
-
     @staticmethod
-    def _reference_item(row, *, size=None):
-        metadata = json.loads(row["metadata_json"])
+    def _reference_item(row, *, size=None, metadata=None):
+        if metadata is None:
+            metadata = json.loads(row["metadata_json"])
         return {
             "id": "reference:" + row["id"],
             "source": "reference",
@@ -171,15 +165,6 @@ class LibraryService:
             "canDelete": True,
         } | _provenance(row)
 
-    def _reference_items(self):
-        with closing(self._connect()) as db:
-            rows = db.execute("SELECT * FROM library_references ORDER BY created_at,id").fetchall()
-        return [
-            self._reference_item(row)
-            for row in rows
-            if json.loads(row["metadata_json"])["synthetic"] is False
-        ]
-
     @staticmethod
     def _searchable(item):
         fields = [item["title"], item["sourceId"], item["filename"]]
@@ -189,13 +174,35 @@ class LibraryService:
             fields.extend(str(origin[key]) for key in ("title", "sourceId", "jurisdiction", "year"))
         return " ".join(fields).casefold()
 
-    def list(self, *, item_id: str = "", **query):
+    def list(self, *, item_id: str = "", **params):
         if identifier := item_id.strip():
-            item = self.list_item(identifier)
-            return self.project(
-                [item] if item is not None else [], include_uploader_names=False, **query
+            return self.exact_listing(
+                self.list_item(identifier), ListingQuery(include_uploader_names=False, **params)
             )
-        return self.project(self._file_items() + self._reference_items(), **query)
+        return self.list_catalog(
+            [(None, self.database.schema_name("documents"))], ListingQuery(**params)
+        )
+
+    def list_catalog(self, owners: list[tuple[str | None, str]], query: ListingQuery) -> dict:
+        result = read_listing(self.database, owners, query)
+        result["items"] = [self._catalog_item(row) for row in result["items"]]
+        return result
+
+    @classmethod
+    def _catalog_item(cls, row):
+        if row["kind"] == "html":
+            item = cls._format_html_item({**row, "html_filename": row["filename"]}, row)
+        elif row["kind"] == "reference":
+            item = cls._reference_item(
+                {**row, "title": row["original_title"], "updated_at": row["update_at"]},
+                size=row["size"],
+                metadata=row["metadata"],
+            )
+        else:
+            item = cls._file_item(row)
+        if row["owner_id"] is not None:
+            item["ownerId"] = row["owner_id"]
+        return item
 
     def list_item(self, identifier, *, published_only=False):
         """Look up metadata for one visible listing row by its exact local identifier."""
@@ -226,65 +233,48 @@ class LibraryService:
             return None
         return self._reference_item(row, size=row["content_size"])
 
+    def list_html_items(self, local_ids: Iterable[str]) -> dict[str, tuple[dict, bool]]:
+        """Read current metadata and retention by exact, owner-local HTML identity."""
+        document_ids = [item[5:] for item in local_ids if item.startswith("html:")]
+        return self.html_items_from_rows(self.documents.get_library_html_documents(document_ids))
+
+    def published_pdfs(self, local_ids: Iterable[str]) -> dict[str, dict]:
+        file_ids = (key[5:] for key in local_ids if key.startswith("file:"))
+        return {
+            "file:" + row["id"]: self._file_item(row)
+            for row in self.documents.get_published_pdfs(file_ids)
+        }
+
     @classmethod
-    def project(
-        cls,
-        items,
-        *,
-        page=1,
-        size=10,
-        q="",
-        source="all",
-        title="",
-        uploader="",
-        uploader_name: str | list[str] | None = None,
-        document_type: DocumentTypeFilter | list[DocumentTypeFilter] | None = None,
-        intake_source: list[IntakeSourceFilter] | None = None,
-        include_uploader_names=True,
-    ):
-        counts = {
-            kind: sum(item["source"] == kind for item in items) for kind in ("file", "reference")
-        }
-        query = q.strip().casefold()
-        title_query = title.strip().casefold()
-        uploader_query = uploader.strip().casefold()
-        uploader_filters = (
-            (uploader_name,) if isinstance(uploader_name, str) else uploader_name or ()
-        )
-        selected_uploaders = {name.strip() for name in uploader_filters} - {""}
-        type_filters = (document_type,) if isinstance(document_type, str) else document_type or ()
-        selected_types = {None if value == "uncategorized" else value for value in type_filters}
-        selected_intakes = {
-            None if value == "unrecorded" else value for value in intake_source or ()
-        }
-        selected = [
-            item
-            for item in items
-            if (source == "all" or item["source"] == source)
-            and (not query or query in cls._searchable(item))
-            and (not title_query or title_query in (item["title"] or item["filename"]).casefold())
-            and (not uploader_query or uploader_query in item["uploaderName"].casefold())
-            and (not selected_uploaders or item["uploaderName"] in selected_uploaders)
-            and (not selected_types or item["documentType"] in selected_types)
-            and (not selected_intakes or item["intakeSource"] in selected_intakes)
-        ]
-        selected.sort(
-            key=lambda item: (item.get("lastModifiedAt") or item["updatedAt"], item["id"]),
-            reverse=True,
-        )
-        offset = (page - 1) * size
-        result = {
-            "items": selected[offset : offset + size],
-            "total": len(selected),
-            "page": page,
-            "size": size,
-            "counts": counts,
-        }
-        if include_uploader_names:
-            result["uploaderNames"] = sorted(
-                {item["uploaderName"] for item in items}, key=lambda name: (name.casefold(), name)
+    def html_items_from_rows(cls, rows):
+        items = {}
+        for document in rows:
+            item = cls._format_html_item(
+                document,
+                {"size": document["file_size"], "display_name": document["file_display_name"]},
             )
-        return result
+            items[item["id"]] = item, document["retained"]
+        return items
+
+    @classmethod
+    def exact_listing(cls, item, query):
+        if item is None:
+            return query.response([], total=0)
+        matched = (
+            query.source in ("all", item["source"])
+            and (not query.q or query.q in cls._searchable(item))
+            and (not query.title or query.title in (item["title"] or item["filename"]).casefold())
+            and (not query.uploader or query.uploader in item["uploaderName"].casefold())
+            and (not query.uploaders or item["uploaderName"] in query.uploaders)
+            and (not query.document_types or item["documentType"] in query.document_types)
+            and (not query.intake_sources or item["intakeSource"] in query.intake_sources)
+        )
+        return query.response(
+            [item] if matched and query.page == 1 and query.size > 0 else [],
+            total=int(matched),
+            file=int(item["source"] == "file"),
+            reference=int(item["source"] == "reference"),
+        )
 
     def _identity(self, identifier):
         match = _IDENTIFIER.fullmatch(identifier)

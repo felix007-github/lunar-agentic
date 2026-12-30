@@ -1,5 +1,6 @@
 import asyncio
-from contextlib import suppress
+from contextlib import aclosing, suppress
+from time import perf_counter
 
 from fastapi.responses import StreamingResponse
 
@@ -73,6 +74,16 @@ def _is_current_session(reauthenticate, actor):
     )
 
 
+def _has_reply_text(kind, value):
+    if kind == "delta":
+        content = value.get("text")
+    elif kind == "done":
+        content = value.get("assistantMessage", {}).get("content")
+    else:
+        return False
+    return isinstance(content, str) and bool(content.strip())
+
+
 class ReservedStreamingResponse(StreamingResponse):
     def __init__(self, *args, release, **kwargs):
         self.release = release
@@ -80,7 +91,9 @@ class ReservedStreamingResponse(StreamingResponse):
 
     async def __call__(self, scope, receive, send):
         try:
-            return await super().__call__(scope, receive, send)
+            # A failed ASGI send can leave the generator suspended at its last yield.
+            async with aclosing(self.body_iterator):
+                return await super().__call__(scope, receive, send)
         finally:
             self.release()
 
@@ -99,6 +112,7 @@ async def chat_response(
     reauthenticate=None,
 ):
     """Keep this conversation reserved through streaming and disconnected cancellation."""
+    started = perf_counter()
 
     async def output():
         queue = asyncio.Queue(maxsize=32)
@@ -137,17 +151,38 @@ async def chat_response(
                 lease.release()
 
         task = asyncio.create_task(run())
+        first_reply = None
+        status = "cancelled"
+        cached = None
         try:
             while True:
                 kind, value = await queue.get()
-                yield event(kind, value)
+                packet = event(kind, value)
+                if first_reply is None and _has_reply_text(kind, value):
+                    first_reply = perf_counter()
+                yield packet
                 if kind == "done":
+                    status = "completed"
+                    cached = value["cached"]
                     search_event(
                         "stream.done", request_id, chat_id, inlineAnswer="assistantMessage" in value
                     )
-                if kind in ("done", "error"):
+                    break
+                if kind == "error":
+                    status = "failed"
                     break
         finally:
+            search_event(
+                "stream.finished",
+                request_id,
+                chat_id,
+                status=status,
+                cached=cached,
+                serverFirstReplyMs=round((first_reply - started) * 1000, 3)
+                if first_reply is not None
+                else None,
+                serverTotalMs=round((perf_counter() - started) * 1000, 3),
+            )
             if not task.done():
                 task.cancel()
             with suppress(asyncio.CancelledError):

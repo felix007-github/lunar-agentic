@@ -118,8 +118,11 @@ def _locate_quote(document, hit, identifier, quote):
                 "locationQuote": location_quote,
             }
         ],
+        pdf_version=document.get("pdfVersion"),
     )
-    if not isinstance(resolved.get("location"), dict):
+    if not isinstance(resolved.get("location"), dict) or (
+        "pdfVersion" in document and "page" not in resolved
+    ):
         raise _invalid()
     return resolved
 
@@ -195,7 +198,7 @@ def _sources(result, chunks, documents):
 
 
 async def answer_library_question(
-    snapshot, validate, question, complete, *, remote=None, search_terms=()
+    snapshot, validate, question, complete, *, remote=None, search_terms=(), on_retrieval=None
 ):
     """Keep authorization and publication checks outside the AI execution service."""
     options = {"search_terms": search_terms} if search_terms else {}
@@ -241,12 +244,33 @@ async def answer_library_question(
         payload["paymentSectionRecovery"] = True
 
     model_calls = 0
+    retrieval_metadata = {}
 
-    async def checked_answer(retrieval):
-        nonlocal model_calls
+    async def checked_answer(retrieval, *, fallback_reason=None):
+        nonlocal model_calls, retrieval_metadata
         chunks = _validate_hits(retrieval, retrieval_documents)
         model_calls += _model_call_count(retrieval)
         await run_blocking(validate, documents)
+        retrieval_metadata = {
+            key: retrieval[key]
+            for key in (
+                "mode",
+                "indexId",
+                "namespace",
+                "documentCount",
+                "chunkCount",
+                "fallbackReason",
+                "vectorCoverage",
+                "vectorFallbackReason",
+            )
+            if key in retrieval
+        }
+        if fallback_reason is not None:
+            if retrieval["mode"] == "lexical" and "fallbackReason" in retrieval_metadata:
+                retrieval_metadata["vectorFallbackReason"] = retrieval_metadata["fallbackReason"]
+            retrieval_metadata["fallbackReason"] = fallback_reason
+        if on_retrieval is not None:
+            on_retrieval(retrieval_metadata)
         can_fallback = remote is not None and retrieval["mode"] == "pageindex"
         try:
             result = (
@@ -272,7 +296,6 @@ async def answer_library_question(
                 raise
             return None, []
 
-    fallback_reason = None
     try:
         check_snapshot_capacity(
             len(retrieval_documents),
@@ -300,8 +323,9 @@ async def answer_library_question(
             retrieval = await remote("search.library_retrieve", {**payload, "strategy": "hybrid"})
             if isinstance(retrieval, dict) and retrieval.get("mode") == "pageindex":
                 raise _invalid()
-            result, sources = await checked_answer(retrieval)
-            fallback_reason = "pageindex_no_verified_answer"
+            result, sources = await checked_answer(
+                retrieval, fallback_reason="pageindex_no_verified_answer"
+            )
     except (EngineError, AIServiceError) as error:
         raise ServiceError(error.status, error.message) from error
     # A rename, type change, save or delete during either AI call invalidates
@@ -315,17 +339,8 @@ async def answer_library_question(
     if unreadable:
         result["summary"]["limitations"] += (
             f" 另有 {len(unreadable)} 份资料暂无可读取正文，未纳入全文检索；"
-            "可打开原件或补充带文字的 HTML。"
+            "可打开原件或补充带文字的 PDF 或 HTML。"
         )
-    retrieval_metadata = {
-        key: retrieval[key]
-        for key in ("mode", "indexId", "namespace", "documentCount", "chunkCount", "fallbackReason")
-        if key in retrieval
-    }
-    if fallback_reason is not None:
-        if retrieval_metadata.get("mode") == "lexical" and "fallbackReason" in retrieval_metadata:
-            retrieval_metadata["vectorFallbackReason"] = retrieval_metadata["fallbackReason"]
-        retrieval_metadata["fallbackReason"] = fallback_reason
     return {
         **result,
         "_modelCalls": model_calls,

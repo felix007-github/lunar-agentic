@@ -1,6 +1,11 @@
 import type { RiskResolutionStatus, RiskUrgency } from "@/services/risks-api";
 
-export type RiskAction = RiskResolutionStatus | "assign" | "undo";
+export type RiskAction = RiskResolutionStatus | "assign" | "unassign" | "undo";
+
+export const localDateTime = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
 
 export const statusLabels: Record<RiskUrgency | RiskResolutionStatus, string> = {
   overdue: "已到期",

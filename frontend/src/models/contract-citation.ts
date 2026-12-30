@@ -9,6 +9,7 @@ export type ContractCitation = {
   section?: string;
   location?: ContractSourceLocation;
   page?: number;
+  pdfVersion?: string;
   relatedQuotes: readonly string[];
 };
 
@@ -43,6 +44,8 @@ export async function resolveContractCitation(
   const message = messages.find(entry => entry.role === 'assistant' && entry.requestId === reference.requestId);
   const source = message?.sources?.find(entry => entry.id === reference.sourceId);
   if (source?.itemId !== itemId) return;
+  const { page, pdfVersion } = source;
+  if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) return;
 
   const relatedIds = new Set(message?.summary?.points.flatMap(point =>
     point.citationIds.includes(source.id) ? point.citationIds : [],
@@ -50,7 +53,13 @@ export async function resolveContractCitation(
   const relatedQuotes = message?.sources?.flatMap(entry =>
     entry.id !== source.id && entry.itemId === itemId && relatedIds.has(entry.id) ? [entry.text] : [],
   ) ?? [];
-  return { quote: source.text, section: source.section, location: source.location, relatedQuotes };
+  return {
+    quote: source.text,
+    section: source.section,
+    location: source.location,
+    relatedQuotes,
+    ...(page === undefined ? {} : { page, pdfVersion }),
+  };
 }
 
 const headings = 'h1,h2,h3,h4,h5,h6';

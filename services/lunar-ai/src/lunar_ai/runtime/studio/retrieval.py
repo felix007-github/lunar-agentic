@@ -21,6 +21,15 @@ class DerivedCache:
         self.entries = OrderedDict()
         self.lock = threading.RLock()
 
+    def try_get_embedding(self, namespace, key):
+        """Return an in-memory hit without waiting for a concurrent cache update."""
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            return self.entries.get((namespace, key))
+        finally:
+            self.lock.release()
+
     def get_embeddings(self, namespace, hashes):
         with self.lock:
             return {

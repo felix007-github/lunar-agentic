@@ -225,6 +225,14 @@ class _Corpus:
     versions: list[VectorDocument]
 
 
+@dataclass(frozen=True)
+class _DenseResult:
+    hits: list[str]
+    fallback_reason: str | None = None
+    pending_chunks: frozenset[str] = frozenset()
+    vector_fallback_reason: str | None = None
+
+
 def _vector_documents(namespace, library_scope, snapshot, chunks, metadata):
     parts = defaultdict(list)
     for chunk in chunks:
@@ -246,7 +254,14 @@ def _vector_documents(namespace, library_scope, snapshot, chunks, metadata):
     return versions
 
 
-def _retain_lexical_evidence(ranked, lexical, metadata, limit, terms):
+def _keep_in_cutoff(ranked, witness, limit):
+    if witness is not None:
+        position = next(index for index, hit in enumerate(ranked) if hit["chunkId"] == witness)
+        if position >= limit:
+            ranked.insert(limit - 1, ranked.pop(position))
+
+
+def _retain_lexical_evidence(ranked, lexical, metadata, limit, terms, pending_witness=None):
     """Keep exact lexical witnesses in the hybrid cutoff, using original body text."""
     hits = ranked[:limit]
     phrases = [r"\s+".join(map(re.escape, term.split())) for term in terms]
@@ -275,6 +290,7 @@ def _retain_lexical_evidence(ranked, lexical, metadata, limit, terms):
     missing = [chunk_id for block, chunk_id in witnesses.items() if block not in visible]
     slots = [index for index, block in enumerate(hit_blocks) if block is None]
     if missing and slots:
+        slots.sort(key=lambda index: hits[index]["chunkId"] != pending_witness)
         by_id = {hit["chunkId"]: hit for hit in ranked}
         for index, chunk_id in zip(slots[-len(missing) :], missing, strict=False):
             hits[index] = by_id[chunk_id]
@@ -307,7 +323,9 @@ def _recovery_witnesses(corpus, query, groups, pool):
     return witnesses
 
 
-def _retain_query_evidence(corpus, ranked, query, limit, groups, comparison, pool):
+def _retain_query_evidence(
+    corpus, ranked, query, limit, groups, comparison, pool, pending_witness=None
+):
     """Reserve evidence slots for explicit comparisons and bilingual recovery objectives."""
     hits = ranked[:limit]
     recovery = _recovery_witnesses(corpus, query, groups, pool)
@@ -343,6 +361,8 @@ def _retain_query_evidence(corpus, ranked, query, limit, groups, comparison, poo
         priority = dict.fromkeys((*leading, *recovery))
         ordered = [by_id[chunk_id] for chunk_id in priority]
         ordered.extend(hit for hit in hits if hit["chunkId"] not in priority)
+        if len(priority) < limit:
+            _keep_in_cutoff(ordered, pending_witness, limit)
         return ordered[:limit]
 
     # Keep the first native hit when the cutoff also holds the comparison facets.
@@ -352,6 +372,7 @@ def _retain_query_evidence(corpus, ranked, query, limit, groups, comparison, poo
         for index in range(len(hits) - 1, preserve_leading - 1, -1)
         if hits[index]["chunkId"] not in witnesses
     ]
+    replaceable.sort(key=lambda index: hits[index]["chunkId"] == pending_witness)
     missing = missing[: limit - len(hits) + len(replaceable)]
     remove = set(replaceable[: max(0, len(hits) + len(missing) - limit)])
     return [hit for index, hit in enumerate(hits) if index not in remove] + [
@@ -437,12 +458,23 @@ class DataBankRetrieval:
 
     async def _dense(self, corpus, query, limit):
         if self.vector_index is None:
-            return "lexical", [], None
+            return _DenseResult([])
         if not corpus.versions:
-            return "lexical", [], "vector-no-indexable-content"
+            return _DenseResult([], fallback_reason="vector-no-indexable-content")
         versions = self.vector_index.ready_versions(corpus.versions)
         if not versions:
-            return "lexical", [], self.vector_index.fallback_reason(corpus.versions)
+            return _DenseResult(
+                [], fallback_reason=self.vector_index.fallback_reason(corpus.versions)
+            )
+
+        ready_ids = set(versions)
+        unavailable = [
+            version for version in corpus.versions if version.storage_id not in ready_ids
+        ]
+        pending_chunks = frozenset(
+            chunk.chunk_id for version in unavailable for chunk, _ in version.parts
+        )
+        vector_fallback = self.vector_index.fallback_reason(unavailable) if unavailable else None
         phase = "embedding"
         try:
             async with asyncio.timeout(VECTOR_SEARCH_TIMEOUT):
@@ -450,14 +482,20 @@ class DataBankRetrieval:
                 phase = "search"
                 dense = await self.vectors.search(versions, vector, limit)
         except TimeoutError:
-            return "lexical", [], f"vector-{phase}-timeout"
+            return _DenseResult([], fallback_reason=f"vector-{phase}-timeout")
         except AIServiceError:
-            return "lexical", [], f"vector-{phase}-failed"
-        dense = [chunk_id for chunk_id in dense if chunk_id in corpus.metadata]
+            return _DenseResult([], fallback_reason=f"vector-{phase}-failed")
+        dense = [
+            chunk_id
+            for chunk_id in dense
+            if chunk_id in corpus.metadata and chunk_id not in pending_chunks
+        ]
         if not dense:
             self.vector_index.recheck(versions)
-            return "lexical", [], "vector-search-no-matches"
-        return "hybrid", dense, None
+            return _DenseResult([], fallback_reason="vector-search-no-matches")
+        return _DenseResult(
+            dense, pending_chunks=pending_chunks, vector_fallback_reason=vector_fallback
+        )
 
     async def wait_for_indexing(self):
         if self.vector_index is not None:
@@ -489,6 +527,11 @@ class DataBankRetrieval:
                 "lexicalEvidenceTerms": list(lexical_evidence_terms),
             }
         )
+        return await self.retrieve_validated(request)
+
+    async def retrieve_validated(self, request: RetrieveRequest):
+        """Reuse the validated RPC snapshot without serializing and parsing it again."""
+        scope = request.scope
         snapshot = _snapshot_documents(request.documents)
         library_scope = request.library_scope or scope
         identity = await asyncio.to_thread(
@@ -498,9 +541,30 @@ class DataBankRetrieval:
             _digest(scope), identity, request.documents, snapshot, library_scope
         )
         pool = min(500, max(50, request.limit * 4))
-        lexical = await asyncio.to_thread(corpus.lexical.search, request.query, pool)
-        mode, dense, fallback_reason = await self._dense(corpus, request.query, pool)
-        ranked = reciprocal_rank_fusion(dense, lexical, corpus.metadata)
+        # Both searches use the same authorized corpus. Overlap local ranking
+        # with the vector request while holding just one retrieval slot.
+        dense_task = asyncio.create_task(self._dense(corpus, request.query, pool))
+        try:
+            lexical = await asyncio.to_thread(corpus.lexical.search, request.query, pool)
+        except BaseException:
+            dense_task.cancel()
+            await asyncio.gather(dense_task, return_exceptions=True)
+            raise
+        dense = await dense_task
+        mode = "hybrid" if dense.hits else "lexical"
+        ranked = reciprocal_rank_fusion(dense.hits, lexical, corpus.metadata)
+        pending_witness = None
+        if dense.pending_chunks and request.limit > 1:
+            # Dual rank votes can crowd out pending evidence that passes the lexical cutoff.
+            pending_witness = next(
+                (
+                    chunk_id
+                    for chunk_id in lexical[: request.limit]
+                    if chunk_id in dense.pending_chunks
+                ),
+                None,
+            )
+            _keep_in_cutoff(ranked, pending_witness, request.limit)
         hits = ranked[: request.limit]
         if request.payment_section_recovery:
             hits = await asyncio.to_thread(
@@ -509,14 +573,20 @@ class DataBankRetrieval:
                 corpus.metadata,
                 request.documents,
                 request.limit,
+                pending_witness=pending_witness,
             )
         elif mode == "hybrid" and request.lexical_evidence_terms:
             hits = _retain_lexical_evidence(
-                ranked, lexical, corpus.metadata, request.limit, request.lexical_evidence_terms
+                ranked,
+                lexical,
+                corpus.metadata,
+                request.limit,
+                request.lexical_evidence_terms,
+                pending_witness,
             )
         elif not request.lexical_evidence_terms:
-            groups = recovery_evidence_groups(query)
-            comparison = comparison_query_parts(query)
+            groups = recovery_evidence_groups(request.query)
+            comparison = comparison_query_parts(request.query)
             if groups or comparison:
                 hits = await asyncio.to_thread(
                     _retain_query_evidence,
@@ -527,10 +597,16 @@ class DataBankRetrieval:
                     groups,
                     comparison,
                     pool,
+                    pending_witness,
                 )
         return {
             "mode": mode,
-            **({"fallbackReason": fallback_reason} if fallback_reason else {}),
+            **({"fallbackReason": dense.fallback_reason} if dense.fallback_reason else {}),
+            **(
+                {"vectorCoverage": "partial", "vectorFallbackReason": dense.vector_fallback_reason}
+                if dense.vector_fallback_reason
+                else {}
+            ),
             "indexId": identity,
             "namespace": self.namespace,
             "documentCount": len(request.documents),

@@ -71,16 +71,26 @@ def _source_quotes(item, document, block_ids):
 
 
 async def answer_material_document(
-    read_detail, item_id, question, history, memory, complete, *, remote=None
+    read_detail, item_id, question, history, memory, complete, *, remote=None, query_library=None
 ) -> dict:
     item, document = await run_blocking(_read_document, read_detail, item_id)
     reference = {"kind": "library", "id": item_id, "title": item["title"]}
+    if item.get("fileType") == "application/pdf" and query_library is not None:
+        # PDF detail contains metadata only. The scoped snapshot owns page text and version checks.
+        result = await query_library(item_id)
+        result["materialContext"] = reference
+        if sources := result["sources"]:
+            result["documentContext"] = {
+                "revision": sources[0]["revision"],
+                "blockIds": list(dict.fromkeys(source["blockId"] for source in sources)),
+            }
+        return result
     if document is None:
         return {
             "summary": {
-                "conclusion": "这份资料没有可读取的正文。可以打开原件，或上传带文字的 HTML。",
+                "conclusion": "这份资料没有可读取的正文。可以打开原件，或上传带文字的 PDF 或 HTML。",
                 "points": [],
-                "limitations": "当前支持读取已入库的 HTML 和纯文本。",
+                "limitations": "纯图片和加密 PDF 无法提取正文。",
             },
             "sources": [],
             "materialContext": reference,

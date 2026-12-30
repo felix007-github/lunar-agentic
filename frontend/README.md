@@ -110,6 +110,8 @@ pnpm test:browser --list
 
 `pnpm test:browser data-bank` 验证资料来源列表、安全预览、实际下载、独立上传、手动同步提示及资料删除；它也属于 `navigation` 浏览器集合，使用受控账号和资料，不访问真实工作区。
 
+`pnpm test:browser risk-devices` 用两个独立浏览器登录隔离的 Admin 和 Able，验证分派、取消分派、提醒连接共享和断线补读。默认使用合成合同，分别模拟服务端返回 503 和浏览器离线，记录网络恢复后建立提醒连接和更新两处页面的耗时。运行 `node tests/browser/risk-devices-e2e.mjs --pdf "<本地 PDF 绝对路径>"` 可用一份能识别出逾期条款的 PDF 副本测试分派与 503 恢复。测试只在本机临时资料库中执行，并核对原文件、合同版本和修改时间。
+
 `pnpm test:unit studio` 同时包含登录 Provider、请求取消、迟到响应、账号缓存及文件列表归属回归。`pnpm test:browser citations` 使用真实 Cookie 验证 HTML 附件上传、预览、重启后追问、私有文件导出及跨用户资源隔离。
 
 模型使用受控替身，不请求外部模型。浏览器回归按用例使用 API 替身或独立 PostgreSQL 测试库及随机 schema，并使用隔离文件目录，不创建真实工作区账号。真实 API 夹具需要先准备项目 PostgreSQL；入口见[后端开发](../docs/development/services.md#验证)。Windows 受限沙箱需要允许启动本地浏览器和子进程。

@@ -4,12 +4,11 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
-from lunar_api.api.documents.dependencies import (
-    require_document_actor,
-    require_document_edit_permission,
-)
+from lunar_api.api.auth.http import require_actor
+from lunar_api.api.documents.dependencies import require_document_edit_permission
 from lunar_api.common.errors import ServiceError
 from lunar_api.services.auth.users import can_edit_documents
 from lunar_api.services.risks.dashboard import (
@@ -21,12 +20,12 @@ from lunar_api.services.risks.dashboard import (
     read_processed,
     resolve_expiry,
     resolve_review,
+    unassign_expiry,
     undo_review,
 )
+from lunar_api.services.risks.history import read_events
 
-router = APIRouter(
-    prefix="/api/risks", tags=["risks"], dependencies=[Depends(require_document_actor)]
-)
+router = APIRouter(prefix="/api/risks", tags=["risks"], dependencies=[Depends(require_actor)])
 ItemId = Annotated[str, Path(pattern=r"^[0-9a-f]{12}$")]
 EvidenceId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 DocumentVersion = Annotated[str, StringConstraints(min_length=1, max_length=128)]
@@ -39,6 +38,14 @@ class ExpiryAssignment(BaseModel):
     version: DocumentVersion
     assignee_id: AccountId = Field(alias="assigneeId")
     expected_assignee_id: AccountId | None = Field(alias="expectedAssigneeId")
+
+
+class ExpiryUnassignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: DocumentVersion
+    expected_assignee_id: AccountId = Field(alias="expectedAssigneeId")
+    expected_assigned_at: AwareDatetime = Field(alias="expectedAssignedAt")
 
 
 class ExpiryResolution(BaseModel):
@@ -71,7 +78,7 @@ def _index(request: Request):
 
 
 def _current_actor(request: Request) -> dict:
-    actor = require_document_actor(request)
+    actor = require_actor(request)
     reauthenticate = getattr(request.state, "reauthenticate", None)
     current = reauthenticate() if reauthenticate is not None else actor
     if current is None or current["id"] != actor["id"]:
@@ -87,11 +94,19 @@ def _review_actor(request: Request) -> dict:
 
 @router.get("")
 def dashboard(request: Request):
-    result = read_dashboard(_index(request), today=date.today())
+    index = _index(request)
+    result = read_dashboard(index, today=date.today())
+    issues = {}
+    if require_actor(request)["role"] == "admin":
+        issues = index.catalog.risk_assignee_issues(
+            item["assigneeId"] for item in result["items"] if item.get("assigneeId")
+        )
     actor = _current_actor(request)
     for item in result["items"]:
         if item["kind"] == "contract_expiry":
             assignee_id = item["assigneeId"]
+            if actor["role"] == "admin" and assignee_id in issues:
+                item["reassignmentReason"] = issues[assignee_id]
             item["canAssign"] = can_manage_expiry(actor, assignee_id)
             item["canResolve"] = item["canAssign"] and assignee_id is not None
             item["remindMe"] = (
@@ -115,11 +130,57 @@ def reminders(request: Request):
     actor = _current_actor(request)
     if not can_edit_documents(actor):
         return {"count": 0}
-    count = _index(request).catalog.expiry_reminder_count(
-        actor["id"], date.today() + timedelta(days=REMINDER_DAYS)
+    count, reassign_count = _index(request).catalog.expiry_reminders(
+        actor["id"],
+        date.today() + timedelta(days=REMINDER_DAYS),
+        include_reassignments=actor["role"] == "admin",
     )
-    _review_actor(request)
+    if _review_actor(request)["role"] == "admin":
+        return {"count": count, "reassignCount": reassign_count}
     return {"count": count}
+
+
+@router.get("/reminders/stream")
+def reminder_stream(request: Request):
+    actor = _current_actor(request)
+    reauthenticate = getattr(request.state, "reauthenticate", None)
+    if reauthenticate is None:
+        raise ServiceError(503, "无法验证提醒会话。")
+    reminders = _index(request).catalog.risk_reminders
+
+    def active():
+        current = reauthenticate()
+        return current is not None and current["id"] == actor["id"]
+
+    return StreamingResponse(
+        reminders.stream(active),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/events")
+def events(
+    request: Request,
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
+    size: Annotated[int, Query(ge=1, le=100)] = 10,
+    item_id: Annotated[str | None, Query(alias="itemId", pattern=r"^[0-9a-f]{12}$")] = None,
+    version: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    evidence_id: Annotated[str | None, Query(alias="evidenceId", pattern=r"^[0-9a-f]{32}$")] = None,
+):
+    scope = (item_id, version, evidence_id)
+    if any(scope) and not all(scope):
+        raise ServiceError(422, "查询单条风险的操作历史需要同时指定合同、版本和依据。")
+    result = read_events(
+        _index(request),
+        page=page,
+        size=size,
+        item_id=item_id,
+        version=version,
+        evidence_id=evidence_id,
+    )
+    _current_actor(request)
+    return result
 
 
 @router.get("/processed")
@@ -149,7 +210,7 @@ def evidence(
 
 @router.post("/items/{item_id}/evidence/{evidence_id}/assign", status_code=204)
 def assign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: ExpiryAssignment):
-    require_document_edit_permission(require_document_actor(request))
+    require_document_edit_permission(require_actor(request))
     assign_expiry(
         _index(request),
         item_id,
@@ -162,6 +223,21 @@ def assign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: Exp
     return Response(status_code=204)
 
 
+@router.post("/items/{item_id}/evidence/{evidence_id}/unassign", status_code=204)
+def unassign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: ExpiryUnassignment):
+    require_document_edit_permission(require_actor(request))
+    unassign_expiry(
+        _index(request),
+        item_id,
+        evidence_id,
+        body.version,
+        expected_assignee_id=body.expected_assignee_id,
+        expected_assigned_at=body.expected_assigned_at,
+        authorized_actor=lambda: _review_actor(request),
+    )
+    return Response(status_code=204)
+
+
 @router.post("/items/{item_id}/evidence/{evidence_id}/resolve", status_code=204)
 def resolve(
     request: Request,
@@ -169,7 +245,7 @@ def resolve(
     evidence_id: EvidenceId,
     body: ReviewResolution | ExpiryResolution,
 ):
-    require_document_edit_permission(require_document_actor(request))
+    require_document_edit_permission(require_actor(request))
     if isinstance(body, ExpiryResolution):
         resolve_expiry(
             _index(request),
@@ -194,13 +270,13 @@ def resolve(
 
 @router.post("/items/{item_id}/evidence/{evidence_id}/undo", status_code=204)
 def undo(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: UndoReviewResolution):
-    require_document_edit_permission(require_document_actor(request))
+    require_document_edit_permission(require_actor(request))
     undo_review(
         _index(request),
         item_id,
         evidence_id,
         body.version,
         processed_at=body.processed_at,
-        authorize=lambda: _review_actor(request),
+        authorized_actor=lambda: _review_actor(request),
     )
     return Response(status_code=204)

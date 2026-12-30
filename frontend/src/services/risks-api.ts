@@ -26,7 +26,9 @@ export type RiskItem = {
   canAssign?: boolean;
   assigneeId?: string | null;
   assigneeName?: string | null;
+  assignedAt?: string | null;
   remindMe?: boolean;
+  reassignmentReason?: "disabled" | "read_only" | "unavailable";
   kind: RiskKind;
   title: string;
   documentTitle: string;
@@ -38,7 +40,7 @@ export type RiskItem = {
 
 export type RiskDashboard = {
   items: RiskItem[];
-  coverage: { scanned: number; unavailable: number };
+  coverage: { scanned: number; unavailable: number; pending?: number };
 };
 
 export type ProcessedRisk = Pick<RiskItem, "id" | "itemId" | "evidenceId" | "version" | "kind" | "title" | "documentTitle" | "evidence" | "assigneeName"> & {
@@ -48,6 +50,23 @@ export type ProcessedRisk = Pick<RiskItem, "id" | "itemId" | "evidenceId" | "ver
   processedAt: string;
   canUndo: boolean;
 };
+
+export type RiskEventScope = Pick<RiskItem, "itemId" | "version" | "evidenceId">;
+
+export type RiskEvent = RiskEventScope & {
+  id: string;
+  kind: RiskKind;
+  documentTitle: string;
+  action: "assigned" | "reassigned" | "unassigned" | "assignment_snapshot" | "undone" | RiskResolutionStatus;
+  actorName: string;
+  occurredAt: string;
+  previousAssigneeName: string | null;
+  assigneeName: string | null;
+  previousStatus: RiskResolutionStatus | null;
+  currentVersion: boolean;
+};
+
+export type RiskEventPage = { items: RiskEvent[]; total: number; page: number; size: number };
 
 type RiskSource = {
   quote: string;
@@ -59,13 +78,21 @@ type RiskSource = {
 
 export const risksApi = {
   list: (signal?: AbortSignal) => serve.get<RiskDashboard>("/risks", { baseURL: API_BASE_URL, signal }),
-  reminders: (signal?: AbortSignal) => serve.get<{ count: number }>("/risks/reminders", {
+  reminders: (signal?: AbortSignal) => serve.get<{ count: number; reassignCount?: number }>("/risks/reminders", {
     baseURL: API_BASE_URL, signal, timeout: 10_000,
   }),
   assignees: (signal?: AbortSignal) => serve.get<{ items: RiskAssignee[] }>("/risks/assignees", {
     baseURL: API_BASE_URL, signal, timeout: 10_000,
   }),
   processed: (signal?: AbortSignal) => serve.get<{ items: ProcessedRisk[] }>("/risks/processed", { baseURL: API_BASE_URL, signal }),
+  events: (page: number, size: number, scope?: RiskEventScope, signal?: AbortSignal) =>
+    serve.get<RiskEventPage>("/risks/events", {
+      baseURL: API_BASE_URL, signal, timeout: 10_000,
+      params: {
+        page, size,
+        ...(scope && { itemId: scope.itemId, version: scope.version, evidenceId: scope.evidenceId }),
+      },
+    }),
   evidence: (itemId: string, evidenceId: string, version: string, signal?: AbortSignal) => serve.get<RiskSource>(
     `/risks/items/${encodeURIComponent(itemId)}/evidence/${encodeURIComponent(evidenceId)}`,
     { baseURL: API_BASE_URL, params: { version }, signal },
@@ -73,6 +100,11 @@ export const risksApi = {
   assign: (item: RiskItem, assigneeId: string, signal?: AbortSignal) => serve.post<void>(
     `/risks/items/${encodeURIComponent(item.itemId)}/evidence/${encodeURIComponent(item.evidenceId)}/assign`,
     { version: item.version, assigneeId, expectedAssigneeId: item.assigneeId ?? null },
+    { baseURL: API_BASE_URL, signal, timeout: 10_000 },
+  ),
+  unassign: (item: RiskItem, signal?: AbortSignal) => serve.post<void>(
+    `/risks/items/${encodeURIComponent(item.itemId)}/evidence/${encodeURIComponent(item.evidenceId)}/unassign`,
+    { version: item.version, expectedAssigneeId: item.assigneeId, expectedAssignedAt: item.assignedAt },
     { baseURL: API_BASE_URL, signal, timeout: 10_000 },
   ),
   resolve: (item: RiskItem, status: RiskResolutionStatus, signal?: AbortSignal) => serve.post<void>(

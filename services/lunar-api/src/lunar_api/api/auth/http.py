@@ -1,5 +1,6 @@
-"""Shared validation and error handling for account routes."""
+"""Shared authentication dependency and account route validation."""
 
+from fastapi import Request
 from fastapi.routing import APIRoute
 
 from lunar_api.common.errors import ServiceError
@@ -27,7 +28,7 @@ async def read_account_body(request, *, required=(), optional=()):
     return body
 
 
-def require_actor(request):
+def require_actor(request: Request) -> dict:
     actor = getattr(request.state, "user", None)
     if actor is None:
         raise ServiceError(401, "请先登录。")

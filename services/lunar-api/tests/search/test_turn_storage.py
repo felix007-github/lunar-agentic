@@ -19,9 +19,11 @@ class ChatTurnStorageTests(unittest.TestCase):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.repository = Repository(self.directory / "search-store")
 
-    def prepare(self, failed=False, cancelled=False):
+    def prepare(self, failed=False, cancelled=False, *, library_item_id=None):
         cid, request_id = self.repository.create_conversation()["id"], str(uuid4())
-        self.repository.begin_turn(cid, "请回答我的问题。", request_id)
+        self.repository.begin_turn(
+            cid, "请回答我的问题。", request_id, library_item_id=library_item_id
+        )
         answer = "回复失败。" if failed else "已完成。"
         return cid, {
             "id": request_id,
@@ -34,6 +36,44 @@ class ChatTurnStorageTests(unittest.TestCase):
             "calls": 1,
             "cancelled": cancelled,
         }
+
+    def test_saved_library_scope_survives_reload_and_replaying_does_not_change_it(self):
+        item_id = "a123456789ab"
+        cid, result = self.prepare(library_item_id=item_id)
+        self.repository.finish_turn(cid, result)
+        reloaded = Repository(self.repository.path)
+        self.assertEqual(reloaded.conversation(cid)["libraryItemId"], item_id)
+
+        for current in (None, "b123456789ab"):
+            reloaded.set_library_scope(cid, current)
+            request_reader = Repository(self.repository.path)
+            for lookup in (request_reader.cached_turn, request_reader.begin_turn):
+                saved_chat, saved_result = lookup(
+                    cid, "请回答我的问题。", result["id"], library_item_id=item_id
+                )
+                self.assertEqual(saved_chat["libraryItemId"], current)
+                self.assertEqual(saved_chat["messages"][0]["libraryItemId"], item_id)
+                self.assertEqual(saved_result, result)
+            self.assertEqual(request_reader.for_request(result["id"])["libraryItemId"], current)
+            self.assertEqual(request_reader.conversation(cid)["libraryItemId"], current)
+
+    def test_legacy_library_scope_comes_only_from_the_last_actual_question(self):
+        item_id = "a123456789ab"
+        cid, result = self.prepare(library_item_id=item_id)
+        conversation = self.repository.finish_turn(cid, result)
+        conversation.pop("libraryItemId")
+        with self.repository.transaction() as db:
+            db.execute(
+                "UPDATE conversations SET data=? WHERE id=?", (json.dumps(conversation), cid)
+            )
+
+        attached = self.repository.attach_citation(cid, "upload", "test.html")
+        self.assertEqual(attached["libraryItemId"], item_id)
+        self.assertEqual(self.repository.conversation(cid)["libraryItemId"], item_id)
+        self.assertEqual(self.repository.for_request(result["id"])["libraryItemId"], item_id)
+
+        self.repository.begin_turn(cid, "普通问题", str(uuid4()))
+        self.assertNotIn("libraryItemId", self.repository.conversation(cid))
 
     def test_execution_logs_correlate_request_and_exclude_private_content(self):
         private = "private-gateway-response-placeholder"
@@ -78,6 +118,32 @@ class ChatTurnStorageTests(unittest.TestCase):
                 self.assertEqual(reloaded.conversation(cid), committed)
                 self.assertEqual(len(recorded_executions(reloaded)), pending_before + 1)
 
+    def test_reusing_request_ids_preserves_conversation_and_legacy_execution_conflicts(self):
+        chat_id, result = self.prepare()
+        self.repository.finish_turn(chat_id, result)
+        other = self.repository.create_conversation()
+        legacy_id = str(uuid4())
+        with self.repository.transaction() as db:
+            db.execute(
+                "INSERT INTO executions (id,created_at,kind,data) VALUES (?,?,'public','{}')",
+                (legacy_id, other["createdAt"]),
+            )
+        for lookup in (self.repository.cached_turn, self.repository.begin_turn):
+            for target, request_id, reason, status in (
+                (other["id"], result["id"], "其他消息", 409),
+                (other["id"], legacy_id, "另一条业务记录", 409),
+                (str(uuid4()), legacy_id, "会话不存在", 404),
+            ):
+                with self.subTest(lookup=lookup.__name__, reason=reason):
+                    with self.assertRaisesRegex(ServiceError, reason) as raised:
+                        lookup(target, "请回答我的问题。", request_id)
+                    self.assertEqual(raised.exception.status, status)
+        with self.assertRaises(ServiceError) as raised:
+            self.repository.finish_turn(other["id"], result)
+        self.assertEqual(raised.exception.status, 409)
+        self.assertEqual(self.repository.conversation(other["id"]), other)
+        self.assertEqual(self.repository.execution(result["id"]), result)
+
     def test_failure_during_execution_insert_rolls_back_every_part_of_terminal_commit(self):
         cid, result = self.prepare()
         request_id = result["id"]
@@ -119,12 +185,21 @@ class ChatTurnStorageTests(unittest.TestCase):
     def test_history_and_cached_turn_preserve_only_index_availability_fallbacks(self):
         pending = {"mode": "lexical", "fallbackReason": "vector-index-pending"}
         deferred = {"mode": "lexical", "fallbackReason": "vector-index-deferred"}
+        partial = {**pending, "mode": "hybrid", "vectorCoverage": "partial"}
         for retrieval, expected in (
             ({**pending, "indexId": "private-index-id"}, pending),
             (deferred, deferred),
             ({**pending, "mode": "hybrid"}, None),
             ({**pending, "fallbackReason": "vector-index-build-failed"}, None),
             ({"mode": "lexical", "fallbackReason": "vector-search-timeout"}, None),
+            (
+                {
+                    "mode": "hybrid",
+                    "vectorCoverage": "partial",
+                    "vectorFallbackReason": "vector-index-pending",
+                },
+                partial,
+            ),
             (
                 {
                     "mode": "lexical",

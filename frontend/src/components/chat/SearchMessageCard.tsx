@@ -16,8 +16,7 @@ export function SearchMessageCard({ message, actionsDisabled, onViewFile, onSele
   const pending = message.status === 'pending' || message.status === 'streaming';
   const retrieval = message.retrieval;
   const showIndexNotice = message.role === 'assistant' && message.status === 'complete'
-    && retrieval?.mode === 'lexical'
-    && (retrieval.fallbackReason === 'vector-index-pending' || retrieval.fallbackReason === 'vector-index-deferred');
+    && (retrieval?.fallbackReason === 'vector-index-pending' || retrieval?.fallbackReason === 'vector-index-deferred');
   const showMetadata = showIndexNotice || message.status === 'failed' || message.status === 'interrupted'
     || (pending && Boolean(message.content));
   const sources = message.sources || [];
@@ -45,7 +44,9 @@ export function SearchMessageCard({ message, actionsDisabled, onViewFile, onSele
         {message.status === 'failed' && <span>回复未完成</span>}
         {message.status === 'interrupted' && <span>执行已中断</span>}
         {pending && message.content && <span className="stream-status">生成中 · 待校验</span>}
-        {showIndexNotice && <span>资料索引尚未就绪，本次使用词法检索。</span>}
+        {showIndexNotice && <span>{retrieval?.mode === 'hybrid'
+          ? '部分资料的索引尚未就绪，这些资料使用词法检索。'
+          : '资料索引尚未就绪，本次使用词法检索。'}</span>}
       </div>}
       <div className="message-content">
         {user && message.citationDocumentId && <UiButton plain className="chat-file-card" onPress={() => onViewFile?.(message.citationDocumentId!)}>

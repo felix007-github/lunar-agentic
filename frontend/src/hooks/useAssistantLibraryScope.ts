@@ -5,8 +5,7 @@ type ResolvedScope = {
   id: string;
 } & ({ status: 'ready'; title: string } | { status: 'unavailable' });
 
-export function useAssistantLibraryScope(search: string) {
-  const id = new URLSearchParams(search).get('libraryItemId');
+export function useAssistantLibraryScope(id: string | null) {
   const validId = id !== null && /^[a-f0-9]{12}$/.test(id);
   const [resolved, setResolved] = useState<ResolvedScope>();
 

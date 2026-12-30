@@ -7,10 +7,14 @@ type SourceText = { id: string; title: string; text: string };
 export type LibraryAnswerSource = SourceText & {
   itemId: string; section?: string; location?: ContractSourceLocation;
   documentType?: LibraryDocumentType | null; match?: 'name' | 'body';
+  page?: number; pdfVersion?: string;
 };
 type AnswerSource = LibraryAnswerSource | (SourceText & {
   itemId?: never; jurisdiction: string; year: number; synthetic?: boolean;
 });
+type IndexFallback = ({ mode: 'lexical' } | { mode: 'hybrid'; vectorCoverage: 'partial' }) & {
+  fallbackReason: 'vector-index-pending' | 'vector-index-deferred';
+};
 export type Message = {
   id?: string; role: string; content: string; status?: string; requestId?: string;
   kind?: string; stage?: string;
@@ -23,9 +27,9 @@ export type Message = {
   };
   summary?: { conclusion: string; points: { text: string; citationIds: string[] }[]; limitations: string };
   sources?: AnswerSource[];
-  retrieval?: { mode: 'lexical'; fallbackReason: 'vector-index-pending' | 'vector-index-deferred' };
+  retrieval?: IndexFallback;
 };
-export type Conversation = { id: string; title?: string; messages: Message[] };
+export type Conversation = { id: string; title?: string; messages: Message[]; libraryItemId?: string | null };
 export type ChatState = {
   conversations: { id: string; title: string }[];
 };

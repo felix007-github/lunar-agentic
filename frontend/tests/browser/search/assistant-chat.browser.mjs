@@ -12,6 +12,7 @@ const apiPort = await freeFixturePort();
 const uiPort = await freeFixturePort();
 const ui = 'http://127.0.0.1:' + uiPort;
 const excerpt = '双方对软件交付是否达到验收标准有分歧。';
+const revisedExcerpt = '对软件交付验收结果有异议的，应在十个工作日内书面提出。';
 
 let browser;
 let backend;
@@ -71,6 +72,8 @@ try {
 
   const apiWrites = [];
   const chatRequests = [];
+  const metricRequests = [];
+  const conversationRequests = [];
   const completionReads = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -81,6 +84,12 @@ try {
     if (path === '/api/auth/session/renew') return;
     if (request.method() === 'POST' && path === '/api/legal/chat') {
       chatRequests.push(JSON.parse(request.postData()));
+    }
+    if (request.method() === 'POST' && path === '/api/legal/chat/metrics') {
+      metricRequests.push(JSON.parse(request.postData()));
+    }
+    if (request.method() === 'POST' && path === '/api/legal/conversations') {
+      conversationRequests.push(JSON.parse(request.postData() || '{}'));
     }
     if (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
       apiWrites.push(`${request.method()} ${path}`);
@@ -108,6 +117,8 @@ try {
 
   await page.type('#message', '你好');
   await page.focus('#send');
+  const greetingMetrics = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/api/legal/chat/metrics');
   await page.keyboard.press('Enter');
 
   const preview = await page.waitForFunction(() => {
@@ -122,6 +133,7 @@ try {
   });
   const previewState = await preview.jsonValue();
   assert.equal(previewState.validated, false, 'Preview arrives before validated result');
+  assert.equal(metricRequests.length, 0, 'Only the saved reply reports timing');
   assert.match(previewState.status, /待校验/);
   assert.equal(previewState.sendDisabled, true);
   await page.waitForFunction(length => (
@@ -159,10 +171,21 @@ try {
   assert.ok(Number(timing.createRequestEpochMs) <= Number(timing.createResponseEpochMs));
   assert.ok(Number(timing.createResponseEpochMs) <= Number(timing.createEndEpochMs));
 
+  const metricsResponse = await greetingMetrics;
+  assert.equal(metricsResponse.status(), 204);
+  assert.equal(metricRequests.length, 1);
+  const metrics = metricRequests[0];
+  assert.deepEqual(Object.keys(metrics).sort(), ['firstVisibleReplyMs', 'requestId', 'totalMs']);
+  assert.equal(metrics.requestId, chatRequests[0].requestId);
+  assert.ok(Number.isInteger(metrics.firstVisibleReplyMs) && metrics.firstVisibleReplyMs >= 0);
+  assert.equal(metrics.totalMs, Number(timing.answerDisplayMs));
+  assert.ok(metrics.firstVisibleReplyMs < metrics.totalMs, 'The streamed reply displays before the saved reply');
+
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-request-id]');
   await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
   assert.equal(await page.$eval('.assistant .message-content', node => node.textContent), greeting);
+  assert.equal(metricRequests.length, 1, 'Reloading a saved reply does not submit its timing again');
 
   await page.type('#message', '流式错误');
   await page.click('#send');
@@ -170,6 +193,7 @@ try {
   await page.waitForSelector('.assistant.failed');
   assert.doesNotMatch(await page.$eval('.assistant.failed .message-content', node => node.textContent), /尚未校验/);
   await page.waitForFunction(() => document.querySelector('#message')?.disabled === false);
+  assert.equal(metricRequests.length, 1, 'The failed reply does not report timing');
 
   await page.type('#message', '栖原软件工作室，有和它相关的纠纷列出来');
   await page.click('#send');
@@ -211,13 +235,34 @@ try {
 
   const removeScope = '.composer-wrap [aria-label="移除资料范围"]';
   const scopedCitationSelector = '.assistant.complete .message-content .library-citation';
+  const scopedTitle = item.title || item.filename;
+  async function waitForScope(title = scopedTitle) {
+    await page.waitForSelector(removeScope, { visible: true });
+    await page.waitForFunction(expectedTitle => (
+      document.querySelector('.composer-wrap [aria-label="资料范围"] [role="status"]')?.textContent === expectedTitle
+      && document.querySelector('#message')?.disabled === false
+    ), {}, title);
+  }
+
+  async function switchConversation(id) {
+    const link = `#conversations [data-conversation="${id}"]`;
+    await page.waitForSelector(`${link}[aria-disabled="false"]`, { visible: true });
+    await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'GET'
+        && new URL(response.url()).pathname === '/api/legal/conversations/' + encodeURIComponent(id)),
+      page.click(link),
+    ]);
+    await page.waitForFunction((id, link) => (
+      new URL(location.href).searchParams.get('conversation') === id
+      && document.querySelector(link)?.getAttribute('aria-current') === 'page'
+      && document.querySelector('#message')?.disabled === false
+    ), {}, id, link);
+  }
+
   const scopedUrl = ui + '/assistant?' + new URLSearchParams({ libraryItemId: item.id });
   await page.goto(scopedUrl, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector(removeScope, { visible: true });
+  await waitForScope();
   await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
-  await page.waitForFunction(title => (
-    document.querySelector('.composer-wrap [aria-label="资料范围"] [role="status"]')?.textContent === title
-  ), {}, item.title || item.filename);
   assert.equal(await page.$('.message'), null, 'Opening a Data Bank item starts a fresh conversation');
 
   const scopedQuestion = `请核对本资料的验收证据，并留意同名资料 ${otherItem.id}`;
@@ -232,27 +277,179 @@ try {
   await page.waitForSelector(scopedCitationSelector);
   assert.equal(chatRequests.at(-1).message, scopedQuestion);
   assert.equal(chatRequests.at(-1).libraryItemId, item.id);
+  assert.equal(conversationRequests.at(-1).libraryItemId, item.id);
   const scopedCitation = await page.$eval(scopedCitationSelector, link => link.getAttribute('href'));
   assert.match(scopedCitation, new RegExp(`^/human-loop/${item.id}#.*citation=`));
   const scopedConversation = new URL(page.url()).searchParams.get('conversation');
   assert.ok(scopedConversation);
 
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForSelector(removeScope, { visible: true });
+  const scopedConversationPath = '/api/legal/conversations/' + encodeURIComponent(scopedConversation);
+  const scopedHistoryResponse = await backend.fetch(scopedConversationPath);
+  assert.equal(scopedHistoryResponse.status, 200);
+  const scopedHistory = await scopedHistoryResponse.json();
+  const originalSource = scopedHistory.messages.find(message => message.role === 'assistant').sources[0];
+  assert.equal(scopedHistory.libraryItemId, item.id);
+  assert.equal(originalSource.text, excerpt);
+
+  await switchConversation(scopedConversation);
+  await waitForScope();
+  await switchConversation(history.id);
+  await page.waitForSelector(removeScope, { hidden: true });
+  await switchConversation(scopedConversation);
+  await waitForScope();
+
+  const conversationUrl = ui + '/assistant?' + new URLSearchParams({ conversation: scopedConversation });
+  await page.goto(conversationUrl, { waitUntil: 'domcontentloaded' });
+  await waitForScope();
   await page.waitForSelector(scopedCitationSelector);
   assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), item.id);
-  await page.click(removeScope);
+
+  const revised = await backend.fetch('/api/library/items/' + item.id + '/html', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      html: `<h1>软件实施案例</h1><p>${revisedExcerpt}</p>`,
+      expected_version: item.htmlVersion,
+    }),
+  });
+  assert.equal(revised.status, 200, await revised.text());
+  await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
+  const followupQuestion = '那异议期限呢？';
+  await page.type('#message', followupQuestion);
+  await page.click('#send');
+  await page.waitForFunction(quote => (
+    [...document.querySelectorAll('.assistant.complete .message-content')].at(-1)?.textContent.includes(quote)
+  ), {}, revisedExcerpt);
+  assert.equal(chatRequests.at(-1).message, followupQuestion);
+  assert.equal(chatRequests.at(-1).libraryItemId, item.id);
+  const followupHistory = await backend.fetch(scopedConversationPath);
+  assert.equal(followupHistory.status, 200);
+  const latestSources = (await followupHistory.json()).messages.at(-1).sources;
+  assert.equal(latestSources.length, 1);
+  assert.equal(latestSources[0].itemId, item.id);
+  assert.equal(latestSources[0].text, revisedExcerpt);
+  assert.notEqual(latestSources[0].revision, originalSource.revision);
+
+  const [scopeCleared] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PATCH'
+      && new URL(response.url()).pathname === scopedConversationPath + '/library-scope'),
+    page.click(removeScope),
+  ]);
+  assert.equal(scopeCleared.status(), 200);
+  assert.deepEqual(JSON.parse(scopeCleared.request().postData()), { libraryItemId: null });
+  assert.equal((await scopeCleared.json()).libraryItemId, null);
   await page.waitForFunction(selector => !document.querySelector(selector), {}, removeScope);
   assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), null);
   assert.equal(new URL(page.url()).searchParams.get('conversation'), scopedConversation);
+
+  await switchConversation(history.id);
+  await switchConversation(scopedConversation);
+  await page.waitForSelector(removeScope, { hidden: true });
+  await page.goto(conversationUrl + '&libraryItemId=' + encodeURIComponent(item.id), { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(selector => (
+    document.querySelector('#message')?.disabled === false
+    && document.querySelectorAll('.assistant.complete').length === 2
+    && !document.querySelector(selector)
+  ), {}, removeScope);
+  assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), null);
   await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
   await page.type('#message', '你好');
   await page.click('#send');
   await page.waitForFunction(() => {
     const replies = [...document.querySelectorAll('.assistant.complete .message-content')];
-    return replies.length === 2 && replies.at(-1).textContent.includes('你好');
+    return replies.length === 3 && replies.at(-1).textContent.includes('你好');
   });
   assert.equal(Object.hasOwn(chatRequests.at(-1), 'libraryItemId'), false);
+
+  const pdfQuote = 'The warranty period starts on the date of the signed acceptance form.';
+  const printPage = await browser.newPage();
+  const pdfForm = new FormData();
+  pdfForm.set('document_type', 'report');
+  try {
+    await printPage.setContent(`<h1>Equipment delivery checklist</h1><p style="break-before:page">${pdfQuote}</p>`);
+    pdfForm.append('files', new Blob([await printPage.pdf()], { type: 'application/pdf' }), 'delivery-checklist.pdf');
+  } finally {
+    await printPage.close();
+  }
+  const uploadedPdf = await backend.fetch('/api/library/files', { method: 'POST', body: pdfForm });
+  assert.equal(uploadedPdf.status, 201, await uploadedPdf.clone().text());
+  const [pdf] = (await uploadedPdf.json()).items;
+  const pdfDetail = await backend.fetch(`/api/library/items/${pdf.id}`);
+  assert.equal(pdfDetail.status, 200);
+  const { item: pdfItem } = await pdfDetail.json();
+  assert.ok(pdfItem.pdfVersion);
+
+  const pdfScopeUrl = ui + '/assistant?' + new URLSearchParams({ libraryItemId: pdf.id });
+  await page.goto(pdfScopeUrl, { waitUntil: 'domcontentloaded' });
+  await waitForScope(pdf.title || pdf.filename);
+  await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
+  await page.type('#message', 'When does the warranty period begin in the selected PDF?');
+  await page.click('#send');
+  await page.waitForSelector(scopedCitationSelector);
+  const scopedPdfRequest = chatRequests.at(-1);
+  assert.equal(scopedPdfRequest.libraryItemId, pdf.id);
+  const scopedPdfHistory = await backend.fetch('/api/legal/chat/requests/' + encodeURIComponent(scopedPdfRequest.requestId));
+  const scopedPdfSources = (await scopedPdfHistory.json()).messages.at(-1).sources;
+
+  // Only the second page contains the query terms. Start without a title, ID or file scope.
+  await page.waitForFunction(() => document.querySelector('#message')?.disabled === false);
+  await page.click('#new-chat');
+  await page.waitForSelector(removeScope, { hidden: true });
+  await page.waitForSelector(scopedCitationSelector, { hidden: true });
+  await page.type('#message', 'When does the warranty period begin?');
+  await page.click('#send');
+  await page.waitForSelector(scopedCitationSelector);
+  const pdfRequest = chatRequests.at(-1);
+  assert.equal(Object.hasOwn(pdfRequest, 'libraryItemId'), false);
+  assert.notEqual(pdfRequest.conversationId, scopedPdfRequest.conversationId);
+  const pdfHistory = await backend.fetch('/api/legal/chat/requests/' + encodeURIComponent(pdfRequest.requestId));
+  assert.equal(pdfHistory.status, 200);
+  const pdfSources = (await pdfHistory.json()).messages.at(-1).sources;
+  assert.deepEqual(pdfSources, scopedPdfSources);
+  assert.deepEqual(pdfSources.map(source => ({
+    itemId: source.itemId, pdfVersion: source.pdfVersion, page: source.page, text: source.text,
+  })), [{ itemId: pdf.id, pdfVersion: pdfItem.pdfVersion, page: 2, text: pdfQuote }]);
+
+  const pdfHref = await page.$eval(scopedCitationSelector, link => link.getAttribute('href'));
+  const pdfCitationUrl = new URL(pdfHref, ui);
+  assert.equal(pdfCitationUrl.pathname, '/human-loop/' + pdf.id);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(pdfCitationUrl.hash.slice(1))), {
+    requestId: pdfRequest.requestId,
+    citation: pdfSources[0].id,
+  });
+  const pdfEndpoint = `${ui}/api/library/items/${pdf.id}/download?inline=true`;
+  const pdfResponses = [];
+  const observePdfLoading = async target => {
+    if (target.type() !== 'page') return;
+    const tab = await target.page();
+    tab?.on('response', response => {
+      if (response.url().split('#', 1)[0] === pdfEndpoint) pdfResponses.push(response);
+    });
+  };
+  browser.on('targetcreated', observePdfLoading);
+  try {
+    const [target] = await Promise.all([
+      browser.waitForTarget(candidate => candidate.type() === 'page' && candidate.url() === pdfCitationUrl.href),
+      page.locator(scopedCitationSelector).click(),
+    ]);
+    const pdfPage = await target.page();
+    assert.ok(pdfPage, 'A PDF citation opens the existing authenticated document preview');
+    const frame = '.library-material-review__pdf-frame';
+    try {
+      await pdfPage.waitForSelector(frame, { visible: true });
+      assert.equal(await pdfPage.$eval('.library-material-review__pdf-evidence blockquote', node => node.textContent), pdfQuote);
+      assert.equal(await pdfPage.$eval(frame, iframe => iframe.src), pdfEndpoint + '#page=2');
+      for (let attempt = 0; attempt < 100 && !pdfResponses.length; attempt++) await delay(50);
+      assert.ok(pdfResponses.some(response => response.ok()
+        && /^application\/pdf\b/.test(response.headers()['content-type'] ?? '')
+        && /^inline\b/.test(response.headers()['content-disposition'] ?? '')),
+      'The browser receives the original PDF inline');
+    } finally {
+      await pdfPage.close();
+    }
+  } finally {
+    browser.off('targetcreated', observePdfLoading);
+  }
 
   const cache = new URL('../../../.cache/search/', import.meta.url);
   mkdirSync(cache, { recursive: true });
@@ -275,7 +472,7 @@ try {
   assert.equal(await page.$eval('#send', element => element.disabled), true);
   assert.equal(await page.$('.message'), null);
   assert.deepEqual(errors, []);
-  console.log('PASS: streamed replies, saved citations, and explicit Data Bank scope with a same-name competitor and removal.');
+  console.log('PASS: streamed replies, saved citations, Data Bank scope, same-document follow-up, full-library PDF search and citation page navigation.');
 } catch (error) {
   console.error('NAVIGATION', JSON.stringify(navigation));
   console.error('FRONTEND', frontendLogs);

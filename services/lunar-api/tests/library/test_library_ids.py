@@ -61,6 +61,25 @@ def test_concurrent_publication_returns_one_id_per_item(platform):
         assert store.resolve(public_id) == (owner, local_id)
 
 
+def test_existing_public_ids_use_a_fresh_owner_qualified_read(platform, monkeypatch):
+    database, (owner, member) = platform
+    store = ids.LibraryIdStore(database)
+    key = "html:" + "c" * 32
+    original = store.ids_for(owner, [key])
+    second = store.ids_for(member, [key])
+    assert original != second
+    extra = "html:" + "d" * 32
+    both = store.ids_for(owner, [key, extra])
+    assert both[key] == original[key] and extra in both
+
+    def unexpected_transaction(*args, **kwargs):
+        pytest.fail("An existing mapping should not open an allocation transaction")
+
+    monkeypatch.setattr(database, "connect", unexpected_transaction)
+    assert store.ids_for(owner, [key, extra, key]) == both
+    assert store.ids_for(member, [key]) == second
+
+
 def test_preexisting_public_review_ids_are_kept_as_distinct_html_ids(platform):
     database, (owner, _) = platform
     ids.LibraryIdStore(database)

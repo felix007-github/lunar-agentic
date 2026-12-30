@@ -16,13 +16,6 @@ def get_store(request: Request) -> Store:
     return request.app.state.documents.store
 
 
-def require_document_actor(request: Request) -> dict:
-    actor = getattr(request.state, "user", None)
-    if actor is None:
-        raise ServiceError(401, "请先登录。")
-    return actor
-
-
 def require_document_edit_permission(actor: dict) -> None:
     if not can_edit_documents(actor):
         raise ServiceError(403, "您的账号暂无文档修改权限。")

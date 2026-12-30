@@ -7,7 +7,7 @@ import json
 import re
 import threading
 import unicodedata
-from collections.abc import Iterator
+from collections import defaultdict
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import zip_longest
@@ -19,7 +19,8 @@ from psycopg import Error, sql
 from lunar_api.common.citation_html import index_html
 from lunar_api.common.company_aliases import CompanyAliases, normalize_company
 from lunar_api.common.errors import ServiceError
-from lunar_api.common.pdf_text import pdf_file_version, read_pdf_blocks
+from lunar_api.common.pdf_text import read_pdf_blocks
+from lunar_api.repositories.documents.risk_scans import RiskScanRepository
 from lunar_api.repositories.documents.store import FileNotFoundInStore
 
 _SCHEMA = """
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS data_bank_contracts (
 ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS names TEXT NOT NULL DEFAULT '';
 ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS is_contract BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS modified_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS pdf_blocks JSONB;
 """
 _MAX_CANDIDATES = 8
 _MAX_RELATED = 40
@@ -42,7 +44,10 @@ _MAX_QA_BYTES = 8 * 1024 * 1024
 _MAX_QA_TERMS = 48
 _MAX_QA_RECOVERY_CANDIDATES = 3
 _MAX_QA_RECOVERY_BYTES = 2 * 1024 * 1024
+_PDF_LOCK_STRIPES = 16
 _INDEX_VERSION = "ascii-v4:"
+_PDF_INDEX_VERSION = "pdf-text-v2:"
+_INDEX_UNAVAILABLE = "资料库全文索引不可用，请确认 PostgreSQL 已启用 pg_trgm。"
 _PUBLIC_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 _LABELED_ID = re.compile(
     r"(?:资料\s*ID|文档\s*ID|合同\s*ID|\bID)\s*(?:[:：#=]|为|是)?\s*[“\"]?([a-z0-9_:/.-]+)",
@@ -247,9 +252,15 @@ class _Source:
         return _html_revision(self.item)
 
     @property
+    def file_id(self):
+        return self.html_id or self.item["sourceId"]
+
+    @property
     def revision(self):
         if self.html_id is not None:
             return _INDEX_VERSION + self.html_id
+        if self.is_pdf:
+            return _PDF_INDEX_VERSION + self.item["sourceId"]
         if self.item["source"] == "reference":
             return _INDEX_VERSION + "reference:" + self.item["updatedAt"]
         return _INDEX_VERSION + "metadata"
@@ -265,23 +276,19 @@ class _Source:
 
     @property
     def is_contract(self):
-        return self.item.get("documentType") == "contract" and self.html_id is not None
-
-    @property
-    def is_pdf_contract(self):
-        return (
-            self.item.get("documentType") == "contract"
-            and self.item["source"] == "file"
-            and self.item["fileType"] == "application/pdf"
+        return self.item.get("documentType") == "contract" and (
+            self.html_id is not None or self.is_pdf
         )
 
     @property
+    def is_pdf(self):
+        return self.item["source"] == "file" and self.item["fileType"] == "application/pdf"
+
+    @property
     def contract_review_version(self):
-        if self.is_contract:
-            return self.item["htmlVersion"]
-        if self.is_pdf_contract:
-            return pdf_file_version(self.item["sourceId"])
-        return None
+        if not self.is_contract:
+            return None
+        return self.item["pdfVersion"] if self.is_pdf else self.item["htmlVersion"]
 
     @property
     def snapshot_revision(self):
@@ -297,12 +304,32 @@ class _Source:
         return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
 
 
+@dataclass
+class _CatalogScan:
+    """Shared only by hot readers already waiting when the scan starts."""
+
+    sources: dict[tuple[str, str], _Source] | None = None
+
+
+class _HtmlCandidates(list):
+    """Keep the server's routing hints out of the serialized candidate documents."""
+
+    def __init__(self, documents, owner, bindings):
+        super().__init__(documents)
+        self.owner_id = owner["id"]
+        self.prefix = owner["storage_prefix"]
+        self.bindings = bindings
+
+
 class ContractIndex:
     def __init__(self, catalog):
         self.catalog = catalog
         self.database = catalog.database
         self._lock = threading.Lock()
+        self._next_scan = _CatalogScan()
+        self._pdf_locks = tuple(threading.Lock() for _ in range(_PDF_LOCK_STRIPES))
         self._initialized = False
+        self._ready_catalog_generation = None
 
     def _initialize(self):
         if self._initialized:
@@ -334,13 +361,16 @@ class ContractIndex:
     def _sources(self) -> dict[tuple[str, str], _Source]:
         sources = {}
         for owner in self.catalog._owners():
-            library = self.catalog._library_for(owner)
+            library = self.catalog._library_for(owner, published_only=True)
             if library is None:
                 continue
-            for item in self.catalog._items_for(owner, library):
-                source = _Source(owner, item)
-                if self._published(source):
-                    sources[owner["id"], item["id"]] = source
+            candidates = [_Source(owner, item) for item in self.catalog._items_for(owner, library)]
+            retained = library.documents.retained_file_ids(
+                source.file_id for source in candidates if source.item["source"] != "reference"
+            )
+            for source in candidates:
+                if source.item["source"] == "reference" or source.file_id in retained:
+                    sources[owner["id"], source.item["id"]] = source
         return sources
 
     def _selected_sources(self, question, sources):
@@ -470,23 +500,39 @@ class ContractIndex:
             blocks.append(value)
         return blocks
 
-    def _refresh(self, db, sources, *, include_related=False, complete=True):
+    @staticmethod
+    def _index_metadata(db, key=None):
         statement = (
             "SELECT owner_id,local_id,revision,names,is_contract,modified_at "
             "FROM data_bank_contracts"
         )
-        if complete:
-            rows = db.execute(statement)
-        else:
-            (key,) = sources
-            rows = db.execute(statement + " WHERE owner_id=? AND local_id=?", key)
-        current = {
+        rows = (
+            db.execute(statement)
+            if key is None
+            else db.execute(statement + " WHERE owner_id=? AND local_id=?", key)
+        )
+        return {
             (owner_id, local_id): (revision, names, is_contract, modified_at)
             for owner_id, local_id, revision, names, is_contract, modified_at in rows
         }
+
+    def _matches_index(self, db, sources):
+        current = self._index_metadata(db)
+        return len(current) == len(sources) and all(
+            current.get(key) == (source.revision, *source.metadata)
+            for key, source in sources.items()
+        )
+
+    def _refresh(self, db, sources, *, include_related=False, complete=True):
+        """Update the shared text index and return PDFs requiring unlocked extraction."""
+        key = None
+        if not complete:
+            (key,) = sources
+        current = self._index_metadata(db, key)
         removals = list(current.keys() - sources.keys())
         replacements = []
         metadata_updates = []
+        pending_pdfs = []
         for key, source in sources.items():
             previous = current.get(key)
             # Defer indexing ordinary documents until the broader lookup asks for them.
@@ -497,13 +543,26 @@ class ContractIndex:
                 if previous[1:] != metadata:
                     metadata_updates.append((*metadata, *key))
                 continue
-            blocks = self._blocks(source, include_table_evidence=True)
+            if source.is_pdf:
+                # v1 cached pages for scoped QA only. Promote those same immutable
+                # bytes, including an empty result for an unreadable file.
+                blocks = None
+                if previous and previous[0] == "pdf-text-v1:" + source.file_id:
+                    (blocks,) = db.execute(
+                        "SELECT pdf_blocks FROM data_bank_contracts "
+                        "WHERE owner_id=? AND local_id=?",
+                        key,
+                    ).fetchone()
+                if blocks is None:
+                    pending_pdfs.append((key, source))
+                    continue
+            else:
+                blocks = self._blocks(source, include_table_evidence=True)
             if blocks is None:
                 if previous is not None:
                     removals.append(key)
                 continue
-            body = "\n".join(_normalized(block["text"]) for block in blocks)
-            replacements.append((*key, revision, _search_key(body), json.dumps(blocks), *metadata))
+            replacements.append(self._index_row(key, source, blocks))
         if removals:
             db.executemany(
                 "DELETE FROM data_bank_contracts WHERE owner_id=? AND local_id=?", removals
@@ -514,6 +573,16 @@ class ContractIndex:
                 "WHERE owner_id=? AND local_id=?",
                 metadata_updates,
             )
+        self._write_rows(db, replacements)
+        return pending_pdfs
+
+    @staticmethod
+    def _index_row(key, source, blocks):
+        body = "\n".join(_normalized(block["text"]) for block in blocks)
+        return (*key, source.revision, _search_key(body), json.dumps(blocks), *source.metadata)
+
+    @staticmethod
+    def _write_rows(db, replacements):
         if replacements:
             db.executemany(
                 "INSERT INTO data_bank_contracts "
@@ -521,9 +590,46 @@ class ContractIndex:
                 "VALUES (?,?,?,?,?::jsonb,?,?,?) ON CONFLICT (owner_id,local_id) DO UPDATE SET "
                 "revision=excluded.revision,body=excluded.body,blocks=excluded.blocks,"
                 "names=excluded.names,is_contract=excluded.is_contract,"
-                "modified_at=excluded.modified_at",
+                "modified_at=excluded.modified_at,pdf_blocks=NULL",
                 replacements,
             )
+
+    def _index_pdf(self, key, source):
+        # A background job and a new question can hit the same cold PDF. Wait
+        # outside the writer transaction and reuse whichever result finished first.
+        with self._pdf_locks[hash(key) % _PDF_LOCK_STRIPES]:
+            cached = self._read_indexed_blocks(key, source)
+            if cached is not None:
+                return cached
+            blocks = self._pdf_blocks(source)
+            row = self._index_row(key, source, blocks)
+            with self._transaction() as db:
+                current = self._current_source(key)
+                if (
+                    current is None
+                    or current.snapshot_revision != source.snapshot_revision
+                    or not self._published(current)
+                ):
+                    raise ServiceError(409, "资料在建立检索快照时已变化，请重新提问。")
+                self._write_rows(db, [row])
+            return blocks
+
+    @contextmanager
+    def _refreshed_index(self, *, include_related):
+        # Rescan after unlocking so ranking never uses a partial or stale catalog.
+        # Bound retries if uploads continue to arrive while a large batch is parsed.
+        for attempt in range(3):
+            with self._transaction() as db:
+                generation = self.catalog.source_generation
+                sources = self._sources()
+                pending = self._refresh(db, sources, include_related=include_related)
+                if not pending:
+                    yield db, sources, generation
+                    return
+                if attempt == 2:
+                    raise ServiceError(409, "资料库在索引期间持续更新，请稍后重新提问。")
+            for key, source in pending:
+                self._index_pdf(key, source)
 
     def _read_hits(self, hits, sources, *, related=False):
         for owner_id, local_id, blocks in hits:
@@ -537,13 +643,15 @@ class ContractIndex:
                 continue
             if related and refreshed.metadata != source.metadata:
                 continue
-            if not related and not refreshed.is_contract:
+            if not related and (not refreshed.is_contract or (refreshed.is_pdf and not blocks)):
                 continue
             item_id = self.catalog.ids.ids_for(owner_id, [local_id])[local_id]
             for block in blocks:
                 block.pop("supplemental", None)
                 block.pop("tableEvidence", None)
             item = {"itemId": item_id, "title": current["title"], "blocks": blocks}
+            if refreshed.is_pdf and blocks:
+                item["pdfVersion"] = current["pdfVersion"]
             if related:
                 item["documentType"] = current.get("documentType")
             yield item
@@ -560,9 +668,7 @@ class ContractIndex:
                     )
                     yield db
             except Error as error:
-                raise ServiceError(
-                    503, "资料库全文索引不可用，请确认 PostgreSQL 已启用 pg_trgm。"
-                ) from error
+                raise ServiceError(503, _INDEX_UNAVAILABLE) from error
 
     def _aliases(self):
         settings = getattr(self.catalog, "settings", None)
@@ -573,14 +679,12 @@ class ContractIndex:
         counterparties, companies = aliases.variants(counterparty), aliases.variants(company)
         if not question and (not counterparties or not companies):
             return []
-        with self._transaction() as db:
-            all_sources = self._sources()
+        with self._refreshed_index(include_related=False) as (db, all_sources, _):
             sources = {key: source for key, source in all_sources.items() if source.is_contract}
             selection = self._selected_sources(question, sources)
             selected = selection[1] if selection is not None else None
             if selected == set() or selected is None and (not counterparties or not companies):
                 return []
-            self._refresh(db, all_sources)
             if selected is not None:
                 clauses = " OR ".join("(owner_id=? AND local_id=?)" for _ in selected)
                 parameters = tuple(value for key in sorted(selected) for value in key)
@@ -618,9 +722,7 @@ class ContractIndex:
             return {"items": [], "total": 0}
         patterns = tuple(f"%{_search_key(value)}%" for value in terms)
         clauses = [" OR ".join(f"{field} LIKE ?" for _ in terms) for field in ("body", "names")]
-        with self._transaction() as db:
-            sources = self._sources()
-            self._refresh(db, sources, include_related=True)
+        with self._refreshed_index(include_related=True) as (db, sources, _):
             rows = db.execute(
                 "WITH matches AS (SELECT owner_id,local_id,count(*) OVER () AS total "
                 "FROM data_bank_contracts WHERE "
@@ -741,37 +843,59 @@ class ContractIndex:
             (owners, items),
         ).fetchall()
 
-    def _snapshot_metadata(self, owner_id, source):
-        local_id = source.item["id"]
+    def _snapshot_metadata(self, owner_id, source, *, item_id=None):
+        if item_id is None:
+            local_id = source.item["id"]
+            item_id = self.catalog.ids.ids_for(owner_id, [local_id])[local_id]
         return {
-            "itemId": self.catalog.ids.ids_for(owner_id, [local_id])[local_id],
+            "itemId": item_id,
             "title": source.item["title"],
             "revision": source.snapshot_revision,
             "documentType": source.item.get("documentType"),
+            **({"pdfVersion": source.item["pdfVersion"]} if source.is_pdf else {}),
         }
 
     @staticmethod
     def preindex_revision(item):
         return _Source({}, item).snapshot_revision
 
+    def _read_indexed_blocks(self, key, source):
+        if not self._initialized:
+            return None
+        table = sql.Identifier(self.database.schema_name("search"), "data_bank_contracts")
+        try:
+            rows = self.database.read_rows(
+                sql.SQL("""
+                    SELECT blocks FROM {table}
+                    WHERE owner_id=%s AND local_id=%s AND revision=%s
+                        AND names=%s AND is_contract=%s AND modified_at=%s
+                    """).format(table=table),
+                (*key, source.revision, *source.metadata),
+            )
+        except Error as error:
+            raise ServiceError(503, _INDEX_UNAVAILABLE) from error
+        return rows[0][0] if rows else None
+
     def preindex_snapshot(self, owner_id, local_id):
         """Read one current published version using the same identity as QA."""
         owners = self.catalog._owners(owner_id)
         library = self.catalog._library_for(owners[0]) if owners else None
-        item = library.list_item(local_id) if library is not None else None
+        item = library.list_item(local_id, published_only=True) if library is not None else None
         if item is None:
             return None
         source = _Source(owners[0], item)
-        if not self._published(source):
-            return None
         key = owner_id, item["id"]
-        with self._transaction() as db:
-            self._refresh(db, {key: source}, include_related=True, complete=False)
-            rows = self._snapshot_rows(db, [key])
-        document = {
-            **self._snapshot_metadata(owner_id, source),
-            "blocks": rows[0][3] if rows else [],
-        }
+        document = self._snapshot_metadata(owner_id, source)
+        blocks = self._read_indexed_blocks(key, source)
+        if blocks is None:
+            with self._transaction() as db:
+                pending = self._refresh(db, {key: source}, include_related=True, complete=False)
+                if not pending:
+                    rows = self._snapshot_rows(db, [key])
+                    blocks = rows[0][3] if rows else []
+            if pending:
+                blocks = self._index_pdf(key, source)
+        document["blocks"] = blocks
         self.validate_snapshot([document])
         return self._scope(), document
 
@@ -799,6 +923,67 @@ class ContractIndex:
         candidate_ids = sorted(document["itemId"] for document in documents)
         return hashlib.sha256(json.dumps([library_scope, candidate_ids]).encode()).hexdigest()
 
+    def _snapshot_selection(self, question, all_sources, require_explicit_contract):
+        sources = (
+            {key: source for key, source in all_sources.items() if source.is_contract}
+            if require_explicit_contract
+            else all_sources
+        )
+        selection = self._selected_sources(question, sources)
+        if require_explicit_contract and selection is None:
+            selection = "title", set()
+        return sources, selection
+
+    def _prepare_hot_snapshot(self, generation, question, require_explicit_contract):
+        scan = self._next_scan
+        with self._lock:
+            if (
+                self.catalog.source_generation != generation
+                or self._ready_catalog_generation != generation
+            ):
+                return None
+            # Detach before reading. Later arrivals need a fresh scan even if
+            # another process publishes without a local notification.
+            if scan is self._next_scan:
+                self._next_scan = _CatalogScan()
+            if scan.sources is None:
+                scan.sources = self._sources()
+        sources, selection = self._snapshot_selection(
+            question, scan.sources, require_explicit_contract
+        )
+        return scan.sources, sources, selection
+
+    @contextmanager
+    def _snapshot_index(self, question, require_explicit_contract):
+        generation = self.catalog.source_generation
+        if self._ready_catalog_generation == generation:
+            try:
+                prepared = self._prepare_hot_snapshot(
+                    generation, question, require_explicit_contract
+                )
+                if prepared is not None and self.catalog.source_generation == generation:
+                    all_sources, sources, selection = prepared
+                    with closing(self.database.connect("search")) as db, db:
+                        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                        # Ranking and block reads must see exactly the index this proof checked.
+                        if self._matches_index(db, all_sources):
+                            yield db, sources, selection
+                            return
+            except Error as error:
+                raise ServiceError(503, _INDEX_UNAVAILABLE) from error
+            if self._ready_catalog_generation == generation:
+                self._ready_catalog_generation = None
+
+        with self._refreshed_index(include_related=True) as (db, all_sources, generation):
+            # The process-local generation only avoids speculative scans after a save.
+            # An index miss always refreshes from a new catalog scan under the writer lock.
+            sources, selection = self._snapshot_selection(
+                question, all_sources, require_explicit_contract
+            )
+            yield db, sources, selection
+        if self.catalog.source_generation == generation:
+            self._ready_catalog_generation = generation
+
     def snapshot(
         self, question: str = "", *, search_terms=(), require_explicit_contract=False, item_id=None
     ) -> dict:
@@ -810,16 +995,7 @@ class ContractIndex:
         """
         if item_id is not None:
             return self._scoped_snapshot(item_id, question)
-        with self._transaction() as db:
-            all_sources = self._sources()
-            sources = (
-                {key: source for key, source in all_sources.items() if source.is_contract}
-                if require_explicit_contract
-                else all_sources
-            )
-            selection = self._selected_sources(question, sources)
-            if require_explicit_contract and selection is None:
-                selection = "title", set()
+        with self._snapshot_index(question, require_explicit_contract) as (db, sources, selection):
             prefiltered = selection is None and bool(question.strip())
             english = _english_question(question, search_terms) if prefiltered else None
             spoken_recovery = (
@@ -830,7 +1006,6 @@ class ContractIndex:
                 if prefiltered and not (english and english[3])
                 else []
             )
-            self._refresh(db, all_sources, include_related=True)
             keys = sorted(selection[1]) if selection is not None else None
             if english is not None:
                 terms, required, reports_only, _ = english
@@ -854,28 +1029,58 @@ class ContractIndex:
             elif prefiltered:
                 keys = self._qa_candidates(db, _question_terms(question, search_terms), recovery)
             rows = self._snapshot_rows(db, keys)
-        documents, unreadable = [], []
+        html_by_owner = defaultdict(list)
+        for owner_id, local_id, _, _ in rows:
+            if local_id.startswith("html:") and (owner_id, local_id) in sources:
+                html_by_owner[owner_id].append(local_id)
+        current_html = {}
+        for owner_id, local_ids in html_by_owner.items():
+            library = self.catalog._library_for(sources[owner_id, local_ids[0]].owner)
+            current_html[owner_id] = (
+                library.list_html_items(local_ids) if library is not None else {}
+            )
+
+        verified, verified_ids = [], defaultdict(list)
         for owner_id, local_id, revision, blocks in rows:
             key = owner_id, local_id
             if key not in sources:
                 continue
             source = sources[key]
-            library = self.catalog._library_for(source.owner)
-            current = library.list_item(local_id) if library is not None else None
+            if local_id.startswith("html:"):
+                current, published = current_html[owner_id].get(local_id, (None, False))
+            else:
+                library = self.catalog._library_for(source.owner)
+                current = library.list_item(local_id) if library is not None else None
+                published = current is not None and self._published(_Source(source.owner, current))
             if current is None:
                 continue
             latest = _Source(source.owner, current)
             if (
-                not self._published(latest)
+                not published
                 or revision != latest.revision
                 or latest.snapshot_revision != source.snapshot_revision
             ):
                 raise ServiceError(409, "资料在建立检索快照时已变化，请重新提问。")
-            metadata = self._snapshot_metadata(owner_id, latest)
+            verified.append((owner_id, latest, blocks))
+            verified_ids[owner_id].append(latest.item["id"])
+
+        public_ids = {
+            owner_id: self.catalog.ids.ids_for(owner_id, local_ids)
+            for owner_id, local_ids in verified_ids.items()
+        }
+        documents, unreadable, html_bindings = [], [], {}
+        for owner_id, source, blocks in verified:
+            metadata = self._snapshot_metadata(
+                owner_id, source, item_id=public_ids[owner_id][source.item["id"]]
+            )
             if blocks:
                 documents.append({**metadata, "blocks": blocks})
+                if source.item["id"].startswith("html:"):
+                    html_bindings[metadata["itemId"]] = source.item["id"]
             else:
-                unreadable.append({**metadata, "fileType": current["fileType"]})
+                unreadable.append({**metadata, "fileType": source.item["fileType"]})
+        if documents and len(public_ids) == 1 and len(html_bindings) == len(documents):
+            documents = _HtmlCandidates(documents, verified[0][1].owner, html_bindings)
         library_scope = self._scope()
         scope = (
             self._candidate_scope(library_scope, documents) if keys is not None else library_scope
@@ -912,25 +1117,57 @@ class ContractIndex:
         if library is None:
             return False
         try:
-            return library.documents.get_library_file(source.html_id or source.item["sourceId"])[
-                "retained"
-            ]
+            return library.documents.get_library_file(source.file_id)["retained"]
         except FileNotFoundInStore:
             return False
 
-    def published_contract_documents(self) -> Iterator[dict | None]:
-        """Read one published contract at a time without refreshing the Search index."""
-        for (owner_id, _), source in self._sources().items():
-            if source.item.get("documentType") != "contract":
+    def contract_scans(self, rules_version: int, *, history=False):
+        """Read current findings and hydrate only referenced identities, never file contents."""
+        documents = []
+        coverage = {"scanned": 0, "unavailable": 0, "pending": 0}
+        for owner in self.catalog._owners():
+            library = self.catalog._library_for(owner, published_only=True)
+            if library is None:
                 continue
-            blocks = self._contract_review_blocks(source)
-            yield self._contract_review_snapshot(owner_id, source, blocks) if blocks else None
+            counts, matches = RiskScanRepository(library.database, rules_version).read(
+                history=history
+            )
+            for key, value in counts.items():
+                coverage[key] += value
+            if not matches:
+                continue
+            metadata = self.published_risk_metadata(
+                owner, library, (target.local_id for target in matches)
+            )
+            for target, findings in matches.items():
+                document = metadata[target.local_id]
+                if document["version"] != target.version:
+                    raise ServiceError(409, "合同版本已更新，请回到 Dashboard 刷新依据。")
+                documents.append({**document, "findings": findings})
+        if not coverage["pending"]:
+            del coverage["pending"]
+        return coverage, documents
 
-    def published_contract_metadata(self) -> Iterator[dict]:
-        """List the current source identities for authorized history without reading HTML."""
-        for (owner_id, _), source in self._sources().items():
-            if source.contract_review_version is not None:
-                yield self._contract_review_metadata(owner_id, source)
+    def published_risk_metadata(self, owner, library, local_ids):
+        """Bind a batch of risk or history rows to their current public contract identities."""
+        ids = self.catalog.ids.ids_for(owner["id"], local_ids)
+        html = library.list_html_items(ids)
+        pdfs = library.published_pdfs(ids)
+        metadata = {}
+        for local_id, item_id in ids.items():
+            if local_id.startswith("html:"):
+                item, retained = html.get(local_id, (None, False))
+                if not retained:
+                    item = None
+            else:
+                item = pdfs.get(local_id)
+            source = _Source(owner, item) if item else None
+            if source is None or source.contract_review_version is None:
+                raise ServiceError(409, "合同版本已更新，请回到 Dashboard 刷新依据。")
+            metadata[local_id] = self._contract_review_metadata(
+                owner["id"], source, item_id=item_id
+            )
+        return metadata
 
     def published_contract_document(self, item_id: str, version: str) -> dict:
         key = self.catalog.resolve_identity(item_id)
@@ -942,10 +1179,11 @@ class ContractIndex:
         return self._contract_review_snapshot(key[0], source, self._contract_review_blocks(source))
 
     def _contract_review_blocks(self, source):
-        if source.is_contract:
-            return self._blocks(source) or []
-        if not source.is_pdf_contract:
+        if not source.is_contract:
             return []
+        return self._pdf_blocks(source) if source.is_pdf else self._blocks(source) or []
+
+    def _pdf_blocks(self, source):
         library = self.catalog._library_for(source.owner)
         if library is None:
             return []
@@ -958,9 +1196,9 @@ class ContractIndex:
     def _contract_review_snapshot(self, owner_id, source, blocks):
         return {**self._contract_review_metadata(owner_id, source), "blocks": blocks}
 
-    def _contract_review_metadata(self, owner_id, source):
+    def _contract_review_metadata(self, owner_id, source, *, item_id=None):
         return {
-            **self._snapshot_metadata(owner_id, source),
+            **self._snapshot_metadata(owner_id, source, item_id=item_id),
             "ownerId": owner_id,
             "documentId": source.item.get("htmlDocumentId") or source.item["sourceId"],
             "fileType": source.item["fileType"],
@@ -976,12 +1214,56 @@ class ContractIndex:
 
     def validate_snapshot(self, documents) -> None:
         """Recheck the account registry and uncached current library metadata."""
-        for document in documents:
-            key = self.catalog.resolve_identity(document["itemId"])
-            source = self._current_source(key) if key is not None else None
-            if (
-                source is None
-                or not self._published(source)
-                or source.snapshot_revision != document["revision"]
+        expected = [(document["itemId"], document["revision"]) for document in documents]
+        changed = "引用资料已变化或删除，请重新提问。"
+        if isinstance(documents, _HtmlCandidates):
+            # The hint can select an open store, never authorize a read. The JOIN
+            # proves the original bindings again at every validation boundary.
+            owner_id, prefix = documents.owner_id, documents.prefix
+            library = self.catalog.cached_library(owner_id, prefix)
+            if library is not None:
+                rows = self.catalog.ids.registered_html_documents(
+                    library.documents, owner_id, documents.bindings
+                )
+                items = library.html_items_from_rows(rows)
+                for item_id, revision in expected:
+                    key = documents.bindings.get(item_id) if isinstance(item_id, str) else None
+                    current, published = items.get(key, (None, False))
+                    if not published or self.preindex_revision(current) != revision:
+                        raise ServiceError(409, changed)
+                return
+
+        targets = self.catalog.ids.resolve_registered(item_id for item_id, _ in expected)
+        by_owner = defaultdict(list)
+        for item_id, revision in expected:
+            target = targets.get(item_id) if isinstance(item_id, str) else None
+            if target is None:
+                raise ServiceError(409, changed)
+            if isinstance(documents, _HtmlCandidates) and target != (
+                documents.owner_id,
+                documents.bindings.get(item_id),
+                documents.prefix,
             ):
-                raise ServiceError(409, "引用资料已变化或删除，请重新提问。")
+                # A pool eviction must not let a remapped ID pass with an identical revision.
+                raise ServiceError(409, changed)
+            owner_id, local_id, prefix = target
+            by_owner[owner_id, prefix].append((local_id, revision))
+
+        for (owner_id, prefix), items in by_owner.items():
+            owner = {"id": owner_id, "storage_prefix": prefix}
+            library = self.catalog._library_for(owner)
+            if library is None:
+                raise ServiceError(409, changed)
+            html = library.list_html_items(local_id for local_id, _ in items)
+            pdfs = library.published_pdfs(local_id for local_id, _ in items)
+            for local_id, revision in items:
+                if local_id in pdfs:
+                    item = pdfs[local_id]
+                elif local_id.startswith("html:"):
+                    item, retained = html.get(local_id, (None, False))
+                    if not retained:
+                        raise ServiceError(409, changed)
+                else:
+                    item = library.list_item(local_id, published_only=True)
+                if item is None or _Source(owner, item).snapshot_revision != revision:
+                    raise ServiceError(409, changed)

@@ -421,9 +421,7 @@ class RunStore:
                             "startedAt": now(),
                         }
                     )
-                elif result["kind"] == "message":
-                    snapshot["status"] = "completed"
-                elif binding["turnId"] is None:
+                elif result["kind"] == "message" or binding["turnId"] is None:
                     snapshot["status"] = "completed"
             record(
                 snapshot,

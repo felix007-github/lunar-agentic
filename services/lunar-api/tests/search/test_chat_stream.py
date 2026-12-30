@@ -3,12 +3,119 @@ import json
 import unittest
 from uuid import uuid4
 
+import pytest
+from starlette.requests import ClientDisconnect
+
+from lunar_api.api.search import stream as stream_module
 from lunar_api.api.search.stream import _completion_receipt, chat_response
 from lunar_api.common.concurrency import ConversationLocks
+from lunar_api.common.errors import ServiceError
+from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.services.search.chat import ChatAgent
 from lunar_api.services.search.projection import AnswerProjection
 from tests.search import recorded_executions
 from tests.search.fixtures import AssistantChatTestCase, REPLY
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", ["delta", "cached", "error"])
+async def test_stream_timing_uses_only_nonblank_reply_text(caplog, monkeypatch, outcome):
+    now = 100
+    monkeypatch.setattr(stream_module, "perf_counter", lambda: now)
+
+    class Worker:
+        async def execute(self, *_args, emit, **_kwargs):
+            await emit("stage", {"text": "private-stage"})
+            await emit("delta", {"text": " \t\n"})
+            if outcome == "error":
+                raise ServiceError(502, "private-error")
+            if outcome == "delta":
+                await emit("delta", {"text": "private-answer"})
+            return {
+                "cached": outcome == "cached",
+                "conversation": {
+                    "id": "chat",
+                    "messages": [
+                        {
+                            "requestId": "request",
+                            "role": "assistant",
+                            "status": "complete",
+                            "content": "private-answer",
+                        }
+                    ],
+                },
+            }
+
+    locks = ConversationLocks()
+    actor = {"id": "user", "storagePrefix": "workspace"}
+    async with locks.hold("chat") as lease:
+        response = await chat_response(
+            Worker(),
+            "chat",
+            "private-question",
+            "request",
+            lease=lease,
+            actor=actor,
+            reauthenticate=lambda: actor,
+        )
+    packets = response.body_iterator
+    with caplog.at_level("INFO", logger=LOGGER_NAME):
+        now = 100.005
+        assert (await anext(packets)).startswith("event: stage\n")
+        now = 100.010
+        assert (await anext(packets)).startswith("event: delta\n")
+        if outcome == "delta":
+            now = 100.020
+            assert "private-answer" in await anext(packets)
+        now = 100.030
+        terminal = await anext(packets)
+        assert terminal.startswith("event: error\n" if outcome == "error" else "event: done\n")
+        with pytest.raises(StopAsyncIteration):
+            await anext(packets)
+
+    finished = json.loads(caplog.records[-1].getMessage())
+    assert finished["event"] == "stream.finished"
+    assert finished["requestId"] == "request"
+    assert finished["conversationId"] == "chat"
+    assert finished["serverTotalMs"] == 30
+    if outcome == "error":
+        assert finished["status"] == "failed"
+        assert "serverFirstReplyMs" not in finished
+    else:
+        assert finished["status"] == "completed"
+        assert finished["serverFirstReplyMs"] == (20 if outcome == "delta" else 30)
+        assert finished["cached"] is (outcome == "cached")
+    assert "private-" not in caplog.text
+    assert not locks.locked("chat")
+
+
+@pytest.mark.anyio
+async def test_failed_asgi_send_finishes_cancelled_stream(caplog):
+    stopped = asyncio.Event()
+
+    class Worker:
+        async def execute(self, *_args, emit, **_kwargs):
+            try:
+                await emit("stage", {"text": "private-stage"})
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("closed socket")
+
+    locks = ConversationLocks()
+    async with locks.hold("chat") as lease:
+        response = await chat_response(Worker(), "chat", "question", "request", lease=lease)
+    with caplog.at_level("INFO", logger=LOGGER_NAME), pytest.raises(ClientDisconnect):
+        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send)
+    finished = json.loads(caplog.records[-1].getMessage())
+    assert finished["event"] == "stream.finished"
+    assert finished["status"] == "cancelled"
+    assert "serverFirstReplyMs" not in finished
+    assert stopped.is_set()
+    assert not locks.locked("chat")
 
 
 class ProjectionTests(unittest.TestCase):

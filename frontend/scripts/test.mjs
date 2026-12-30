@@ -26,6 +26,7 @@ const suites = {
     browser('app-navigation', 'navigation', 'tests/browser/app-navigation-e2e.mjs'),
     browser('data-bank', 'navigation', 'tests/browser/library-e2e.mjs'),
     browser('risk-dashboard', 'navigation', 'tests/browser/risk-dashboard-e2e.mjs'),
+    browser('risk-devices', 'navigation', 'tests/browser/risk-devices-e2e.mjs'),
     { name: 'studio-tables', group: 'studio', commands: [
       ['tests/browser/table-editor-e2e.mjs', '--cell-hit-only'], ['tests/browser/table-editor-e2e.mjs'],
     ] },

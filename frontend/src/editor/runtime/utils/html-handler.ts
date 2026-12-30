@@ -275,18 +275,6 @@ export function stripEditorArtifacts(
   return normalizeHtmlFragment(template.innerHTML);
 }
 
-export function countRemainingChangeTags(html: string) {
-  const parser = new DOMParser();
-  const document = parser.parseFromString(sanitizeHtml(html), 'text/html');
-  document
-    .querySelectorAll('.html-page-section, .review-change-actions')
-    .forEach((element) => {
-      element.remove();
-    });
-
-  return document.querySelectorAll('add, del').length;
-}
-
 export function createHtmlEditorState(html: string): HtmlEditorState {
   const documentHtml = sanitizeHtml(html);
   const safeHtml = extractBodyHtml(documentHtml);

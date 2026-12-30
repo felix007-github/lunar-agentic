@@ -14,7 +14,7 @@ from lunar_ai.runtime.search.retrieval import (
 from lunar_ai.services.search.contract_answers import answer_contract_question
 from lunar_ai.services.search.documents import answer_document, validate_document_text
 from lunar_ai.services.search.library_answers import answer_library_question, validate_retrieval
-from lunar_ai.services.search.material_answers import answer_material_lookup
+from lunar_ai.services.search.material_answers import answer_material_matches
 from lunar_ai.services.search.planning import plan_messages, validate_plan
 from lunar_ai.services.search.snapshots import DocumentBlock, DocumentContent
 
@@ -50,9 +50,14 @@ def _aliases(payload):
         raise _invalid_request() from error
 
 
-def _evidence_blocks(blocks):
-    for block in blocks:
+def _evidence_blocks(item):
+    _fields(item, optional=True, pdfVersion=str)
+    if "pdfVersion" in item and not item["pdfVersion"].strip():
+        raise _invalid_request()
+    for block in item["blocks"]:
         _fields(block, text=str, section=str)
+        if "pdfVersion" in item and (type(block.get("page")) is not int or block["page"] < 1):
+            raise _invalid_request()
 
 
 def _contract_payload(payload, _context):
@@ -63,7 +68,7 @@ def _contract_payload(payload, _context):
         _fields(contract, optional=True, selectionKind=(str, NoneType))
         if payload["counterparty"] or contract.get("selectionKind") in ("id", "title"):
             _fields(contract, itemId=str, title=str, blocks=list)
-            _evidence_blocks(contract["blocks"])
+            _evidence_blocks(contract)
     else:
         for contract in contracts:
             _fields(contract, itemId=str, title=str)
@@ -104,7 +109,7 @@ def _material_payload(payload, _context):
             _fields(item, blocks=list, matchedTerm=str)
             if type(index) is not int or not 0 <= index < len(item["blocks"]):
                 raise _invalid_request()
-            _evidence_blocks(item["blocks"])
+            _evidence_blocks(item)
     return payload
 
 
@@ -146,7 +151,7 @@ def register(operations):
             return await context.model("search").complete(messages)
 
         result = await answer_contract_question(
-            lambda *_args, **_kwargs: payload["contracts"],
+            payload["contracts"],
             payload["company"],
             payload["counterparty"],
             payload["question"],
@@ -176,8 +181,8 @@ def register(operations):
         return {"content": content, "metadata": {**metadata, "_modelCalls": count}}
 
     @rpc_operation(_material_payload)
-    async def material_answer(payload, context):
-        return await answer_material_lookup(lambda _term: payload["matches"], payload["term"])
+    async def material_answer(payload, _context):
+        return answer_material_matches(payload["matches"], payload["term"])
 
     @rpc_operation(retrieve_payload)
     async def library_retrieve(payload, context):

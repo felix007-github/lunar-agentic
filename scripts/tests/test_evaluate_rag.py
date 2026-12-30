@@ -179,6 +179,49 @@ class RagEvaluationTests(unittest.TestCase):
                 self.assertEqual(report["metrics"]["modeMatchedCases"], 0)
                 self.assertEqual(report["cases"][0]["status"], "error")
 
+    def test_partial_hybrid_preserves_per_case_results_outside_named_mode_scores(self):
+        async def retrieve(_scope, _documents, query, _limit):
+            if query == "Partial question":
+                return {
+                    "mode": "hybrid",
+                    "vectorCoverage": "partial",
+                    "vectorFallbackReason": "vector-index-pending",
+                    "hits": [hit()],
+                }
+            return {"mode": "hybrid", "hits": [hit(block_id="b")]}
+
+        async def answer(query, _retrieval):
+            source = hit() if query == "Partial question" else hit(revision="stale")
+            return {"sources": [source]}
+
+        expected = [{"itemId": "example", "revision": "v1", "blockIds": ["a"]}]
+        dataset = {
+            "id": "test",
+            "documents": [document()],
+            "cases": [
+                {"id": "warm", "query": "Warm question", "expected": expected},
+                {"id": "partial", "query": "Partial question", "expected": expected},
+            ],
+        }
+        report = asyncio.run(
+            EVAL["evaluate"](dataset, retrieve, answer=answer, expected_mode="hybrid")
+        )
+        self.assertFalse(report["passed"])
+        metrics = report["metrics"]
+        self.assertEqual(metrics["modeMatchedCases"], 1)
+        self.assertEqual(metrics["fallbackCases"], 1)
+        self.assertEqual(metrics["partialHybridCases"], 1)
+        self.assertEqual(metrics["actualModes"], {"hybrid": 2})
+        self.assertEqual(metrics["vectorFallbackReasons"], {"vector-index-pending": 1})
+        self.assertEqual(metrics["recallAtK"], 0)
+        self.assertEqual(metrics["verbatimSupportRate"], 0)
+        partial = report["cases"][1]
+        self.assertEqual(partial["status"], "fallback")
+        self.assertEqual(partial["mode"], "hybrid")
+        self.assertNotIn("fallbackReason", partial)
+        self.assertEqual(partial["retrieval"]["recallAtK"], 1)
+        self.assertEqual(partial["answer"]["verbatimSupportRate"], 1)
+
     def test_offline_no_answer_fixture_is_separate_from_model_evidence(self):
         calls = []
 

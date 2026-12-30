@@ -144,19 +144,49 @@ class SearchModel:
 
     async def complete(self, messages):
         data = json.loads(messages[-1]["content"])
-        if "message" in data:
+        original_excerpt = "双方对软件交付是否达到验收标准有分歧。"
+        revised_excerpt = "对软件交付验收结果有异议的，应在十个工作日内书面提出。"
+        resolved_question = "软件交付验收中，对验收结果提出异议的期限是什么？"
+        if "scopedFollowup" in data:
+            followup = data["scopedFollowup"]
+            turns = followup["recentTurns"]
+            if (
+                followup["question"] != "那异议期限呢？"
+                or len(turns) != 1
+                or not turns[0]["question"].startswith("请核对本资料的验收证据")
+                or set(turns[0]) - {"question", "sections"}
+                or original_excerpt in messages[-1]["content"]
+            ):
+                raise AssertionError("The scoped follow-up must only use the prior question and topic")
+            result = {"question": resolved_question}
+        elif "message" in data:
             message = data["message"]
             if "栖原软件工作室" in message:
                 result = {"mode": "library_lookup", "term": "栖原软件工作室"}
             elif message == "具体是啥纠纷啊" and data.get("materials"):
                 result = {"mode": "document"}
+            elif message == "When does the warranty period begin?":
+                result = {"mode": "library_qa"}
             else:
                 result = {
                     "mode": "reply",
                     "content": "你好，可以直接告诉我需要检索什么资料，也可以上传 HTML 原文继续追问。",
                 }
-        elif data.get("question", "").startswith("请核对本资料的验收证据"):
-            quote = "双方对软件交付是否达到验收标准有分歧。"
+        elif "evidence" in data:
+            question = data["question"]
+            if question.startswith("请核对本资料的验收证据"):
+                quote = original_excerpt
+            elif question == resolved_question:
+                quote = revised_excerpt
+                if any(original_excerpt in hit["text"] for hit in data["evidence"]):
+                    raise AssertionError("The scoped follow-up must exclude earlier document evidence")
+            elif question in (
+                "When does the warranty period begin in the selected PDF?",
+                "When does the warranty period begin?",
+            ):
+                quote = "The warranty period starts on the date of the signed acceptance form."
+            else:
+                raise AssertionError("Expected a standalone scoped question")
             hits = data["evidence"]
             hit = next(hit for hit in hits if quote in hit["text"])
             if any(other["itemId"] != hit["itemId"] for other in hits):
@@ -259,11 +289,19 @@ class HttpFixtureChatStore:
         return await self.call(document, message, copy.deepcopy(value))
 
 
+class DisabledPreindex:
+    """Keep risk fixture uploads inside the isolated API and its local scanner."""
+
+    async def call(self, operation, payload, **options):
+        assert operation == "search.library_preindex"
+        return {"status": "disabled"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("studio", "stream"),
+        choices=("studio", "stream", "risk"),
     )
     parser.add_argument("--origin", type=local_url)
     parser.add_argument("--data-dir", type=Path, required=True)
@@ -284,6 +322,8 @@ def main():
     ensure_browser_database_url()
     database = PostgresDatabase(os.environ["TEST_DATABASE_URL"], state["schemaPrefix"])
     overrides = {"search_provider": SearchModel(args.mode)}
+    if args.mode == "risk":
+        overrides["library_preindex_client"] = DisabledPreindex()
     studio = {"AI_PROVIDER": "none", "RETRIEVAL_PROVIDER": "none"}
     if args.provider_url:
         overrides["studio_provider"] = ControlledStudioModel(args.provider_url)

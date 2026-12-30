@@ -1,13 +1,20 @@
 """The unified RAG snapshot follows current shared library publications only."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Barrier, Event
 
 import pytest
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.library import contract_index
+from lunar_api.services.library.preindex import retrieval_document
+from lunar_api.services.search.contract_answers import answer_contract_question
 from lunar_api.services.search.library_qa import answer_library_question
+from lunar_api.services.search.material_answers import answer_material_lookup
+from lunar_api.storage.database import PostgresDatabase
+from tests.library.test_risk_dashboard import text_pdf
 from tests.library.test_shared_library import PDF, public_id, reviewed, uploaded, uploaded_pdf
 from tests.library.test_shared_library import environment as environment
 
@@ -39,6 +46,197 @@ def test_all_document_types_enter_the_snapshot_and_pdf_is_reported_unreadable(en
     assert private["id"] not in str(snapshot)
     assert "Private attachment" not in str(snapshot)
     assert [item["itemId"] for item in snapshot["unreadable"]] == [pdf_id]
+
+
+@pytest.mark.parametrize("preindex_first", [True, False])
+def test_pdf_text_is_shared_by_full_search_preindex_and_scoped_qa(
+    environment, monkeypatch, preindex_first
+):
+    env = environment
+    pages = ("Process summary for the pilot.", "Approval requires the ferrite checklist.")
+    (pdf,) = env.member_library.upload(
+        [("process-notes.pdf", "application/pdf", text_pdf(*pages))],
+        "report",
+        uploader=env.member,
+    )["items"]
+    item_id = public_id(env, env.member, pdf["id"])
+    index = env.catalog.contract_index
+    extracted = []
+    original_extract = contract_index.read_pdf_blocks
+
+    def trace_extraction(path, digest):
+        assert not index._lock.locked()
+        extracted.append(digest)
+        return original_extract(path, digest)
+
+    monkeypatch.setattr(contract_index, "read_pdf_blocks", trace_extraction)
+    if not preindex_first:
+        (found,) = env.catalog.retrieval_snapshot("ferrite")["documents"]
+        assert found["itemId"] == item_id
+    _, preindexed = index.preindex_snapshot(env.member["id"], pdf["id"])
+    selected = env.catalog.retrieval_snapshot("哪种核对清单必须通过？", item_id=item_id)
+    assert selected["selection"] == "scope"
+    assert selected["documents"] == [preindexed]
+    assert preindexed["pdfVersion"] == pdf["pdfVersion"]
+    assert preindexed["revision"] == index.preindex_revision(pdf)
+    assert [(block["page"], block["text"]) for block in preindexed["blocks"]] == [
+        (1, pages[0]),
+        (2, pages[1]),
+    ]
+    payload = retrieval_document(preindexed)
+    assert "pdfVersion" not in payload
+    assert all("page" not in block for block in payload["blocks"])
+
+    for question in ("ferrite", "请概括 process-notes.pdf 的内容", f"资料 ID {item_id}"):
+        unscoped = env.catalog.retrieval_snapshot(question)
+        assert unscoped["documents"] == [preindexed]
+        assert unscoped["unreadable"] == []
+    (related,) = env.catalog.search_related("ferrite")["items"]
+    assert related["pdfVersion"] == pdf["pdfVersion"]
+    assert related["blocks"][related["matchedBlock"]]["page"] == 2
+
+    env.member_library.rename(pdf["id"], "renamed process notes")
+    (renamed,) = env.catalog.retrieval_snapshot("核对清单", item_id=item_id)["documents"]
+    assert renamed["revision"] != preindexed["revision"]
+    assert renamed["pdfVersion"] == preindexed["pdfVersion"]
+    assert renamed["blocks"] == preindexed["blocks"]
+    assert env.catalog.retrieval_snapshot("ferrite")["documents"] == [renamed]
+    assert extracted == [pdf["sourceId"]]
+    env.member_library.delete(pdf["id"])
+    with pytest.raises(ServiceError) as removed:
+        env.catalog.validate_retrieval_snapshot([renamed])
+    assert removed.value.status == 409
+    assert env.catalog.retrieval_snapshot("ferrite")["documents"] == []
+    assert env.catalog.search_related("ferrite")["total"] == 0
+
+
+def test_pdf_preindex_and_full_search_share_one_extraction(environment, monkeypatch):
+    env = environment
+    (item,) = env.owner_library.upload(
+        [("notes.pdf", "application/pdf", text_pdf("The cobalt checklist."))],
+        "report",
+        uploader=env.owner,
+    )["items"]
+    index = env.catalog.contract_index
+    both_missed = Barrier(2, timeout=10)
+    build, parse = index._index_pdf, index._pdf_blocks
+    extracted = []
+
+    def race(key, source):
+        both_missed.wait()
+        return build(key, source)
+
+    def count(source):
+        extracted.append(source.file_id)
+        return parse(source)
+
+    monkeypatch.setattr(index, "_index_pdf", race)
+    monkeypatch.setattr(index, "_pdf_blocks", count)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        preindex = workers.submit(index.preindex_snapshot, env.owner["id"], item["id"])
+        query = workers.submit(env.catalog.retrieval_snapshot, "cobalt")
+        assert query.result(timeout=15)["documents"] == [preindex.result(timeout=15)[1]]
+    assert extracted == [item["sourceId"]]
+
+
+def test_unpublished_pdf_is_not_indexed_after_extraction(environment, monkeypatch):
+    env = environment
+    (item,) = env.owner_library.upload(
+        [("notes.pdf", "application/pdf", text_pdf("The cobalt checklist."))],
+        "report",
+        uploader=env.owner,
+    )["items"]
+    index = env.catalog.contract_index
+    parse = index._pdf_blocks
+
+    def withdraw(source):
+        blocks = parse(source)
+        env.owner_library.delete(item["id"])
+        return blocks
+
+    monkeypatch.setattr(index, "_pdf_blocks", withdraw)
+    with pytest.raises(ServiceError) as removed:
+        env.catalog.retrieval_snapshot("cobalt")
+    assert removed.value.status == 409
+    with closing(env.database.connect("search")) as db:
+        assert db.execute("SELECT count(*) FROM data_bank_contracts").fetchone() == (0,)
+    assert env.catalog.retrieval_snapshot("cobalt")["documents"] == []
+
+
+@pytest.mark.parametrize("has_cache", [True, False])
+def test_old_pdf_index_is_backfilled_on_first_body_search(environment, monkeypatch, has_cache):
+    env = environment
+    (item,) = env.owner_library.upload(
+        [("records.pdf", "application/pdf", text_pdf("Overview.", "Cobalt checklist."))],
+        "report",
+        uploader=env.owner,
+    )["items"]
+    index = env.catalog.contract_index
+    key = env.owner["id"], item["id"]
+    with index._transaction() as db:
+        cached = None
+        if has_cache:
+            blocks = index._pdf_blocks(index._current_source(key))
+            cached = json.dumps(blocks)
+            monkeypatch.setattr(index, "_pdf_blocks", lambda _: pytest.fail("cached PDF reparsed"))
+        db.execute(
+            "INSERT INTO data_bank_contracts (owner_id,local_id,revision,body,blocks,pdf_blocks) "
+            "VALUES (?, ?, ?, 'u', '[]', ?::jsonb)",
+            (*key, "pdf-text-v1:" + item["sourceId"], cached),
+        )
+    (document,) = env.catalog.retrieval_snapshot("Cobalt")["documents"]
+    assert document["pdfVersion"] == item["pdfVersion"]
+    assert document["blocks"][1]["page"] == 2
+    assert document == index.preindex_snapshot(*key)[1]
+
+
+@pytest.mark.anyio
+async def test_pdf_body_matches_drive_contract_and_company_lookups(environment):
+    env = environment
+    parties = "This agreement is between Lunar Technologies and Cobalt Systems."
+    fee = "The service fee is USD 12000."
+    (item,) = env.member_library.upload(
+        [("terms.pdf", "application/pdf", text_pdf("Overview.", parties, fee))],
+        "contract",
+        uploader=env.member,
+    )["items"]
+    item_id = public_id(env, env.member, item["id"])
+    env.owner_library.upload(
+        [("other.pdf", "application/pdf", text_pdf(parties, "An unrelated estimate."))],
+        "report",
+        uploader=env.owner,
+    )
+    env.owner_store.save_file("private.pdf", "application/pdf", text_pdf(parties, "Private."))
+
+    async def complete(messages):
+        evidence = json.loads(messages[-1]["content"])["evidence"]
+        ids = {entry["text"]: entry["id"] for entry in evidence}
+        return json.dumps(
+            {
+                "partyCitationIds": [ids[parties]],
+                "points": [{"text": fee, "citationIds": [ids[fee]]}],
+            }
+        )
+
+    contract = await answer_contract_question(
+        env.catalog.search_contracts,
+        "Lunar Technologies",
+        "Cobalt Systems",
+        "What is the service fee under the contract with Cobalt Systems?",
+        complete,
+    )
+    (source,) = contract["sources"]
+    assert (source["itemId"], source["page"], source["pdfVersion"]) == (
+        item_id,
+        3,
+        item["pdfVersion"],
+    )
+    lookup = await answer_material_lookup(env.catalog.search_related, "Cobalt Systems")
+    assert lookup["total"] == 2
+    assert {entry["page"] for entry in lookup["sources"]} == {1, 2}
+    assert all(entry["match"] == "body" for entry in lookup["sources"])
+    exact = env.catalog.retrieval_snapshot(f"资料 ID {item_id}", require_explicit_contract=True)
+    assert [doc["itemId"] for doc in exact["documents"]] == [item_id]
 
 
 def test_general_snapshot_prefilters_chinese_bodies_and_preserves_exact_selection(
@@ -378,6 +576,209 @@ def test_snapshot_reuses_content_rows_and_exact_selectors_precede_any_candidate_
     assert env.owner_store.file_path(first["htmlFileId"]).is_file()
 
 
+def test_unchanged_candidate_snapshots_rank_in_parallel(environment, monkeypatch):
+    env = environment
+    item = uploaded(
+        env.owner_library,
+        env.owner,
+        "shared-rule.html",
+        body="<p>验收审批由主管复核。</p>".encode(),
+    )
+    identifier = public_id(env, env.owner, item["id"])
+    question = "验收审批需要谁复核？"
+    expected = env.catalog.retrieval_snapshot(question)
+    assert [doc["itemId"] for doc in expected["documents"]] == [identifier]
+
+    index = env.catalog.contract_index
+    rank = index._qa_candidates
+    readers = Barrier(2, timeout=10)
+
+    def rank_together(db, *args, **kwargs):
+        assert db.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+        assert db.execute("SHOW transaction_read_only").fetchone() == ("on",)
+        readers.wait()
+        return rank(db, *args, **kwargs)
+
+    monkeypatch.setattr(index, "_qa_candidates", rank_together)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(env.catalog.retrieval_snapshot, question)
+        second = workers.submit(env.catalog.retrieval_snapshot, question)
+        assert first.result(timeout=15) == second.result(timeout=15) == expected
+
+
+def test_hot_readers_share_only_scans_started_after_they_queued(environment, monkeypatch):
+    env = environment
+    lookup = env.catalog.retrieval_snapshot
+    for name in ("alpha", "bravo"):
+        uploaded(env.owner_library, env.owner, f"{name}.html", body=f"<p>{name}</p>".encode())
+    first_id, second_id = (doc["itemId"] for doc in lookup()["documents"])
+    index = env.catalog.contract_index
+    lock, read = index._lock, index._sources
+    queued = Barrier(2, timeout=10)
+    scanning, late_arrival = Event(), Event()
+    scans = []
+
+    class ObservedLock:
+        def __enter__(self):
+            if scanning.is_set():
+                late_arrival.set()
+            else:
+                queued.wait()
+            lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    def observe_scan():
+        sources = read()
+        scans.append(sources)
+        if len(scans) == 1:
+            scanning.set()
+            assert late_arrival.wait(timeout=10)
+        return sources
+
+    def select(identifier):
+        (doc,) = lookup(f"资料 ID：{identifier}")["documents"]
+        return doc["itemId"]
+
+    monkeypatch.setattr(index, "_lock", ObservedLock())
+    monkeypatch.setattr(index, "_sources", observe_scan)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        first = workers.submit(select, first_id)
+        second = workers.submit(select, second_id)
+        assert scanning.wait(timeout=10)
+        late = workers.submit(select, first_id)
+        assert first.result(timeout=15) == late.result(timeout=15) == first_id
+        assert second.result(timeout=15) == second_id
+    assert len(scans) == 2
+    assert select(second_id) == second_id
+    assert len(scans) == 3
+
+
+def test_hot_selection_reloads_the_catalog_if_a_publication_changes_it(environment, monkeypatch):
+    env = environment
+    uploaded(env.owner_library, env.owner)
+    initial = env.catalog.retrieval_snapshot()["documents"]
+    expected = {doc["itemId"] for doc in initial}
+    index = env.catalog.contract_index
+    select = index._snapshot_selection
+
+    def publish_during_selection(*args):
+        monkeypatch.setattr(index, "_snapshot_selection", select)
+        assert not index._lock.locked()
+        item = uploaded(env.member_library, env.member, "additional.html", body=b"<p>New rule</p>")
+        expected.add(public_id(env, env.member, item["id"]))
+        env.catalog.invalidate(env.member["id"])
+        return select(*args)
+
+    monkeypatch.setattr(index, "_snapshot_selection", publish_during_selection)
+    documents = env.catalog.retrieval_snapshot()["documents"]
+    assert len(expected) == 2
+    assert {doc["itemId"] for doc in documents} == expected
+
+
+def test_hot_rank_and_blocks_share_snapshot_and_external_index_change_is_repaired(
+    environment, monkeypatch
+):
+    env = environment
+    item = uploaded(
+        env.owner_library,
+        env.owner,
+        "approved-rule.html",
+        body="<p>验收审批由主管复核。</p>".encode(),
+    )
+    question = "验收审批需要谁复核？"
+    expected = env.catalog.retrieval_snapshot(question)
+    assert len(expected["documents"]) == 1
+
+    index = env.catalog.contract_index
+    rank = index._qa_candidates
+    ranked, resume = Event(), Event()
+
+    def pause_after_ranking(db, *args, **kwargs):
+        keys = rank(db, *args, **kwargs)
+        ranked.set()
+        assert resume.wait(timeout=10)
+        return keys
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as workers:
+        patch.setattr(index, "_qa_candidates", pause_after_ranking)
+        reader = workers.submit(env.catalog.retrieval_snapshot, question)
+        try:
+            assert ranked.wait(timeout=10)
+            with closing(env.database.connect("search")) as db, db:
+                # Simulate a committed index update from another process, without a
+                # local catalog invalidation. The in-flight transaction keeps its view.
+                db.execute(
+                    "UPDATE data_bank_contracts SET revision=?,blocks=?::jsonb "
+                    "WHERE owner_id=? AND local_id=?",
+                    ("externally-stale", "[]", env.owner["id"], item["id"]),
+                )
+        finally:
+            resume.set()
+        assert reader.result(timeout=15) == expected
+
+    assert env.catalog.retrieval_snapshot(question) == expected
+    with closing(env.database.connect("search")) as db:
+        (revision,) = db.execute(
+            "SELECT revision FROM data_bank_contracts WHERE owner_id=? AND local_id=?",
+            (env.owner["id"], item["id"]),
+        ).fetchone()
+    assert revision == contract_index._INDEX_VERSION + item["htmlFileId"]
+
+
+def test_hot_snapshot_rechecks_publication_withdrawn_during_ranking(environment, monkeypatch):
+    env = environment
+    item = uploaded(
+        env.owner_library,
+        env.owner,
+        "active-rule.html",
+        body="<p>验收审批由主管复核。</p>".encode(),
+    )
+    question = "验收审批需要谁复核？"
+    assert env.catalog.retrieval_snapshot(question)["documents"]
+
+    index = env.catalog.contract_index
+    rank = index._qa_candidates
+    ranked, resume = Event(), Event()
+
+    def pause_after_ranking(db, *args, **kwargs):
+        keys = rank(db, *args, **kwargs)
+        ranked.set()
+        assert resume.wait(timeout=10)
+        return keys
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as workers:
+        patch.setattr(index, "_qa_candidates", pause_after_ranking)
+        reader = workers.submit(env.catalog.retrieval_snapshot, question)
+        try:
+            assert ranked.wait(timeout=10)
+            with closing(env.database.connect("documents")) as documents, documents:
+                documents.execute(
+                    "DELETE FROM library_files WHERE file_id=?", (item["htmlFileId"],)
+                )
+        finally:
+            resume.set()
+        with pytest.raises(ServiceError) as withdrawn:
+            reader.result(timeout=15)
+    assert withdrawn.value.status == 409
+    assert env.catalog.retrieval_snapshot(question)["documents"] == []
+
+
+def test_scoped_ready_snapshot_completes_while_index_writer_is_open(environment):
+    env = environment
+    item = uploaded(env.member_library, env.member, "scoped-rule.html")
+    identifier = public_id(env, env.member, item["id"])
+    question = "请概括这份资料。"
+    expected = env.catalog.retrieval_snapshot(question, item_id=identifier)
+    assert [doc["itemId"] for doc in expected["documents"]] == [identifier]
+
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        with env.catalog.contract_index._transaction():
+            reader = workers.submit(env.catalog.retrieval_snapshot, question, item_id=identifier)
+            assert reader.result(timeout=10) == expected
+
+
 def test_snapshot_rechecks_save_and_delete_and_removes_only_derived_rows(environment):
     env = environment
     group = reviewed(env.member_library, env.member)
@@ -403,6 +804,175 @@ def test_snapshot_rechecks_save_and_delete_and_removes_only_derived_rows(environ
     assert env.catalog.retrieval_snapshot()["documents"] == []
     with closing(env.database.connect("search")) as db:
         assert db.execute("SELECT count(*) FROM data_bank_contracts").fetchone()[0] == 0
+
+
+def test_single_owner_html_rechecks_use_one_fresh_read_and_keep_bindings_private(
+    environment, monkeypatch
+):
+    env = environment
+    items = [
+        uploaded(env.member_library, env.member, f"rule-{n}.html", body=f"<p>Rule {n}</p>".encode())
+        for n in range(2)
+    ]
+    documents = env.catalog.retrieval_snapshot()["documents"]
+    assert len(documents) == 2
+    wire = json.dumps([documents, [retrieval_document(doc) for doc in documents]])
+    assert env.member["id"] not in wire and env.member["storagePrefix"] not in wire
+    assert all(item["htmlDocumentId"] not in wire for item in items)
+
+    reads = []
+    read_rows = PostgresDatabase.read_rows
+
+    def record(database, *args, **kwargs):
+        reads.append(database.schema_prefix)
+        return read_rows(database, *args, **kwargs)
+
+    monkeypatch.setattr(PostgresDatabase, "read_rows", record)
+    for expected in range(1, 4):
+        env.catalog.validate_retrieval_snapshot(documents)
+        assert len(reads) == expected
+
+    with closing(env.member_database.connect("documents")) as db, db:
+        db.execute("DELETE FROM library_files WHERE file_id=?", (items[0]["htmlFileId"],))
+    with pytest.raises(ServiceError) as withdrawn:
+        env.catalog.validate_retrieval_snapshot(documents)
+    assert withdrawn.value.status == 409
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+def test_single_owner_html_recheck_rejects_swapped_public_mappings(
+    environment, monkeypatch, evicted
+):
+    env = environment
+    # Isolate identity checks: even identical content revisions cannot justify a remapped ID.
+    monkeypatch.setattr(contract_index._Source, "snapshot_revision", "same-revision")
+    first = uploaded(env.owner_library, env.owner)
+    second = uploaded(env.owner_library, env.owner, "other.html", body=b"<p>Another rule</p>")
+    documents = env.catalog.retrieval_snapshot()["documents"]
+    assert len(documents) == 2
+    env.catalog.validate_retrieval_snapshot(documents)
+    if evicted:
+        # The root pool is owned by the platform, so dropping its cached view is sufficient.
+        env.catalog._libraries.pop(env.owner["id"])
+
+    # Both IDs and both documents still exist, but their pairings have changed.
+    with env.auth.transaction() as db:
+        db.executemany(
+            "UPDATE library_item_ids SET local_id=? WHERE owner_id=? AND local_id=?",
+            [
+                ("temporary", env.owner["id"], first["id"]),
+                (first["id"], env.owner["id"], second["id"]),
+                (second["id"], env.owner["id"], "temporary"),
+            ],
+        )
+    with pytest.raises(ServiceError) as remapped:
+        env.catalog.validate_retrieval_snapshot(documents)
+    assert remapped.value.status == 409
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("after_call", [0, 1, 2])
+async def test_single_owner_html_rename_stops_at_next_qa_boundary(environment, after_call):
+    env = environment
+    item = uploaded(env.member_library, env.member)
+    snapshot = env.catalog.retrieval_snapshot()
+    assert len(snapshot["documents"]) == 1
+    calls = []
+
+    def rename_if_due():
+        if len(calls) == after_call:
+            env.member_library.rename(item["id"], "Changed during QA")
+
+    async def remote(operation, payload):
+        calls.append(operation)
+        rename_if_due()
+        if operation == "search.library_retrieve":
+            return {"mode": "hybrid", "hits": []}
+        return {"summary": {"conclusion": "", "points": [], "limitations": ""}, "sources": []}
+
+    rename_if_due()
+    with pytest.raises(ServiceError) as changed:
+        await answer_library_question(
+            lambda question: snapshot,
+            env.catalog.validate_retrieval_snapshot,
+            "What does the rule say?",
+            None,
+            remote=remote,
+        )
+    assert changed.value.status == 409
+    assert calls == ["search.library_retrieve", "search.library_answer"][:after_call]
+
+
+@pytest.mark.parametrize("change", ["owner", "storage"])
+def test_single_owner_html_recheck_rejects_registry_changes(environment, change):
+    env = environment
+    uploaded(env.owner_library, env.owner)
+    documents = env.catalog.retrieval_snapshot()["documents"]
+    assert len(documents) == 1
+    env.catalog.validate_retrieval_snapshot(documents)
+    with env.auth.transaction() as db:
+        if change == "owner":
+            db.execute(
+                "UPDATE library_item_ids SET owner_id=? WHERE id=?",
+                (env.member["id"], documents[0]["itemId"]),
+            )
+        else:
+            db.execute(
+                "UPDATE users SET storage_prefix=? WHERE id=?",
+                ("user_" + env.owner["id"][:24], env.owner["id"]),
+            )
+    with pytest.raises(ServiceError) as changed:
+        env.catalog.validate_retrieval_snapshot(documents)
+    assert changed.value.status == 409
+
+
+def test_snapshot_revalidation_batches_owners_and_rechecks_publication(environment, monkeypatch):
+    env = environment
+    owner_items = [
+        uploaded(
+            env.owner_library,
+            env.owner,
+            f"batch-{number}.html",
+            body=f"<p>Rule {number}</p>".encode(),
+        )
+        for number in range(2)
+    ]
+    member_item = uploaded(env.member_library, env.member, "member.html")
+    snapshot = env.catalog.retrieval_snapshot()["documents"]
+    assert len(snapshot) == 3
+
+    registry_reads, html_reads = [], []
+    resolve = env.catalog.ids.resolve_registered
+    store = type(env.owner_store)
+    get_html = store.get_library_html_documents
+
+    def record_registry(identifiers):
+        identifiers = list(identifiers)
+        registry_reads.append(set(identifiers))
+        return resolve(identifiers)
+
+    def record_html(owner_store, identifiers):
+        identifiers = list(identifiers)
+        html_reads.append((owner_store.database.schema_prefix, set(identifiers)))
+        return get_html(owner_store, identifiers)
+
+    monkeypatch.setattr(env.catalog.ids, "resolve_registered", record_registry)
+    monkeypatch.setattr(store, "get_library_html_documents", record_html)
+    env.catalog.validate_retrieval_snapshot(snapshot)
+
+    assert registry_reads == [{document["itemId"] for document in snapshot}]
+    assert len(html_reads) == 2
+    assert dict(html_reads) == {
+        env.owner["storagePrefix"]: {item["htmlDocumentId"] for item in owner_items},
+        env.member["storagePrefix"]: {member_item["htmlDocumentId"]},
+    }
+
+    with closing(env.member_database.connect("documents")) as db, db:
+        db.execute("DELETE FROM library_files WHERE file_id=?", (member_item["htmlFileId"],))
+    assert env.member_library.list_item(member_item["id"]) is not None
+    with pytest.raises(ServiceError) as withdrawn:
+        env.catalog.validate_retrieval_snapshot(snapshot)
+    assert withdrawn.value.status == 409
 
 
 def test_pdf_without_text_is_reported_without_claiming_full_text_coverage(environment):

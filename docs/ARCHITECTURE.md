@@ -68,7 +68,9 @@ flowchart LR
 
 每位用户的业务应用创建 `ConversationService`，将它与该用户的一组会话锁注入 Search，并供 Citations 使用。Citations 的 `CitationDocumentReader` 读取所属会话的文档并解析 HTML。Search 通过 `DocumentReader` 接口取得文件信息、版本和不可变文本块。
 
-Search 在用户应用内按会话互斥。`TenantApplications` 在 API 根生命周期中统一提供请求侧模型容量。AI 进程另以 `SEARCH_MODEL_CONCURRENCY` 限制实际 Search 模型调用，默认 2、范围 1—64，单个任务内的并行摘要也受限。默认启动配置通过公开服务配置解析器同步读取 AI `.env` 中的该预算。两端容量分别属于各自进程，实际吞吐同时受其限制。
+Search 在用户应用内按会话互斥。单会话的创建、重命名、资料范围更新和问答写入在 PostgreSQL 中先取租户共享锁，再取该会话的独占锁。与 Citations 协作的附件关联和删除、启动恢复及迁移继续取租户独占锁，跨 schema 操作共用一个事务。
+
+`TenantApplications` 在 API 根生命周期中统一提供请求侧模型容量。AI 进程另以 `SEARCH_MODEL_CONCURRENCY` 限制实际 Search 模型调用，默认 2、范围 1—64，单个任务内的并行摘要也受限。默认启动配置通过公开服务配置解析器同步读取 AI `.env` 中的该预算。两端容量分别属于各自进程，实际吞吐同时受其限制。
 
 AI 能力通过 `lunar_ai.client.AIClient` 的内部执行接口调用，流式结果逐段返回 API，再转换为前端 SSE。Assistant 的资料检索和问答使用 API 授权后的 Data Bank 资料与会话附件快照。
 

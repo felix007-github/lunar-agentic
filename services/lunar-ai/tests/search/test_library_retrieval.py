@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -142,7 +143,11 @@ def test_background_revision_index_reuses_documents_across_candidate_sets():
             pending = await engine.retrieve(
                 "both", [edited, second], "vacation", library_scope="bank"
             )
-            assert pending["mode"] == "lexical"
+            assert pending["mode"] == "hybrid"
+            assert pending["vectorCoverage"] == "partial"
+            assert pending["vectorFallbackReason"] == "vector-index-pending"
+            assert "fallbackReason" not in pending
+            assert vectors.searches[-1] == (beta_id,)
             assert {hit["revision"] for hit in pending["hits"] if hit["itemId"] == "alpha"} == {
                 "version-2"
             }
@@ -153,6 +158,7 @@ def test_background_revision_index_reuses_documents_across_candidate_sets():
                 "both", [edited, second], "vacation", library_scope="bank"
             )
             assert updated["mode"] == "hybrid"
+            assert "vectorCoverage" not in updated
             assert updated["indexId"] != warm["indexId"]
             assert set(vectors.searches[-1]) == {beta_id, vectors.stages[-1]}
             assert {hit["revision"] for hit in updated["hits"] if hit["itemId"] == "alpha"} == {
@@ -175,6 +181,94 @@ def test_background_revision_index_reuses_documents_across_candidate_sets():
             await engine.aclose()
 
     asyncio.run(scenario())
+
+
+def test_partial_index_retains_competing_lexical_evidence_and_reports_dense_failures():
+    async def scenario():
+        release = asyncio.Event()
+
+        class GatedVectors(Vectors):
+            hold_new = False
+
+            async def stage(self, storage_id, request, values):
+                if self.hold_new:
+                    await release.wait()
+                await super().stage(storage_id, request, values)
+
+        vectors = GatedVectors()
+        engine = DataBankRetrieval(Embeddings(), vectors)
+        old = document("old", "Employees may take fifteen days of annual vacation.")
+        old["blocks"].append(
+            {"id": "carryover", "section": "Leave", "text": "Vacations have a carryover limit."}
+        )
+        new = document("new", "Vacation payout requires manager approval.")
+        query = "vacation payout"
+        documents = [old, new]
+        try:
+            await engine.retrieve("shared", [old], query)
+            await asyncio.wait_for(engine.wait_for_indexing(), 2)
+            (ready_id,) = vectors.stages
+            vectors.hold_new = True
+
+            lexical = await DataBankRetrieval().retrieve("shared", documents, query, limit=2)
+            assert lexical["hits"][0]["itemId"] == "new"
+            mixed = await asyncio.wait_for(engine.retrieve("shared", documents, query, limit=2), 2)
+            assert mixed["mode"] == "hybrid"
+            assert mixed["vectorCoverage"] == "partial"
+            assert mixed["vectorFallbackReason"] == "vector-index-pending"
+            assert "fallbackReason" not in mixed
+            assert vectors.searches == [(ready_id,)]
+            assert [hit["itemId"] for hit in mixed["hits"]] == ["old", "new"]
+            old_hit, new_hit = mixed["hits"]
+            assert "denseRank" in old_hit
+            assert "denseRank" not in new_hit
+            assert new_hit["lexicalRank"] == 1
+            assert new_hit["revision"] == new["revision"]
+            assert new_hit["text"] == new["blocks"][0]["text"]
+
+            unrelated = await engine.retrieve("shared", documents, "carryover", limit=2)
+            assert {hit["itemId"] for hit in unrelated["hits"]} == {"old"}
+
+            vectors.fail_search = True
+            fallback = await engine.retrieve("shared", documents, query, limit=2)
+            assert fallback["mode"] == "lexical"
+            assert fallback["fallbackReason"] == "vector-search-failed"
+            assert "vectorCoverage" not in fallback
+            assert fallback["hits"] == lexical["hits"]
+        finally:
+            release.set()
+            await engine.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_literal_recovery_replaces_a_generic_hit_before_the_pending_witness():
+    sources = [
+        ("leading", "old", "Employees may take fifteen days of annual vacation."),
+        ("generic", "old", "Vacations have a carryover limit."),
+        ("pending", "new", "Vacation payout requires manager approval."),
+        ("literal", "old", "Annual vacation requires a written record."),
+    ]
+    ranked = [{"chunkId": identifier} for identifier, _, _ in sources]
+    metadata = {
+        identifier: {
+            "itemId": item,
+            "revision": "version-1",
+            "text": text,
+            "section": "Leave",
+            "blockIds": [identifier],
+        }
+        for identifier, item, text in sources
+    }
+    hits = library_retrieval._retain_lexical_evidence(
+        ranked,
+        ["pending", "literal", "leading"],
+        metadata,
+        limit=3,
+        terms=["written record"],
+        pending_witness="pending",
+    )
+    assert [hit["chunkId"] for hit in hits] == ["leading", "literal", "pending"]
 
 
 @pytest.mark.parametrize("mode", ["lexical", "hybrid"])
@@ -679,6 +773,60 @@ def test_close_cancels_both_inflight_builds_and_does_not_stage_pending_documents
             await asyncio.wait_for(engine.aclose(), 2)
         assert len(vectors.stages) == 2
         assert cancelled == set(vectors.stages)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("outcome", ["success", "ranking_error", "cancel"])
+def test_vector_lookup_overlaps_lexical_ranking_and_finishes_with_request(monkeypatch, outcome):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        vector_started = Event()
+        ranked, finished = asyncio.Event(), asyncio.Event()
+        vectors = Vectors()
+        engine = DataBankRetrieval(Embeddings(), vectors)
+        search = vectors.search
+        rank = library_retrieval.LexicalIndex.search
+
+        async def lookup(*args):
+            vector_started.set()
+            try:
+                await ranked.wait()
+                return await search(*args)
+            finally:
+                finished.set()
+
+        def lexical(*args):
+            assert vector_started.wait(timeout=3)
+            if outcome == "ranking_error":
+                raise RuntimeError("ranking failed")
+            if outcome == "cancel":
+                loop.call_soon_threadsafe(job.cancel)
+                return []
+            result = rank(*args)
+            loop.call_soon_threadsafe(ranked.set)
+            return result
+
+        async with asyncio.timeout(10):
+            try:
+                await engine.retrieve("shared", [document()], "vacation")
+                await engine.wait_for_indexing()
+                expected = await engine.retrieve("shared", [document()], "vacation")
+                assert expected["mode"] == "hybrid"
+                monkeypatch.setattr(vectors, "search", lookup)
+                monkeypatch.setattr(library_retrieval.LexicalIndex, "search", lexical)
+                job = asyncio.create_task(engine.retrieve("shared", [document()], "vacation"))
+                if outcome == "ranking_error":
+                    with pytest.raises(RuntimeError, match="ranking failed"):
+                        await job
+                elif outcome == "cancel":
+                    with pytest.raises(asyncio.CancelledError):
+                        await job
+                else:
+                    assert await job == expected
+                assert finished.is_set()
+            finally:
+                await engine.aclose()
 
     asyncio.run(scenario())
 

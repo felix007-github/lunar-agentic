@@ -6,6 +6,7 @@ import json
 import pytest
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.search.chat import ChatAgent
 from lunar_api.services.search.material_document import answer_material_document
 
 ITEM_ID = "7a1096afdb0d"
@@ -99,3 +100,86 @@ async def test_bank_answer_handles_unreadable_file_and_honors_current_read_permi
     with pytest.raises(ServiceError) as error:
         await answer_material_document(denied, ITEM_ID, QUESTION, [], {}, complete)
     assert error.value.status == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("state", ["readable", "scan", "changed"])
+async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
+    title = "交付纠纷.pdf"
+    document = {
+        "itemId": ITEM_ID, "title": title, "documentType": "case",
+        "revision": "current", "pdfVersion": "pdf-current",
+        "blocks": [{"id": "p000003-1", "page": 3, "section": "第 3 页", "text": QUOTE}],
+    }
+    history = [
+        {"role": "user", "status": "complete", "content": "查找交付纠纷资料"},
+        {
+            "role": "assistant", "status": "complete", "kind": "library_lookup",
+            "content": "找到一份资料。", "requestId": "prior",
+            "sources": [{"itemId": ITEM_ID, "title": title, "page": 1}],
+        },
+    ]
+    operations = []
+
+    class Repository:
+        def begin_turn(self, _chat_id, _message, _request_id, **_):
+            return {"messages": history + [{}, {}]}, None
+
+        def finish_turn(self, _chat_id, result, **_):
+            if state == "changed":
+                assert result["kind"] == "error" and not result["sources"]
+            return {"messages": history}
+
+    class Provider:
+        def public(self):
+            return {"configured": True}
+
+        async def complete(self, messages):
+            if not operations:
+                operations.append("plan")
+                return '{"mode":"document"}'
+            operations.append("answer")
+            payload = json.loads(messages[-1]["content"])
+            assert payload["question"] == QUESTION
+            (hit,) = payload["evidence"]
+            assert hit["text"] == QUOTE
+            return json.dumps({
+                "answer": "验收和付款纠纷。",
+                "citations": [{"chunkId": hit["chunkId"], "quote": QUOTE}],
+            })
+
+    def read_detail(item_id):
+        assert item_id == ITEM_ID
+        operations.append("detail")
+        return {"item": {"id": item_id, "title": title, "fileType": "application/pdf"}, "content": None}
+
+    def snapshot(question, *, item_id):
+        assert item_id == ITEM_ID and question == QUESTION
+        operations.append("retrieve")
+        documents = [] if state == "scan" else [document]
+        return {"scope": "selected-pdf", "selection": "scope", "documents": documents}
+
+    def validate(documents):
+        assert documents == [document]
+        if state == "changed" and "answer" in operations:
+            raise ServiceError(409, "资料已变化。")
+
+    agent = ChatAgent(Repository(), Provider(), material_reader=read_detail,
+                      library_snapshot=snapshot, library_validate=validate)
+    if state == "changed":
+        with pytest.raises(ServiceError) as error:
+            await agent.execute("chat", QUESTION, "current-request")
+        assert error.value.status == 409
+        return
+
+    result = (await agent.execute("chat", QUESTION, "current-request"))["result"]
+    assert result["materialContext"] == {"id": ITEM_ID, "kind": "library", "title": title}
+    assert result["kind"] == "library_document"
+    if state == "scan":
+        assert operations == ["plan", "detail", "retrieve"]
+        assert result["sources"] == [] and "没有可读取的正文" in result["text"]
+        return
+    assert operations == ["plan", "detail", "retrieve", "answer"]
+    assert result["documentContext"] == {"revision": "current", "blockIds": ["p000003-1"]}
+    (source,) = result["sources"]
+    assert (source["itemId"], source["page"], source["pdfVersion"]) == (ITEM_ID, 3, "pdf-current")

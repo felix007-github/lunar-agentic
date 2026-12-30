@@ -37,11 +37,15 @@ const drawer = '[role="dialog"].ant-drawer-content';
 const highlight = '.ProseMirror[contenteditable="false"] [data-search-citation-highlight]';
 const reviewStat = '.risk-dashboard__stat--review';
 const stats = '.risk-dashboard__stat strong';
+const coverage = '.risk-dashboard__coverage';
 const sideRail = 'aside[aria-label="合同日程和处理概况"]';
 const deadlineRow = `${sideRail} section[aria-labelledby="risk-side-deadlines"] li button`;
 const recentRow = `${sideRail} section[aria-labelledby="risk-side-history"] li button`;
 const assigneeSelect = `${drawer} select[aria-label="负责人"]`;
+const unassignButton = `${drawer} .risk-detail__assignment ::-p-text(取消分派)`;
 const reminder = '.risk-dashboard__reminder';
+const reassignPrompt = '.risk-dashboard__reassign';
+const eventRows = '.risk-events__row[data-action]';
 
 let backend, browser;
 try {
@@ -66,10 +70,12 @@ try {
   }
 
   async function waitForCounts(tab, reviewCount, overdueCount = 1, dueSoonCount = 0) {
-    await tab.waitForFunction((selector, expected) => {
+    await tab.waitForFunction((selector, coverageSelector, expected) => {
+      const scan = document.querySelector(coverageSelector);
+      if (!scan || scan.textContent.includes('识别中')) return false;
       const counts = Array.from(document.querySelectorAll(selector), element => element.textContent);
       return counts.join(',') === expected;
-    }, {}, stats, [overdueCount, dueSoonCount, reviewCount].join(','));
+    }, {}, stats, coverage, [overdueCount, dueSoonCount, reviewCount].join(','));
   }
 
   async function openReview(tab, expectedQuote = reviewQuote) {
@@ -93,7 +99,34 @@ try {
   assert.equal(await page.title(), 'Dashboard - Lunar Agent');
   assert.equal(new URL(page.url()).pathname, '/');
   await waitForCounts(page, 1);
-  assert.match(await page.$eval('.risk-dashboard__coverage', element => element.textContent), /已扫描 1 份合同/);
+  assert.match(await page.$eval(coverage, element => element.textContent), /已扫描 1 份合同/);
+
+  // Force one intermediate response even when the fixture's background scan finished before navigation.
+  let historyLoads = 0;
+  let overviewLoads = 0;
+  const stagePending = request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/risks/processed') historyLoads++;
+    if (path === '/api/risks' && ++overviewLoads === 1) {
+      return request.respond({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ items: [], coverage: { scanned: 0, unavailable: 0, pending: 1 } }) });
+    }
+    return request.continue();
+  };
+  await page.setRequestInterception(true);
+  page.on('request', stagePending);
+  try {
+    await page.locator('.risk-dashboard__refresh').click();
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('1 份识别中'), {}, coverage);
+    assert.match(await page.$eval('.risk-dashboard__feedback', element => element.textContent), /正在识别合同风险/);
+    assert.deepEqual(await page.$$eval(stats, nodes => nodes.map(node => node.textContent)), ['—', '—', '—']);
+    await waitForCounts(page, 1);
+    assert.equal(overviewLoads, 2, 'The first completed scan stops polling');
+    assert.equal(historyLoads, 1, 'Polling for scan updates does not reload processed history');
+  } finally {
+    page.off('request', stagePending);
+    await page.setRequestInterception(false);
+  }
 
   async function openSourceLink(tab, sourceUrl) {
     const [target] = await Promise.all([
@@ -281,7 +314,7 @@ try {
     await waitForCounts(tab, 0, overdueCount);
   }
 
-  async function assignExpiry(source, assignee) {
+  async function assignExpiry(source, assignee, expectedAssigneeId = null) {
     const evidence = new URLSearchParams(source.hash.slice(1));
     const itemId = source.pathname.split('/').at(-1);
     const path = `/api/risks/items/${itemId}/evidence/${evidence.get('riskEvidence')}/assign`;
@@ -293,7 +326,7 @@ try {
     ]);
     assert.equal(response.status(), 204);
     assert.deepEqual(JSON.parse(response.request().postData()), {
-      version: evidence.get('version'), assigneeId: assignee.id, expectedAssigneeId: null,
+      version: evidence.get('version'), assigneeId: assignee.id, expectedAssigneeId,
     });
     await page.waitForFunction((selector, name) => Array.from(document.querySelectorAll(selector))
       .some(element => element.textContent.includes(name)), {}, row, assignee.displayName);
@@ -480,7 +513,7 @@ try {
   await page.locator(pdfRisk).click();
   await page.waitForSelector(`${drawer} blockquote`, { visible: true });
   assert.equal(await page.$eval(`${drawer} blockquote`, element => element.textContent), pdfQuote);
-  assert.match(await page.$eval('.risk-dashboard__coverage', element => element.textContent), /已扫描 2 份合同.*1 份暂无法扫描/);
+  assert.match(await page.$eval(coverage, element => element.textContent), /已扫描 2 份合同.*1 份暂无法扫描/);
   const pdfEvidence = new URL(await page.$eval(`${drawer} .risk-detail__evidence a`, element => element.href));
   assert.equal(pdfEvidence.pathname, `/human-loop/${pdf.id}`);
   const pdfReference = new URLSearchParams(pdfEvidence.hash.slice(1));
@@ -506,7 +539,6 @@ try {
   await readerPage.locator(`${row} button`).click();
   await resolveExpiry(readerPage, '标记终止', 'terminated', member.id, currentPdf.pdfVersion);
   await waitForCounts(readerPage, 0);
-  await readerContext.close();
   await page.bringToFront();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForCounts(page, 0);
@@ -538,7 +570,346 @@ try {
   await pdfPage.goto(pdfEvidence.href, { waitUntil: 'domcontentloaded' });
   await pdfPage.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('资料版本已变化'));
   assert.equal(await pdfPage.$(pdfFrame), null, 'Stale PDF evidence must not navigate to a page');
-  console.log('PASS: expiry assignments, personal reminders, renewal and termination, risk evidence, processed history, review dispositions, undo persistence, permission controls, and version checks.');
+  await pdfPage.close();
+
+  // The new HTML revision has a pending expiry. Reuse it without saving any contract text.
+  const beforeReassignment = await contractSnapshot();
+  await page.bringToFront();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForCounts(page, 0);
+  await page.locator(deadlineRow).click();
+  await page.waitForSelector(`${drawer} .risk-detail__evidence a`, { visible: true });
+  const currentEvidence = new URL(await page.$eval(`${drawer} .risk-detail__evidence a`, link => link.href));
+  assert.equal(new URLSearchParams(currentEvidence.hash.slice(1)).get('version'), falsePositiveVersion);
+  await assignExpiry(currentEvidence, member);
+  assert.equal(await page.$(reassignPrompt), null);
+
+  async function openInvalidAssignment(reason, label) {
+    const [overview] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/risks'),
+      page.locator('.app-navigation a[href="/"]').click(),
+    ]);
+    assert.equal(overview.status(), 200);
+    const { items } = await overview.json();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].assigneeId, member.id);
+    assert.equal(items[0].reassignmentReason, reason);
+    await waitForCounts(page, 0);
+    await page.waitForSelector(reassignPrompt, { visible: true });
+    assert.match(await page.$eval(reassignPrompt, button => button.textContent), /1 份合同需改派/);
+    await page.locator(reassignPrompt).click();
+    await page.waitForSelector(`${reassignPrompt}[aria-pressed="true"]`);
+    await page.locator(`${row} button`).click();
+    await page.waitForSelector('.risk-detail__reassignment', { visible: true });
+    assert.match(await page.$eval('.risk-detail__reassignment', alert => alert.textContent), label);
+    assert.equal(await page.$eval(`${drawer} .risk-detail__evidence a`, link => link.href), currentEvidence.href);
+    await page.waitForSelector(`${assigneeSelect} option[value="${backend.user.id}"]`);
+    assert.equal(await page.$(`${assigneeSelect} option[value="${member.id}"]:enabled`), null);
+  }
+
+  const managePermission = `[role="combobox"][aria-label="${member.username} 的文档权限"]`;
+  const watchReminders = (tab = page) => tab.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/risks/reminders');
+
+  async function openUsers(expectedCount) {
+    const [initial] = await Promise.all([watchReminders(), page.locator('#auth-manage-users').click()]);
+    assert.equal(initial.status(), 200);
+    const { count, reassignCount } = await initial.json();
+    assert.equal(count, 0);
+    assert.equal(reassignCount, expectedCount);
+    await page.waitForSelector(managePermission, { visible: true });
+  }
+
+  async function checkBadge(tab, expectedCount) {
+    await tab.waitForFunction(count => {
+      const badge = document.querySelector('.app-navigation-reminders');
+      return count ? badge?.textContent === String(count) && badge.title.includes('需改派') : !badge;
+    }, { polling: 'mutation' }, expectedCount);
+  }
+
+  async function updateAccess(changes, expectedCount) {
+    const before = await page.evaluate(() => performance.timeOrigin);
+    let action;
+    if (changes.active === false) {
+      await page.locator(`tr[data-row-key="${member.id}"] [aria-label="停用账号"]`).click();
+      action = '.ant-modal-confirm-btns .ant-btn-dangerous';
+    } else if (changes.active === true) {
+      action = `tr[data-row-key="${member.id}"] [aria-label="启用账号"]`;
+    } else {
+      await page.locator(managePermission).click();
+      const label = changes.documentPermission === 'read' ? '只读' : '可编辑';
+      action = `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="${label}"]`;
+    }
+    const [updated, refreshed] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === `/api/auth/users/${member.id}`),
+      watchReminders(),
+      page.locator(action).click(),
+    ]);
+    assert.equal(updated.status(), 200);
+    assert.deepEqual(JSON.parse(updated.request().postData()), changes);
+    if (changes.active === false) {
+      // The disabled account row updates before the confirmation mask finishes leaving.
+      await page.waitForSelector('.ant-modal-mask, .ant-modal-confirm-btns', { hidden: true });
+    }
+    assert.equal(refreshed.status(), 200);
+    const counts = await refreshed.json();
+    assert.equal(counts.count, 0);
+    assert.equal(counts.reassignCount, expectedCount);
+    await checkBadge(page, expectedCount);
+    assert.equal(new URL(page.url()).pathname, '/users');
+    assert.equal(await page.evaluate(() => performance.timeOrigin), before, 'Users updates the badge without a reload');
+  }
+
+  await openUsers(0);
+  await updateAccess({ documentPermission: 'read' }, 1);
+  await openInvalidAssignment('read_only', /只读/);
+  await dismissDrawer(page);
+  await readerPage.bringToFront();
+  await readerPage.reload({ waitUntil: 'domcontentloaded' });
+  await waitForCounts(readerPage, 0);
+  assert.equal(await readerPage.$(reminder), null, 'A read-only assignee no longer receives an actionable reminder');
+  assert.equal(await readerPage.$(reassignPrompt), null, 'Reassignment alerts are for administrators');
+  await readerPage.locator(deadlineRow).click();
+  await readerPage.waitForSelector(`${drawer} blockquote`, { visible: true });
+  assert.equal(await readerPage.$(assigneeSelect), null);
+  assert.equal(await readerPage.$(unassignButton), null, 'A read-only assignee cannot cancel the assignment');
+  assert.equal(await readerPage.$(`${drawer} .risk-detail__actions`), null);
+  await dismissDrawer(readerPage);
+  await readerPage.locator('.risk-dashboard__events').click();
+  await readerPage.waitForSelector(`${eventRows}[data-action="undone"]`, { visible: true });
+  await readerContext.close();
+
+  await page.bringToFront();
+  await openUsers(1);
+  // Both observers share the admin session. Keep Users in front throughout the changes.
+  const dashboardTab = await page.browserContext().newPage();
+  const sidebarTab = await page.browserContext().newPage();
+  const watchOverview = stage => dashboardTab.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/risks', { timeout: stage ? 12_000 : 30_000 })
+    .catch(cause => { throw Error(`Dashboard did not load after ${stage || 'navigation'}`, { cause }); });
+  try {
+    const [initial] = await Promise.all([
+      watchOverview(),
+      dashboardTab.goto(origin, { waitUntil: 'domcontentloaded' }),
+    ]);
+    const { items: [original] } = await initial.json();
+    assert.equal(original.assigneeId, member.id);
+    assert.ok(original.assignedAt);
+    assert.equal(original.reassignmentReason, 'read_only');
+    await waitForCounts(dashboardTab, 0);
+    await dashboardTab.waitForSelector(reassignPrompt, { visible: true });
+    await sidebarTab.goto(`${origin}/files-center`, { waitUntil: 'domcontentloaded' });
+    await checkBadge(sidebarTab, 1);
+    await page.bringToFront();
+    // Headless shell reports every page as visible. Model background visibility
+    // without a visibilitychange event so only a real cross-tab message can update them.
+    const observers = [dashboardTab, sidebarTab];
+    const starts = await Promise.all(observers.map(tab => tab.evaluate(() => {
+      if (!document.hidden) Object.defineProperties(document, {
+        hidden: { value: true }, visibilityState: { value: 'hidden' },
+      });
+      return performance.timeOrigin;
+    })));
+
+    async function updateAcrossTabs(changes, reason) {
+      const expectedCount = reason ? 1 : 0;
+      const [overview, reminders] = await Promise.all([
+        watchOverview(JSON.stringify(changes)), watchReminders(sidebarTab), updateAccess(changes, expectedCount),
+      ]);
+      assert.equal(overview.status(), 200);
+      assert.equal(reminders.status(), 200);
+      const { items: [current] } = await overview.json();
+      assert.equal(current.id, original.id);
+      assert.equal(current.assigneeId, member.id);
+      assert.equal(current.assignedAt, original.assignedAt, 'Account changes preserve the exact assignment');
+      assert.equal(current.reassignmentReason, reason);
+      assert.equal((await reminders.json()).reassignCount, expectedCount);
+      await checkBadge(sidebarTab, expectedCount);
+      await dashboardTab.waitForFunction((banner, selector, name, invalid) => {
+        const prompt = document.querySelector(banner);
+        const task = document.querySelector(selector);
+        return task?.textContent.includes(`负责人 ${name}`) && task.textContent.includes('需改派') === invalid
+          && (invalid ? prompt?.textContent.includes('1 份合同需改派') : !prompt);
+      }, { polling: 'mutation', timeout: 5_000 }, reassignPrompt, row, member.displayName, Boolean(reason));
+      const times = await Promise.all(observers.map(tab => tab.evaluate(() => performance.timeOrigin)));
+      assert.deepEqual(times, starts, 'Background tabs must not reload or return to the foreground');
+    }
+
+    await updateAcrossTabs({ documentPermission: 'edit' });
+    await updateAcrossTabs({ active: false }, 'disabled');
+    await updateAcrossTabs({ active: true });
+    await updateAcrossTabs({ active: false }, 'disabled');
+  } finally {
+    await Promise.all([dashboardTab.close(), sidebarTab.close()]);
+  }
+  const [invalidBadge] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/risks/reminders'),
+    page.goto(`${origin}/files-center`, { waitUntil: 'domcontentloaded' }),
+  ]);
+  assert.equal(invalidBadge.status(), 200);
+  const badge = await invalidBadge.json();
+  assert.equal(badge.count, 0);
+  assert.equal(badge.reassignCount, 1);
+  await page.waitForSelector('.app-navigation-reminders', { visible: true });
+  assert.equal(await page.$eval('.app-navigation-reminders', element => element.textContent), '1');
+  await openInvalidAssignment('disabled', /停用/);
+  await assignExpiry(currentEvidence, backend.user, member.id);
+  await page.waitForSelector(reassignPrompt, { hidden: true });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForCounts(page, 0);
+  assert.equal(await page.$(reassignPrompt), null);
+  await page.waitForSelector(reminder, { visible: true });
+  const reassignedCounts = await (await backend.fetch('/api/risks/reminders')).json();
+  assert.equal(reassignedCounts.reassignCount ?? 0, 0);
+  assert.equal(reassignedCounts.count, 1);
+
+  await page.locator(deadlineRow).click();
+  const [scopedResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/risks/events'),
+    page.locator('.risk-detail__events summary').click(),
+  ]);
+  assert.equal(scopedResponse.status(), 200);
+  const scope = new URL(scopedResponse.url()).searchParams;
+  assert.equal(scope.get('itemId'), item.id);
+  assert.equal(scope.get('version'), falsePositiveVersion);
+  assert.equal(scope.get('evidenceId'), new URLSearchParams(currentEvidence.hash.slice(1)).get('riskEvidence'));
+  await page.waitForSelector(`.risk-detail__events ${eventRows}`, { visible: true });
+  assert.deepEqual(await page.$$eval(eventRows, rows => rows.map(event => event.dataset.action)),
+    ['reassigned', 'assigned'], 'Scoped history excludes other versions and review actions');
+  await dismissDrawer(page);
+
+  const [eventsResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/risks/events'),
+    page.locator('.risk-dashboard__events').click(),
+  ]);
+  assert.equal(eventsResponse.status(), 200);
+  const { items: events, total } = await eventsResponse.json();
+  assert.equal(total, 10);
+  assert.deepEqual(events.map(event => event.action), [
+    'reassigned', 'assigned', 'terminated', 'assigned', 'false_positive',
+    'renewed', 'assigned', 'reviewed', 'undone', 'reviewed',
+  ]);
+  assert.equal(events[0].previousAssigneeName, member.displayName);
+  assert.equal(events[0].assigneeName, backend.user.displayName);
+  assert.equal(events[0].version, falsePositiveVersion);
+  assert.equal(events[0].currentVersion, true);
+  assert.equal(events[2].version, currentPdf.pdfVersion);
+  assert.equal(events[8].previousStatus, 'reviewed');
+  assert.equal(events[9].version, reviewedVersion);
+  assert.equal(events[9].currentVersion, false);
+  await page.waitForFunction((selector, length) => document.querySelectorAll(selector).length === length,
+    {}, eventRows, events.length);
+  const entries = await page.$$eval(eventRows, nodes => nodes.map(node => ({
+    action: node.dataset.action,
+    actor: node.querySelector('.risk-events__actor')?.textContent,
+    timestamp: node.querySelector('time[datetime]')?.dateTime,
+    timeText: node.querySelector('time[datetime]')?.textContent,
+    content: node.textContent,
+  })));
+  const labels = {
+    assigned: '分派', reassigned: '改派', reviewed: '已核对', false_positive: '误报',
+    renewed: '已续签', terminated: '已终止', undone: '撤销',
+  };
+  for (const [index, entry] of entries.entries()) {
+    const event = events[index];
+    const actor = event.action === 'terminated' ? member : backend.user;
+    assert.equal(entry.action, event.action);
+    assert.ok(entry.content.includes(labels[event.action]), entry.content);
+    assert.ok(entry.content.includes(event.documentTitle));
+    assert.equal(event.actorName, actor.displayName);
+    assert.ok(entry.actor?.includes(actor.displayName));
+    assert.ok(entry.timeText?.trim());
+    assert.ok(Number.isFinite(Date.parse(event.occurredAt)));
+    assert.equal(Date.parse(entry.timestamp), Date.parse(event.occurredAt));
+  }
+  assert.ok(entries[0].content.includes(`${member.displayName} → ${backend.user.displayName}`));
+  assert.ok(entries[1].content.includes(member.displayName));
+  assert.match(entries[8].content, /撤销.*已核对/);
+  assert.match(entries[9].content, /历史版本/);
+  assert.deepEqual(await contractSnapshot(), beforeReassignment, 'Reassignment preserves the contract and version');
+  await dismissDrawer(page);
+
+  async function cancelAssignment(assignee) {
+    const path = `/api/risks/items/${item.id}/evidence/${scope.get('evidenceId')}/unassign`;
+    const { items: [task] } = await (await backend.fetch('/api/risks')).json();
+    assert.equal(task.assigneeId, assignee.id);
+    assert.ok(Number.isFinite(Date.parse(task.assignedAt)));
+    const isUnassign = request => request.method() === 'POST' && new URL(request.url()).pathname === path;
+    let attempts = 0;
+    const countAttempt = request => { if (isUnassign(request)) attempts++; };
+    page.on('request', countAttempt);
+    await page.locator(unassignButton).click();
+    await page.waitForSelector('.ant-popconfirm', { visible: true });
+    assert.ok((await page.$eval('.ant-popconfirm', popup => popup.textContent)).includes(assignee.displayName));
+    await page.locator('.ant-popconfirm button ::-p-text(保留分派)').click();
+    await page.waitForSelector('.ant-popconfirm', { hidden: true });
+    assert.equal(attempts, 0, 'Dismissing the confirmation must not submit a change');
+    assert.equal(await page.$eval(assigneeSelect, select => select.value), assignee.id);
+    await page.locator(unassignButton).click();
+    const [response] = await Promise.all([
+      page.waitForResponse(result => isUnassign(result.request()))
+        .catch(cause => { throw Error(`No cancellation response for ${assignee.username} (${attempts} submitted)`, { cause }); }),
+      page.locator('.ant-popconfirm button ::-p-text(确认取消)').click(),
+    ]);
+    page.off('request', countAttempt);
+    assert.equal(attempts, 1);
+    assert.equal(response.status(), 204);
+    assert.deepEqual(JSON.parse(response.request().postData()), {
+      version: falsePositiveVersion, expectedAssigneeId: assignee.id, expectedAssignedAt: task.assignedAt,
+    });
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('未指定'), {}, row);
+    assert.match(await page.$eval(`${drawer} .risk-detail__metadata`, element => element.textContent), /负责人未指定/);
+    assert.equal(await page.$eval(assigneeSelect, select => select.value), '');
+    assert.equal(await page.$(unassignButton), null);
+    assert.equal(await page.$(`${drawer} .risk-detail__actions`), null);
+    assert.equal(await page.$(reminder), null);
+    assert.equal(await page.$(reassignPrompt), null);
+    assert.equal(await page.$eval(`${drawer} .risk-detail__evidence a`, link => link.href), currentEvidence.href);
+    await waitForCounts(page, 0);
+    const [history] = await Promise.all([
+      page.waitForResponse(result => new URL(result.url()).pathname === '/api/risks/events'),
+      page.locator('.risk-detail__events summary').click(),
+    ]);
+    const { items: [cancelled, prior] } = await history.json();
+    assert.equal(cancelled.action, 'unassigned');
+    assert.equal(cancelled.previousAssigneeName, assignee.displayName);
+    assert.equal(cancelled.assigneeName, null);
+    assert.equal(cancelled.actorName, backend.user.displayName);
+    assert.equal(prior.occurredAt, task.assignedAt);
+    const latest = `.risk-detail__events ${eventRows}[data-action="unassigned"]:first-child`;
+    await page.waitForSelector(latest, { visible: true });
+    assert.equal(await page.$eval(`${latest} .risk-events__actor`, node => node.textContent), cancelled.actorName);
+    assert.equal(await page.$eval(`${latest} time`, node => node.dateTime), cancelled.occurredAt);
+    const action = await page.$eval(`${latest} .risk-events__action`, node => node.textContent);
+    assert.ok(action.includes('取消分派') && action.includes(assignee.displayName), action);
+    await dismissDrawer(page);
+    await openUsers(0);
+    assert.equal(await page.$('.app-navigation-reminders'), null);
+  }
+
+  // Remove a personal reminder, then remove a different user's assignment while it needs reassignment.
+  await page.locator(reminder).click();
+  await page.locator(`${row} button`).click();
+  await cancelAssignment(backend.user);
+  const reactivate = await backend.fetch(`/api/auth/users/${member.id}`, json('PATCH', { active: true }));
+  assert.equal(reactivate.status, 200);
+  await page.locator('.app-navigation a[href="/"]').click();
+  await waitForCounts(page, 0);
+  await page.locator(deadlineRow).click();
+  await assignExpiry(currentEvidence, member);
+  await openUsers(0);
+  await updateAccess({ documentPermission: 'read' }, 1);
+  await openInvalidAssignment('read_only', /只读/);
+  await cancelAssignment(member);
+  await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  await waitForCounts(page, 0);
+  assert.match(await page.$eval(row, element => element.textContent), /负责人 未指定/);
+  assert.equal(await page.$(reminder), null);
+  assert.equal(await page.$(reassignPrompt), null);
+  assert.deepEqual(await contractSnapshot(), beforeReassignment, 'Unassigning preserves the original HTML and version');
+  assert.deepEqual(leaseRequests, [], 'Risk history and assignment changes never acquire an edit lease');
+  console.log('PASS: expiry assignments, invalid assignee alerts, reassignment, cancellation, action history, personal reminders, renewal and termination, risk evidence, processed history, review dispositions, undo persistence, permission controls, and version checks.');
 } finally {
   await browser?.close();
   await vite.close();

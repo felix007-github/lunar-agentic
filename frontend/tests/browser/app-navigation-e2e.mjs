@@ -59,6 +59,7 @@ try {
       if (request.method() !== 'GET') { writes.push(`${request.method()} ${url.pathname}`); return json({ error: 'Navigation must not write or call models.' }, 500); }
       if (url.pathname === '/api/library' && libraryUnavailable) return json({ message: 'Library unavailable' }, 503);
       if (url.pathname === '/api/auth/me' && !signedIn) return json({ error: 'Not signed in' }, 401);
+      if (url.pathname === '/api/risks/reminders/stream') return request.respond({ status: 204 });
       const body = new Map([
         ['/api/auth/me', navigationAccount],
         ['/api/auth/status', { setupRequired: false, registrationEnabled }],

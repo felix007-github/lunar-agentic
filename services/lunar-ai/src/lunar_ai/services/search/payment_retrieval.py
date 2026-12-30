@@ -42,7 +42,7 @@ def _section_scores(metadata, item_id):
     return scores
 
 
-def supplement_payment_sections(ranked, metadata, documents, limit):
+def supplement_payment_sections(ranked, metadata, documents, limit, *, pending_witness=None):
     """Reserve a few slots for clauses and related details, keeping the leading hit."""
     hits = ranked[:limit]
     item_id = next(
@@ -62,6 +62,7 @@ def supplement_payment_sections(ranked, metadata, documents, limit):
     existing = {hit["chunkId"] for hit in hits}
     recovered_blocks = {metadata[key]["blockIds"][0] for key in existing & scores.keys()}
     replaceable = [hit["chunkId"] for hit in reversed(hits[1:]) if hit["chunkId"] not in scores]
+    replaceable.sort(key=lambda chunk_id: chunk_id == pending_witness)
     reserve = min(3, max(1, limit // 4), limit - len(hits) + len(replaceable))
     if not reserve:
         return hits

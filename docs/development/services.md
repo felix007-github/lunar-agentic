@@ -144,6 +144,16 @@ rg -F '<requestId 或 runId>' data/lunar-dev.log
 
 日志记录步骤状态、耗时、计数和错误类别。应用正文、模型提示词和凭据由各业务模块受控处理。会话历史、请求记录和 Studio 运行状态由各自的业务存储负责。
 
+Assistant 的以下事件使用同一个 `requestId` 关联，耗时单位为毫秒。
+
+| 事件 | 指标与口径 |
+| --- | --- |
+| `request.finished` | `retrievalMode` 记录实际执行的检索方式，`fallbackReason` 和 `vectorFallbackReason` 记录适用的回退原因。混查使用部分向量索引时同时记录 `vectorCoverage=partial`。普通聊天等未执行检索的请求省略检索字段 |
+| `stream.finished` | `serverFirstReplyMs` 从 API 开始处理 SSE 到发出首段非空白回答，`serverTotalMs` 到流结束。失败或中断且尚无回答时省略首段耗时 |
+| `reply.rendered` | `firstVisibleReplyMs` 从浏览器提交问题到首次渲染回答文字，`totalMs` 到最终回答渲染。新会话包含创建时间，进度文字不计入首条回答。每个已完成的请求最多接收一次浏览器上报 |
+
+统计整轮词法回退率时，以对应时段内实际执行 Data Bank 检索的请求为分母，按 `retrievalMode=lexical` 且带回退原因计数。`retrievalMode=hybrid` 且 `vectorCoverage=partial` 计入部分向量覆盖。浏览器耗时用于观察页面端表现，回退统计使用后端完成事件。
+
 ## 验证
 
 ```powershell

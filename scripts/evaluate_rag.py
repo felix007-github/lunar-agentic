@@ -28,6 +28,7 @@ FOCUS_TAGS = ("cross-language", "cross-document", "unanswerable")
 RETRIEVAL_DIAGNOSTICS = {
     "hybrid-unavailable",
     "pageindex-unavailable",
+    "pageindex_no_verified_answer",
     "vector-no-indexable-content",
     "vector-index-pending",
     "vector-index-deferred",
@@ -328,9 +329,15 @@ def _evaluation_metrics(cases, expected_mode):
         "completedCases": len(matched),
         "modeMatchedCases": len(matched) if expected_mode is not None else None,
         "fallbackCases": sum(case["status"] == "fallback" for case in cases),
+        "partialHybridCases": sum(case.get("vectorCoverage") == "partial" for case in cases),
         "actualModes": dict(Counter(case["mode"] for case in cases if "retrieval" in case)),
         "fallbackReasons": dict(
             Counter(case["fallbackReason"] for case in cases if "fallbackReason" in case)
+        ),
+        "vectorFallbackReasons": dict(
+            Counter(
+                case["vectorFallbackReason"] for case in cases if "vectorFallbackReason" in case
+            )
         ),
         "recallAtK": _mean(item["recallAtK"] for item in retrievals),
         "documentRecallAtK": _mean(item["documentRecallAtK"] for item in retrievals),
@@ -390,7 +397,8 @@ async def evaluate(
             actual_mode = result.get("mode")
             if actual_mode not in RETRIEVAL_MODES:
                 raise ValueError("Unrecognized retrieval mode")
-            matched = expected_mode is None or actual_mode == expected_mode
+            partial_hybrid = actual_mode == "hybrid" and result.get("vectorCoverage") == "partial"
+            matched = expected_mode is None or (actual_mode == expected_mode and not partial_hybrid)
             item.update(
                 status="completed" if matched else "fallback",
                 mode=actual_mode,
@@ -401,10 +409,13 @@ async def evaluate(
                     for hit in result.get("hits", [])[:limit]
                 ],
             )
-            reason = result.get("fallbackReason")
-            if isinstance(reason, str) and reason in RETRIEVAL_DIAGNOSTICS:
-                item["fallbackReason"] = reason
-            if matched:
+            if partial_hybrid:
+                item["vectorCoverage"] = "partial"
+            for field in ("fallbackReason", "vectorFallbackReason"):
+                reason = result.get(field)
+                if isinstance(reason, str) and reason in RETRIEVAL_DIAGNOSTICS:
+                    item[field] = reason
+            if matched or (partial_hybrid and expected_mode == "hybrid"):
                 generated = await answer(case["query"], result) if answer else None
                 item["answer"] = answer_metrics(case, documents, result, generated)
                 if fixture_abstention is not None and item["mustAbstain"]:
@@ -558,7 +569,7 @@ async def run_offline(dataset, *, retrieval_mode, limit):
         elif hybrid:
             # Use the production queue to prepare current versions before scoring the result.
             result = await engine.retrieve(scope, documents, query, count)
-            if result["mode"] == "hybrid":
+            if result["mode"] == "hybrid" and result.get("vectorCoverage") != "partial":
                 return result
             await asyncio.wait_for(engine.wait_for_indexing(), 10)
         result = await engine.retrieve(scope, documents, query, count)

@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextvars import ContextVar
 
 import pytest
 
@@ -13,6 +14,32 @@ from lunar_api.common.errors import ServiceError
 @pytest.fixture
 def anyio_backend():
     return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
+
+
+@pytest.mark.anyio
+async def test_storage_submits_before_yielding_with_an_isolated_request_context(monkeypatch):
+    owner = ContextVar("owner")
+    owner.set("caller")
+    caller_thread = threading.get_ident()
+    loop = asyncio.get_running_loop()
+    submit = loop.run_in_executor
+    events = []
+
+    def record_submission(*args):
+        events.append("submit")
+        return submit(*args)
+
+    def read(key, *, suffix):
+        assert threading.get_ident() != caller_thread
+        value = owner.get()
+        owner.set("worker")
+        return value, key, suffix
+
+    monkeypatch.setattr(loop, "run_in_executor", record_submission)
+    loop.call_soon(events.append, "next callback")
+    assert await run_blocking(read, "item", suffix=1) == ("caller", "item", 1)
+    assert events == ["submit", "next callback"]
+    assert owner.get() == "caller"
 
 
 @pytest.mark.anyio

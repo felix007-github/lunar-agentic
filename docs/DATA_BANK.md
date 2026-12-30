@@ -52,7 +52,7 @@ PDF 读取 `library_files` 中的上传者和业务类型。HTML 读取逻辑文
 
 「同步已有资料」为当前用户的已有 Documents 文件建立持久入库引用。同步新纳入的 HTML 会建立对应的逻辑资料，入库来源标记为「已有文档同步」。
 
-列表中的「Index Status」按当前资料版本显示排队中、构建中、已就绪或失败。已发布的历史资料首次查看状态时会补登记后台索引任务。资料缺少可索引正文时显示单独的提示，未同步的资料可通过「同步已有资料」入库。资料所有者或管理员可以重试失败的任务。Assistant 因候选资料的向量索引未就绪而使用词法检索时，会在该条回答显示提示。
+列表中的「Index Status」按当前资料版本显示排队中、构建中、已就绪或失败。已发布的历史资料首次查看状态时会补登记后台索引任务。资料缺少可索引正文时显示单独的提示，未同步的资料可通过「同步已有资料」入库。资料所有者或管理员可以重试失败的任务。候选索引构建中时，Assistant 会区分整轮使用词法和部分资料使用词法的提示。混查时，已就绪资料仍参与向量召回，尚在构建的资料使用词法检索。
 
 ## 入库来源
 
@@ -99,9 +99,13 @@ Human Loop 保存时提交页面的 `lease_id`，并将读取正文时取得的 
 
 ## 接口与实现
 
-资料行的「问这份资料」打开 Assistant，并在输入框中显示当前选中的一份资料。提问和追问都以这份资料的当前正文为范围。移除资料后，后续提问恢复普通问答范围。
+资料行的「问这份资料」打开 Assistant，并在输入框中显示当前选中的一份资料。资料范围随会话保存，从历史会话重新打开时会恢复。点击移除会清除该会话的范围，重新打开后也可以继续普通问答。追问可参考同一份资料的近期对话来理解指代，回答和引文仍以当前版本正文为准。
 
-通用资料问答使用 API 授权的统一正文索引，由 Lunar AI 进行可追溯分块、BM25 和可选向量混合检索。HTML 使用当前正文参与问答。PDF 可按自身名称查找，正文问答需要可读资料。生命周期、配置与评测见 [Data Bank RAG](DATA_BANK_RAG.md)。
+Assistant 可以直接检索已入库 PDF 的正文，无需先选定文件。资料列表、全库问答、合同查询和指定资料追问均可引用 PDF。点击正文引用会打开原始 PDF 的对应页。仅命中资料名或文件名时，链接打开原件，不指定页码。
+
+PDF 需要有可提取的文字层。每份文件最多 12 MiB、200 页、120,000 个提取字符。纯图片、加密或超过提取上限的 PDF 仍可按名称查找，指定该资料提问时会提示没有可读取的正文。混合文档中无文字层的页面不参与正文匹配。
+
+通用资料问答使用 API 授权的统一正文索引，由 Lunar AI 进行可追溯分块、BM25 和可选向量混合检索。生命周期、配置与评测见 [Data Bank RAG](DATA_BANK_RAG.md)。
 
 HTTP 路由位于 [`api/library/routes.py`](../services/lunar-api/src/lunar_api/api/library/routes.py)。[`services/library/service.py`](../services/lunar-api/src/lunar_api/services/library/service.py) 管理所属工作区的条目和入库，[`services/library/shared.py`](../services/lunar-api/src/lunar_api/services/library/shared.py) 负责共享聚合及权限校验，[`repositories/library/ids.py`](../services/lunar-api/src/lunar_api/repositories/library/ids.py) 管理公开资料 ID，[`repositories/library/contract_index.py`](../services/lunar-api/src/lunar_api/repositories/library/contract_index.py) 检索合同正文。
 
@@ -130,13 +134,13 @@ HTTP 路由位于 [`api/library/routes.py`](../services/lunar-api/src/lunar_api/
 
 `lastModifiedAt` 是最近一次实际修改的时间，`lastModifiedBy` 是操作账号的用户名。上传、修改名称和保存已变更的 HTML 会记录相应操作。旧资料和无法确认修改者的记录返回 `lastModifiedBy: null`。列表按 `lastModifiedAt` 降序排列，缺少该时间时使用 `updatedAt`。
 
-共享目录聚合各归属用户现有的 `LibraryService`，持久文件引用和检索快照仍留在各自的 Documents schema。服务端从认证注册表将归属用户映射到真实存储前缀与文件根。读取他人资料只打开 Documents/Library 所需的窄资源。共享读取使用只读 Store 和 Library。归属用户的资料库按最近使用有界缓存，资料列表按写入生成号失效。原文件哈希、身份快照及名称等元数据保留在原存储。
+共享目录从认证注册表确定归属用户的存储前缀与文件根，文件引用、检索快照及元数据保留在各自的 Documents schema。普通列表在同一次 PostgreSQL 查询中跨工作区筛选、排序、分页和统计，只将当前页条目和统计结果传回 API。`total` 是筛选后的条目数，来源计数与上传者选项覆盖筛选前的可见条目，翻到空页时也会返回这些统计。检索和后台索引仍使用按写入生成号失效的资料元数据缓存。
 
 同步响应返回 `files`、`references`、`skippedSynthetic` 和 `warnings`。`files` 为新建立的文件引用数，兼容字段 `references` 和 `skippedSynthetic` 均返回 0。
 
-Assistant 可以按对方公司名称查询「合同协议」类型的共享资料。我方名称由 `DATA_BANK_COMPANY_NAME` 配置，默认是 `lunar科技公司`。首次合同查询会初始化 PostgreSQL `pg_trgm` 和 GIN 正文索引。后续查询按当前 HTML 版本增量更新并移除已删除的资料。完整名称包含 `.pdf`、`.htm` 或 `.html` 时，按指定扩展名定位资料。
+Assistant 可以按对方公司名称查询「合同协议」类型的共享资料。我方名称由 `DATA_BANK_COMPANY_NAME` 配置，默认是 `lunar科技公司`。首次合同查询会初始化 PostgreSQL `pg_trgm` 和 GIN 正文索引。后续查询按当前 HTML 或 PDF 版本增量更新并移除已删除的资料。完整名称包含 `.pdf`、`.htm` 或 `.html` 时，按指定扩展名定位资料。
 
-Assistant 根据两方名称检索合同，并引用本轮原文回答。指定资料 ID 或完整合同名称时，会先在全部当前可检索合同中定位，再读取正文，不受普通公司名称查询的 8 份候选上限影响。支持只输入「资料 ID abcdef123456 的保密期限是什么」或「《技术服务协议》的终止条件是什么」；同名多份时要求用资料 ID 明确选择，无效指定不会回退到另一份合同。资料 ID 使用列表中的 12 位公开 ID，文档类型和可读 HTML 的范围保持不变。
+Assistant 根据两方名称检索具有可读正文的 HTML 和 PDF 合同，并引用本轮原文回答。指定资料 ID 或完整合同名称时，会先在全部当前可检索合同中定位，再读取正文，不受普通公司名称查询的 8 份候选上限影响。支持只输入「资料 ID abcdef123456 的保密期限是什么」或「《技术服务协议》的终止条件是什么」。同名多份时要求用列表中的 12 位公开资料 ID 明确选择，无效指定不会回退到另一份合同。
 
 公司全称、简称和曾用名通过 API 配置中的 `DATA_BANK_COMPANY_ALIASES` 显式对应。JSON 的键是标准名称，值是别名数组；默认 `{}`，不自动猜测、合并相似公司。标准名称和别名均可用于查询，双方名称各自展开后匹配；重名冲突或无效配置会拒绝启动。配置示例：
 

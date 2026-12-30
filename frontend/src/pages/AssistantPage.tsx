@@ -26,6 +26,8 @@ type CreationTiming = { startedAt: number; returnedAt: number };
 type AnswerTiming = {
   requestId: string;
   submittedAt: number;
+  firstVisibleAt?: number;
+  savedReply?: boolean;
   requestAt?: number;
   doneAt?: number;
   creation?: CreationTiming;
@@ -72,9 +74,10 @@ export function AssistantPage() {
   const [initialParams] = useState(() => new URLSearchParams(search));
   const [state, setState] = useState<ChatState>();
   const [aiStatus, setAiStatus] = useState<AssistantAiStatus | 'checking'>('checking');
-  const libraryScope = useAssistantLibraryScope(search);
-  const canSend = aiStatus === 'ready' && (!libraryScope || libraryScope.status === 'ready');
   const [conversation, setConversation] = useState<Conversation>();
+  const [draftLibraryItemId, setDraftLibraryItemId] = useState(() => initialParams.get('libraryItemId'));
+  const libraryScope = useAssistantLibraryScope(conversation ? conversation.libraryItemId ?? null : draftLibraryItemId);
+  const canSend = aiStatus === 'ready' && (!libraryScope || libraryScope.status === 'ready');
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(true);
@@ -119,23 +122,23 @@ export function AssistantPage() {
     return () => { cancelled = true; };
   }, [preview]);
 
-  const remember = useCallback((id: string | null, libraryItemId?: string) => {
+  const remember = useCallback((id: string | null, libraryItemId?: string | null) => {
     setCurrentId(id);
     writeConversationPreference(id);
     const params = new URLSearchParams();
     if (id) params.set('conversation', id);
-    if (libraryItemId !== undefined) params.set('libraryItemId', libraryItemId);
+    if (libraryItemId) params.set('libraryItemId', libraryItemId);
     void navigate({ search: params.size ? `?${params}` : '' }, { replace: true });
   }, [navigate]);
-  const showConversation = useCallback((chat: Conversation, libraryItemId?: string) => {
+  const showConversation = useCallback((chat: Conversation) => {
     follow.current = true;
-    setConversation(chat); remember(chat.id, libraryItemId); setSidebar(false); setPreview(undefined);
+    setConversation(chat); remember(chat.id, chat.libraryItemId); setSidebar(false); setPreview(undefined);
     previewTrigger.current = null;
   }, [remember]);
-  const select = useCallback(async (id: string, libraryItemId?: string) => {
+  const select = useCallback(async (id: string) => {
     const signal = lifetime.current?.signal;
     const chat = await searchApi.conversation(id, signal);
-    if (!signal?.aborted) showConversation(chat, libraryItemId);
+    if (!signal?.aborted) showConversation(chat);
   }, [showConversation]);
   const probeAiStatus = useCallback((signal: AbortSignal) => searchApi.aiStatus(signal).then(
     next => { if (!signal.aborted) setAiStatus(next.status); },
@@ -154,20 +157,20 @@ export function AssistantPage() {
         if (citationId) {
           const chat = await citationsApi.conversation(citationId, controller.signal);
           if (controller.signal.aborted) return;
-          showConversation(chat, libraryItemId);
+          showConversation(chat);
           setStatus('已载入文件所在的会话。');
           const updated = await searchApi.state(controller.signal);
           if (!controller.signal.aborted) setState(updated);
         } else if (requestId) {
           const chat = await searchApi.forRequest(requestId, controller.signal);
           if (controller.signal.aborted) return;
-          showConversation(chat, libraryItemId); setStatus('已载入此请求所在的会话。');
+          showConversation(chat); setStatus('已载入此请求所在的会话。');
         } else {
           const id = initialParams.get('conversation') || (libraryItemId === undefined
             ? readConversationPreference() || next.conversations[0]?.id
             : undefined);
           if (id && next.conversations.some(item => item.id === id)) {
-            await select(id, libraryItemId);
+            await select(id);
             if (!controller.signal.aborted) setStatus('继续这段对话，或新建一个问题。');
           } else {
             if (libraryItemId === undefined) remember(null);
@@ -191,15 +194,32 @@ export function AssistantPage() {
   }, [conversation]);
 
   useLayoutEffect(() => {
-    if (!import.meta.env.DEV) return;
     const timing = answerTiming.current;
-    const node = statusNode.current;
-    if (!timing || !node || !conversation?.messages.some(message =>
-      message.role === 'assistant' && message.requestId === timing.requestId && message.status === 'complete',
-    )) return;
+    const message = timing && conversation?.messages.find(item =>
+      item.role === 'assistant' && item.requestId === timing.requestId,
+    );
+    if (!timing || !message || (message.status !== 'streaming' && message.status !== 'complete')) return;
 
     const displayedAt = browserTime();
-    node.dataset.answerDisplayMs = String(Math.round(displayedAt - timing.submittedAt));
+    const totalMs = Math.round(displayedAt - timing.submittedAt);
+    if (timing.firstVisibleAt === undefined && (message.status === 'streaming' ? message.content.trim() : timing.savedReply)) {
+      const content = scroll.current?.querySelector(`.assistant[data-message-request="${timing.requestId}"] .message-content`);
+      if (content?.textContent?.trim()) timing.firstVisibleAt = displayedAt;
+    }
+    if (message.status !== 'complete') return;
+
+    answerTiming.current = undefined;
+    if (timing.savedReply && timing.firstVisibleAt !== undefined) {
+      void searchApi.recordChatMetrics({
+        requestId: timing.requestId,
+        firstVisibleReplyMs: Math.round(timing.firstVisibleAt - timing.submittedAt),
+        totalMs,
+      }, lifetime.current?.signal);
+    }
+
+    const node = statusNode.current;
+    if (!import.meta.env.DEV || !node) return;
+    node.dataset.answerDisplayMs = String(totalMs);
     node.dataset.answerStartEpochMs = String(Math.round(performance.timeOrigin + timing.submittedAt));
     node.dataset.answerDisplayEpochMs = String(Math.round(performance.timeOrigin + displayedAt));
     if (timing.creation) writeCreationTiming(node, timing.creation);
@@ -215,7 +235,6 @@ export function AssistantPage() {
         node.dataset.answerNetworkQueueMs = String(Math.round(resource.requestStart - resource.fetchStart));
       }
     }
-    answerTiming.current = undefined;
   }, [conversation]);
 
   useEffect(() => {
@@ -247,12 +266,24 @@ export function AssistantPage() {
   }
   function newChat() {
     if (busyRef.current) return;
+    setDraftLibraryItemId(null);
     setConversation(undefined); remember(null); setInput(''); setSidebar(false);
     setPreview(undefined);
     previewTrigger.current = null;
     setStatus(''); textarea.current?.focus();
   }
   function removeLibraryScope() {
+    if (currentId) {
+      void action(async () => {
+        const signal = lifetime.current?.signal;
+        const chat = await searchApi.clearLibraryScope(currentId, signal);
+        if (signal?.aborted) return;
+        setConversation(chat);
+        remember(chat.id, chat.libraryItemId);
+      });
+      return;
+    }
+    setDraftLibraryItemId(null);
     const params = new URLSearchParams(search);
     params.delete('libraryItemId');
     void navigate({ search: params.size ? `?${params}` : '' }, { replace: true });
@@ -264,8 +295,10 @@ export function AssistantPage() {
     const messages = [...chat.messages, { id: 'user:' + requestId, role: 'user', content: instruction, status: 'complete' }, pending];
     const applyHistory = (saved: Conversation) => {
       if (saved.id !== chat.id) return false;
-      setConversation(current => current?.id === chat.id ? saved : current);
       const answer = saved.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
+      const timing = answerTiming.current;
+      if (timing?.requestId === requestId && answer?.status === 'complete') timing.savedReply = true;
+      setConversation(current => current?.id === chat.id ? saved : current);
       if (answer?.status !== 'complete') return false;
       const { kind, sources } = answer;
       setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document' || kind === 'library_qa') && !sources?.length)
@@ -322,18 +355,18 @@ export function AssistantPage() {
     }
   }
   async function send(choice?: { message: Message; index: number }) {
-    const submittedAt = import.meta.env.DEV ? browserTime() : 0;
+    const submittedAt = browserTime();
     const clarificationRequestId = choice?.message.requestId;
     const clarification = choice?.message.materialClarification ?? choice?.message.attachmentClarification;
     if (choice && (libraryScope || !clarificationRequestId || choice.message !== conversation?.messages.at(-1) ||
       !clarification?.options[choice.index])) return;
     const text = choice ? '第' + (choice.index + 1) + '份' : input.trim();
     if (busyRef.current || !text || !canSend) return;
-    const libraryItemId = libraryScope?.id;
+    const libraryItemId = libraryScope?.status === 'ready' ? libraryScope.id : undefined;
     await action(async () => {
       const requestId = crypto.randomUUID();
+      answerTiming.current = { requestId, submittedAt };
       if (import.meta.env.DEV) {
-        answerTiming.current = { requestId, submittedAt };
         const attributes = statusNode.current?.dataset;
         if (attributes) {
           for (const key of Object.keys(attributes)) {
@@ -342,17 +375,19 @@ export function AssistantPage() {
         }
       }
       setStatus('正在理解问题并整理回复…');
+      const signal = lifetime.current?.signal;
       let chat = conversation;
       if (!currentId) {
         const startedAt = import.meta.env.DEV ? browserTime() : undefined;
-        chat = await searchApi.createConversation(lifetime.current?.signal);
+        chat = await searchApi.createConversation(signal, libraryItemId);
+        if (signal?.aborted) return;
         const timing = answerTiming.current;
         if (startedAt !== undefined && timing?.requestId === requestId) {
           timing.creation = { startedAt, returnedAt: browserTime() };
         }
-        remember(chat.id, libraryItemId);
+        remember(chat.id, chat.libraryItemId);
       }
-      if (lifetime.current?.signal.aborted || !chat) return;
+      if (signal?.aborted || !chat) return;
       if (!choice) setInput('');
       await streamReply(chat, requestId, {
         conversationId: chat.id,
@@ -369,8 +404,10 @@ export function AssistantPage() {
     if (file.size > 2 * 1024 * 1024) { setStatus('HTML 文件不能超过 2 MB。'); return; }
     await action(async () => {
       const signal = lifetime.current?.signal;
-      const chat = conversation || await searchApi.createConversation(signal);
-      remember(chat.id, libraryScope?.id);
+      const selectedId = libraryScope?.status === 'ready' ? libraryScope.id : undefined;
+      const chat = conversation || await searchApi.createConversation(signal, selectedId);
+      if (signal?.aborted) return;
+      remember(chat.id, chat.libraryItemId);
       setConversation(chat);
       setStatus('正在上传 HTML…');
       await citationsApi.upload(file, chat.id, signal);
@@ -410,6 +447,7 @@ export function AssistantPage() {
           writeBookmarks(id, null);
           setState(current => current ? { ...current, conversations: current.conversations.filter(chat => chat.id !== id) } : current);
           if (currentId === id) {
+            setDraftLibraryItemId(null);
             setConversation(undefined); remember(null); setInput(''); setSidebar(false);
             setPreview(undefined); previewTrigger.current = null;
           }

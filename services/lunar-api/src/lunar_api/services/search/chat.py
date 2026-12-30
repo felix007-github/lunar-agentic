@@ -28,6 +28,7 @@ from lunar_api.services.search.material_document import answer_material_document
 from lunar_api.services.search.planning import plan_messages, validate_plan
 from lunar_api.services.search.projection import AnswerProjection
 from lunar_api.services.search.library_qa import answer_library_question
+from lunar_api.services.search.scoped_context import recent_scope_turns, resolve_scope_question
 
 
 class ChatAgent:
@@ -125,12 +126,39 @@ class ChatAgent:
         emitted = False
         understand_attempt = None
         committed = False
+        library_retrieval = None
 
         async def notify(kind,value):
             nonlocal emitted
             if emit is not None:
                 if kind=='delta' and value.get('text'):emitted=True
                 await emit(kind,value)
+
+        async def query_library(item_id, *, require_explicit_contract=False, search_terms=()):
+            if self.library_snapshot is None or self.library_validate is None:
+                raise ServiceError(503,'资料库全文问答尚未配置。')
+            snapshot = self.library_snapshot
+            if item_id is not None:
+                snapshot = partial(snapshot, item_id=item_id)
+            elif require_explicit_contract:
+                snapshot = partial(snapshot, require_explicit_contract=True)
+
+            async def complete_library(inputs):
+                nonlocal calls
+                calls+=1
+                return await asyncio.wait_for(self.provider.complete(inputs),90)
+
+            def capture_retrieval(metadata):
+                nonlocal library_retrieval
+                library_retrieval = metadata
+
+            return await answer_library_question(
+                snapshot,self.library_validate,question,complete_library,
+                remote=getattr(self.provider,'capability',None),
+                search_terms=search_terms,
+                on_retrieval=capture_retrieval,
+            )
+
         async def call_model(inputs):
             if emit is None:
                 return await asyncio.wait_for(self.provider.complete(inputs),90)
@@ -165,6 +193,11 @@ class ChatAgent:
                           if remote is not None else plan_messages(message,history,planner_context))
             if library_item_id is not None:
                 plan={'mode':'library_qa'}
+                turns=recent_scope_turns(saved_chat['messages'], library_item_id)
+                if turns:
+                    await notify('stage',{'text':'正在理解所选资料的追问…'})
+                    calls+=1
+                    question=await resolve_scope_question(question,turns,self.provider.complete)
             elif choice:
                 plan={'mode':'document'}
                 legacy_choice=legacy_attachment_clarification(choice['clarification']) is not None
@@ -231,22 +264,10 @@ class ChatAgent:
                 result.update(task=task,trace=trace,messages=messages,raw=raw,
                     text=summary_markdown(result['summary']),kind='library_contract')
             elif plan['mode']=='library_qa' or scoped_contract:
-                if self.library_snapshot is None or self.library_validate is None:
-                    raise ServiceError(503,'资料库全文问答尚未配置。')
-                snapshot = self.library_snapshot
-                if library_item_id is not None:
-                    snapshot = partial(snapshot, item_id=library_item_id)
-                elif scoped_contract:
-                    snapshot = partial(snapshot, require_explicit_contract=True)
                 await notify('stage',{'text':'正在检索 Data Bank 原文并核对引用…'})
                 started=monotonic()
-                async def complete_library(inputs):
-                    nonlocal calls
-                    calls+=1
-                    return await asyncio.wait_for(self.provider.complete(inputs),90)
-                result=await answer_library_question(
-                    snapshot,self.library_validate,question,complete_library,
-                    remote=getattr(self.provider,'capability',None),
+                result=await query_library(
+                    library_item_id, require_explicit_contract=scoped_contract,
                     search_terms=plan.get('searchTerms', ()),
                 )
                 calls+=result.pop('_modelCalls',0)
@@ -310,6 +331,7 @@ class ChatAgent:
                         else:
                             result=await answer_material_document(
                                 self.material_reader,material['id'],question,history,memory,complete,remote=remote,
+                                query_library=query_library,
                             )
                             calls+=result.pop('_modelCalls',0)
                             step={'id':'library-document','kind':'read_material','name':'读取 Data Bank 原文',
@@ -364,6 +386,7 @@ class ChatAgent:
                     'sources':[],'trace':trace,'traceCoverage':'partial','messages':messages,'raw':None,
                     'summary':summary,'text':text,'kind':'error','calls':calls,'model':model,'createdAt':created}
             if ai_identity is not None:result['aiIdentity']=copy.deepcopy(ai_identity)
+            if library_retrieval is not None:result['retrieval']=library_retrieval
             if cancelled:result['cancelled']=True
             await run_blocking(self.repository.finish_turn, chat_id,result,failed=True)
             if cancelled:raise

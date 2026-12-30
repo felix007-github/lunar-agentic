@@ -7,7 +7,10 @@ from typing import Literal
 
 from lunar_api.common.errors import ServiceError
 from lunar_api.common.pdf_text import pdf_file_version
+from lunar_api.common.risk_evidence import evidence_id as finding_id
+from lunar_api.repositories.documents.risk_events import append_event
 from lunar_api.storage.database import DBConnection, PostgresDatabase
+from lunar_api.storage.risk_reminders import publish_reminder_change
 
 RISK_RESOLUTIONS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS risk_evidence_resolutions (
@@ -129,15 +132,103 @@ def _expiry_for_write(db: DBConnection, key: ResolutionKey, file_type: RiskFileT
     db.begin_write()
     _require_current_contract(db, key[0], key[1], file_type)
     return db.execute(
-        f"SELECT assignee_id, state FROM {_EXPIRY_TABLES[file_type]} "
+        f"SELECT assignee_id, state, assignee_name FROM {_EXPIRY_TABLES[file_type]} "
         "WHERE document_id=? AND document_version=? AND evidence_id=?",
         key,
     ).fetchone()
 
 
 class RiskResolutionRepository:
-    def __init__(self, database: PostgresDatabase):
+    def __init__(self, database: PostgresDatabase, *, platform_prefix: str | None = None):
         self.database = database
+        self._platform_prefix = platform_prefix or database.schema_prefix
+
+    def events(
+        self,
+        *,
+        limit: int,
+        local_id: str | None = None,
+        version: str | None = None,
+        evidence_id: str | None = None,
+    ) -> tuple[int, list[dict]]:
+        """Limit history to still-published contracts in this owner's namespace."""
+        if limit <= 0:
+            raise ValueError("Event limit must be positive.")
+        conditions = ["(e.file_type='text/html' OR e.pdf_publication=e.document_id)"]
+        params = []
+        if local_id is not None:
+            prefix, _, document_id = local_id.partition(":")
+            if prefix not in ("html", "file") or not document_id:
+                return 0, []
+            conditions.append("e.file_type=? AND e.document_id=?")
+            params.extend(("text/html" if prefix == "html" else "application/pdf", document_id))
+        if version is not None:
+            conditions.append("e.document_version=?")
+            params.append(version)
+        if evidence_id is not None:
+            conditions.append("e.evidence_id=?")
+            params.append(evidence_id)
+        published = " UNION ALL ".join(
+            f"SELECT '{file_type}' AS file_type, document_id FROM ({query}) AS current"
+            for file_type, query in _PUBLISHED_CONTRACTS.items()
+        )
+        with closing(self.database.connect("documents", mapping_rows=True)) as db:
+            rows = db.execute(
+                f"""
+                SELECT e.event_id, e.document_id, e.file_type, e.document_version, e.evidence_id,
+                       e.kind, e.action, e.actor_id, e.actor_name, e.occurred_at, e.document_title,
+                       e.previous_assignee_id, e.previous_assignee_name, e.assignee_id,
+                       e.assignee_name, e.previous_status, count(*) OVER () AS total
+                FROM risk_events e JOIN ({published}) AS published USING (file_type, document_id)
+                WHERE {" AND ".join(conditions)}
+                ORDER BY e.occurred_at DESC, e.event_id DESC
+                LIMIT ?
+                """,
+                (*params, limit),
+            )
+            items = [dict(row) for row in rows]
+        total = items[0]["total"] if items else 0
+        for item in items:
+            del item["total"]
+        return total, items
+
+    def pending_expiry_assignees(self, *, rules_version: int | None = None) -> list[str]:
+        """Return one id per open, published, current assignment regardless of due date."""
+        pending = []
+        with closing(self.database.connect("documents")) as db:
+            for file_type, table in _EXPIRY_TABLES.items():
+                published = _PUBLISHED_CONTRACTS[file_type]
+                scan_columns, scan_join, params = "", "", ()
+                if rules_version is not None:
+                    scans = "risk_html_scans" if file_type == "text/html" else "risk_pdf_scans"
+                    scan_columns = ", task.evidence_id, finding->>'blockId', finding->>'quote'"
+                    scan_join = f"""
+                        JOIN {scans} AS scan ON scan.document_id=task.document_id
+                            AND scan.source_version=contract.version
+                            AND scan.rules_version=? AND scan.readable
+                        JOIN LATERAL jsonb_array_elements(scan.findings) AS finding
+                            ON finding->>'kind'='contract_expiry'
+                    """
+                    params = (rules_version,)
+                rows = db.execute(
+                    f"""
+                    SELECT task.assignee_id, task.document_version, contract.version {scan_columns}
+                    FROM {table} AS task
+                    JOIN ({published}) AS contract USING (document_id)
+                    {scan_join}
+                    WHERE task.state IS NULL
+                    """,
+                    params,
+                )
+                for assignee_id, version, current, *finding in rows:
+                    if version != _published_version(file_type, current):
+                        continue
+                    if finding:
+                        identifier, block, quote = finding
+                        if identifier != finding_id("contract_expiry", block, quote):
+                            continue
+                    pending.append(assignee_id)
+        return pending
 
     def expiry_for(
         self, keys: Iterable[ResolutionKey], *, file_type: RiskFileType = "text/html"
@@ -150,7 +241,8 @@ class RiskResolutionRepository:
         with closing(self.database.connect("documents")) as db:
             rows = db.execute(
                 f"""
-                SELECT document_id, document_version, evidence_id, assignee_id, assignee_name, state
+                SELECT document_id, document_version, evidence_id,
+                       assignee_id, assignee_name, assigned_at, state
                 FROM {table}
                 JOIN unnest(?::text[], ?::text[], ?::text[])
                     AS requested(document_id, document_version, evidence_id)
@@ -160,11 +252,12 @@ class RiskResolutionRepository:
             )
             return {
                 (document_id, version, evidence_id): {
-                    "assignee_id": assignee_id,
-                    "assignee_name": assignee_name,
+                    "assignee_id": user_id,
+                    "assignee_name": name,
+                    "assigned_at": assigned_at,
                     "state": state,
                 }
-                for document_id, version, evidence_id, assignee_id, assignee_name, state in rows
+                for document_id, version, evidence_id, user_id, name, assigned_at, state in rows
             }
 
     def expiry_reminder_count(self, assignee_id: str, through: date) -> int:
@@ -220,6 +313,8 @@ class RiskResolutionRepository:
         expected_assignee_id: str | None,
         actor_id: str,
         due_date: str,
+        actor_name: str | None = None,
+        document_title: str | None = None,
         file_type: RiskFileType = "text/html",
     ) -> None:
         key = (document_id, version, evidence_id)
@@ -233,7 +328,7 @@ class RiskResolutionRepository:
                 return
             if current != expected_assignee_id:
                 raise ServiceError(409, "负责人已变化，请刷新 Dashboard。")
-            db.execute(
+            assigned_at = db.execute(
                 f"""
                 INSERT INTO {table} (
                     document_id, document_version, evidence_id,
@@ -242,9 +337,71 @@ class RiskResolutionRepository:
                 ON CONFLICT (document_id, document_version, evidence_id) DO UPDATE SET
                     assignee_id = EXCLUDED.assignee_id, assignee_name = EXCLUDED.assignee_name,
                     assigned_by = EXCLUDED.assigned_by, assigned_at = EXCLUDED.assigned_at
+                RETURNING assigned_at
                 """,
                 (*key, assignee_id, assignee_name, actor_id, due_date),
+            ).fetchone()[0]
+            append_event(
+                db,
+                key,
+                file_type=file_type,
+                kind="contract_expiry",
+                action="assigned" if existing is None else "reassigned",
+                actor_id=actor_id,
+                actor_name=actor_name,
+                document_title=document_title,
+                occurred_at=assigned_at,
+                previous_assignee_id=current,
+                previous_assignee_name=existing[2] if existing is not None else None,
+                assignee_id=assignee_id,
+                assignee_name=assignee_name,
             )
+            publish_reminder_change(db, self._platform_prefix, "assignment")
+
+    def unassign_expiry(
+        self,
+        document_id: str,
+        version: str,
+        evidence_id: str,
+        *,
+        expected_assignee_id: str,
+        expected_assigned_at: datetime,
+        actor_id: str,
+        actor_name: str,
+        document_title: str,
+        file_type: RiskFileType = "text/html",
+    ) -> None:
+        key = (document_id, version, evidence_id)
+        table = _EXPIRY_TABLES[file_type]
+        with closing(self.database.connect("documents")) as db, db:
+            db.begin_write()
+            _require_current_contract(db, document_id, version, file_type)
+            # A later assignment to the same person must survive a stale cancellation.
+            deleted = db.execute(
+                f"""
+                DELETE FROM {table}
+                WHERE document_id=? AND document_version=? AND evidence_id=?
+                  AND assignee_id=? AND assigned_at=? AND state IS NULL
+                RETURNING assignee_id, assignee_name, clock_timestamp()
+                """,
+                (*key, expected_assignee_id, expected_assigned_at),
+            ).fetchone()
+            if deleted is None:
+                raise ServiceError(409, "到期事项的分派或处理状态已变化，请刷新 Dashboard。")
+            append_event(
+                db,
+                key,
+                file_type=file_type,
+                kind="contract_expiry",
+                action="unassigned",
+                actor_id=actor_id,
+                actor_name=actor_name,
+                document_title=document_title,
+                occurred_at=deleted[2],
+                previous_assignee_id=deleted[0],
+                previous_assignee_name=deleted[1],
+            )
+            publish_reminder_change(db, self._platform_prefix, "assignment")
 
     def resolve_expiry(
         self,
@@ -271,15 +428,30 @@ class RiskResolutionRepository:
                 return
             if existing[1] is not None:
                 raise ServiceError(409, "该到期事项已处理，请刷新 Dashboard。")
-            db.execute(
+            resolved_at = db.execute(
                 f"""
                 UPDATE {table}
                 SET state=?, actor_id=?, actor_name=?, resolved_at=clock_timestamp(),
                     quote=?, document_title=?, due_date=?
                 WHERE document_id=? AND document_version=? AND evidence_id=?
+                RETURNING resolved_at
                 """,
                 (state, actor_id, actor_name, quote, document_title, due_date, *key),
+            ).fetchone()[0]
+            append_event(
+                db,
+                key,
+                file_type=file_type,
+                kind="contract_expiry",
+                action=state,
+                actor_id=actor_id,
+                actor_name=actor_name,
+                document_title=document_title,
+                occurred_at=resolved_at,
+                assignee_id=existing[0],
+                assignee_name=existing[2],
             )
+            publish_reminder_change(db, self._platform_prefix, "resolution")
 
     def resolved_keys(
         self, keys: Iterable[ResolutionKey], *, file_type: RiskFileType = "text/html"
@@ -353,12 +525,23 @@ class RiskResolutionRepository:
                 key,
             ).fetchone()
             if existing is None:
-                db.execute(
+                resolved_at = db.execute(
                     f"INSERT INTO {table} "
                     "(document_id, html_version, evidence_id, state, actor_id, "
                     "quote, document_title, actor_name, resolved_at) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp())",
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp()) RETURNING resolved_at",
                     (*key, state, actor_id, quote, document_title, actor_name),
+                ).fetchone()[0]
+                append_event(
+                    db,
+                    key,
+                    file_type=file_type,
+                    kind="acceptance_payment_review",
+                    action=state,
+                    actor_id=actor_id,
+                    actor_name=actor_name,
+                    document_title=document_title,
+                    occurred_at=resolved_at,
                 )
             elif existing[0] != state:
                 raise ServiceError(409, "这条待办已处理，请刷新 Dashboard。")
@@ -370,6 +553,9 @@ class RiskResolutionRepository:
         evidence_id: str,
         *,
         processed_at: datetime,
+        actor_id: str,
+        actor_name: str | None = None,
+        document_title: str | None = None,
         file_type: RiskFileType = "text/html",
     ) -> None:
         key = (document_id, version, evidence_id)
@@ -380,10 +566,22 @@ class RiskResolutionRepository:
             deleted = db.execute(
                 f"DELETE FROM {table} "
                 "WHERE document_id=? AND html_version=? AND evidence_id=? AND resolved_at=? "
-                "RETURNING evidence_id",
+                "RETURNING state, clock_timestamp()",
                 (*key, processed_at),
             ).fetchone()
             if deleted is not None:
+                append_event(
+                    db,
+                    key,
+                    file_type=file_type,
+                    kind="acceptance_payment_review",
+                    action="undone",
+                    actor_id=actor_id,
+                    actor_name=actor_name,
+                    document_title=document_title,
+                    occurred_at=deleted[1],
+                    previous_status=deleted[0],
+                )
                 return
             existing = db.execute(
                 f"SELECT 1 FROM {table} WHERE document_id=? AND html_version=? AND evidence_id=?",

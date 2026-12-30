@@ -63,6 +63,27 @@ class CleanCommandsTest(unittest.TestCase):
         self.assertIn("dist", output)
         self.assertNotIn("internal.tsbuildinfo", output)
 
+    def test_build_ignores_protected_trees_and_preserves_docs_directories(self):
+        for name in ("data", ".git", "outputs", "node_modules", "docs", "contracts"):
+            directory = self.root / name / "nested" / "dist"
+            directory.mkdir(parents=True)
+            (directory / "cache.tsbuildinfo").touch()
+
+        status, output, _ = self.run_clean("--build")
+
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            [
+                line.split()[-1]
+                for line in output.splitlines()
+                if line.startswith("  [")
+            ],
+            [
+                str(Path(name, "nested", "dist", "cache.tsbuildinfo"))
+                for name in ("contracts", "docs")
+            ],
+        )
+
     def test_failed_deletion_returns_nonzero_and_keeps_cleaning(self):
         for path in (".ruff_cache", ".vite"):
             (self.root / path).mkdir()

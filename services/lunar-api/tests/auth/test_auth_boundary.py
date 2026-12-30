@@ -18,7 +18,9 @@ from lunar_api.app import create_app
 from lunar_api.common.execution_log import LOGGER_NAME
 from lunar_api.config import Settings
 from lunar_api.services.auth.service import SESSION_COOKIE
+from lunar_api.storage import risk_reminders
 from lunar_api.storage.documents import edit_events
+from lunar_api.storage.risk_reminders import publish_reminder_change
 
 ORIGIN = "http://127.0.0.1:5100"
 PASSWORD = "Boundary test password 123!"
@@ -153,6 +155,9 @@ def test_assistant_scopes_search_to_one_shared_item(environment, monkeypatch):
     async def complete(_provider, messages):
         payload = json.loads(messages[-1]["content"])
         observed.append(payload)
+        if followup := payload.get("scopedFollowup"):
+            assert followup["recentTurns"] == [{"question": followup["question"], "sections": []}]
+            return json.dumps({"question": followup["question"]})
         if "evidence" not in payload:
             return json.dumps({"mode": "reply", "content": "已恢复普通对话。"})
         hit = next(hit for hit in payload["evidence"] if hit["text"] == quote)
@@ -236,7 +241,8 @@ def test_assistant_scopes_search_to_one_shared_item(environment, monkeypatch):
         )
         receipt = json.loads(done.split("\ndata: ", 1)[1])
         assert receipt["assistantMessage"]["sources"][0]["itemId"] == selected
-        assert len(observed) == 2
+        assert len(observed) == 3
+        assert "scopedFollowup" in observed[1]
 
         unreadable = client.post(
             chat, headers=headers, json={**payload, "requestId": uuid4().hex, "libraryItemId": pdf}
@@ -245,7 +251,7 @@ def test_assistant_scopes_search_to_one_shared_item(environment, monkeypatch):
         assert unreadable.json()["result"]["sources"] == []
         assert unreadable.json()["result"]["evaluation"]["abstained"] is True
         assert "没有可读取的正文" in unreadable.json()["result"]["summary"]["conclusion"]
-        assert len(observed) == 2
+        assert len(observed) == 3
 
         ordinary = client.post(
             chat, headers=headers, json={**unscoped, "requestId": uuid4().hex, "message": "你好"}
@@ -260,7 +266,127 @@ def test_assistant_scopes_search_to_one_shared_item(environment, monkeypatch):
         client.cookies.clear()
         client.cookies.update(reader_cookies)
         assert client.post(chat, headers=headers, json=payload).status_code == 404
-        assert len(observed) == 3
+        assert len(observed) == 4
+
+
+def test_assistant_conversation_persists_and_clears_its_library_scope(environment):
+    app, _settings, _database = environment
+    headers = {"Origin": ORIGIN}
+    conversations = "/api/legal/conversations"
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        register(client)
+        upload = client.post(
+            "/api/library/files",
+            headers=headers,
+            files={"files": ("Scope.html", b"<p>A shared scope</p>", "text/html")},
+            data={"document_type": "report"},
+        )
+        assert upload.status_code == 201, upload.text
+        item = upload.json()["items"][0]["id"]
+        assert (
+            client.post(
+                conversations, headers=headers, json={"libraryItemId": "0" * 12}
+            ).status_code
+            == 404
+        )
+        created = client.post(conversations, headers=headers, json={"libraryItemId": item})
+        assert created.status_code == 200, created.text
+        assert created.json()["libraryItemId"] == item
+        path = conversations + "/" + created.json()["id"]
+        scope_path = path + "/library-scope"
+
+        assert client.get(path).json()["libraryItemId"] == item
+        assert client.patch(scope_path, headers=headers, json={}).status_code == 400
+        owner_cookies = dict(client.cookies)
+        client.cookies.clear()
+        assert (
+            client.patch(scope_path, headers=headers, json={"libraryItemId": None}).status_code
+            == 401
+        )
+        register(client, "other-user")
+        assert (
+            client.patch(scope_path, headers=headers, json={"libraryItemId": None}).status_code
+            == 404
+        )
+        client.cookies.clear()
+        client.cookies.update(owner_cookies)
+
+        cleared = client.patch(scope_path, headers=headers, json={"libraryItemId": None})
+        assert cleared.status_code == 200, cleared.text
+        assert_private(cleared)
+        assert cleared.json()["libraryItemId"] is None
+        assert client.get(path).json()["libraryItemId"] is None
+        assert (
+            client.patch(scope_path, headers=headers, json={"libraryItemId": "0" * 12}).status_code
+            == 404
+        )
+        assert client.get(path).json()["libraryItemId"] is None
+        selected = client.patch(scope_path, headers=headers, json={"libraryItemId": item})
+        assert selected.status_code == 200, selected.text
+        assert client.get(path).json()["libraryItemId"] == item
+
+
+def test_assistant_browser_timing_requires_owner_and_logs_once(environment, monkeypatch, caplog):
+    app, _settings, _database = environment
+
+    async def complete(_provider, _messages):
+        return json.dumps({"mode": "reply", "content": "本地测试回复。"})
+
+    monkeypatch.setattr(OfflineSearchProvider, "public", lambda _self: {"configured": True})
+    monkeypatch.setattr(OfflineSearchProvider, "complete", complete, raising=False)
+    path = "/api/legal/chat/metrics"
+    headers = {"Origin": ORIGIN}
+    payload = {"requestId": str(uuid4()), "firstVisibleReplyMs": 21, "totalMs": 54}
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        assert client.post(path, headers=headers, json=payload).status_code == 401
+        register(client)
+        owner_cookie = client.cookies.get(SESSION_COOKIE)
+        creation = client.post("/api/legal/conversations", headers=headers, json={})
+        assert creation.status_code == 200, creation.text
+        conversation_id = creation.json()["id"]
+        assert client.post(path, headers=headers, json=payload).status_code == 404
+        reply = client.post(
+            "/api/legal/chat",
+            headers=headers,
+            json={
+                "conversationId": conversation_id,
+                "requestId": payload["requestId"],
+                "message": "本地测试问题。",
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        client.cookies.clear()
+        register(client, "reader")
+        assert client.post(path, headers=headers, json=payload).status_code == 404
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, owner_cookie)
+        for malformed in (
+            {"totalMs": 20},
+            {"firstVisibleReplyMs": False},
+            {"totalMs": 600_001},
+            {"requestId": "not-a-browser-request-id"},
+            {"content": "不应出现在指标里。"},
+        ):
+            assert (
+                client.post(path, headers=headers, json={**payload, **malformed}).status_code == 400
+            )
+        with caplog.at_level("INFO", logger=LOGGER_NAME):
+            assert client.post(path, headers=headers, json=payload).status_code == 204
+            assert (
+                client.post(path, headers=headers, json={**payload, "totalMs": 55}).status_code
+                == 204
+            )
+
+    (timing,) = [
+        json.loads(record.getMessage()) for record in caplog.records if record.name == LOGGER_NAME
+    ]
+    assert timing.pop("timestamp")
+    assert timing == {
+        "application": "legal-search",
+        "event": "reply.rendered",
+        "conversationId": conversation_id,
+        **payload,
+    }
 
 
 def test_search_conversation_timing_is_correlated_and_metadata_only(environment, caplog):
@@ -918,6 +1044,148 @@ async def open_sse(app, client, path):
     async with open_http_stream(app, client.build_request("GET", path)) as frame:
         assert await asyncio.wait_for(frame(), 6) == 'event: ready\ndata: {"tracksExpiry":true}\n\n'
         yield frame
+
+
+@pytest.mark.anyio
+async def test_risk_stream_ends_when_shared_listener_stops(environment):
+    app, _settings, _database = environment
+    events = app.state.shared_library.risk_reminders
+    async with asyncio.timeout(6):
+        async with events.lifespan():
+            stream = events.stream(lambda: True)
+            assert await anext(stream) == "event: ready\ndata: {}\n\n"
+            waiting = asyncio.create_task(anext(stream, None))
+            await asyncio.sleep(0)
+        assert await waiting is None
+        assert not events._subscribers
+        assert not events._connected.is_set()
+
+
+@pytest.mark.anyio
+async def test_risk_stream_ends_on_logout_even_when_no_reminders_change(environment, monkeypatch):
+    app, _settings, _database = environment
+    monkeypatch.setattr(risk_reminders, "_HEARTBEAT_SECONDS", 0.1)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1:8000",
+            headers={"Origin": ORIGIN},
+        ) as admin,
+    ):
+        account = await admin.post(
+            "/api/auth/register", json={"username": "owner", "password": PASSWORD}
+        )
+        assert account.status_code == 201
+        request = admin.build_request("GET", "/api/risks/reminders/stream")
+        async with open_http_stream(app, request) as frame:
+            async with asyncio.timeout(6):
+                assert await frame() == "event: ready\ndata: {}\n\n"
+                assert await frame() == ": keep-alive\n\n"
+                assert (await admin.post("/api/auth/logout")).status_code == 200
+                while remaining := await frame():
+                    assert remaining == ": keep-alive\n\n"
+        assert not app.state.shared_library.risk_reminders._subscribers
+
+
+@pytest.mark.anyio
+async def test_risk_stream_tracks_only_committed_platform_changes_and_live_sessions(environment):
+    app, _settings, database = environment
+    options = {
+        "transport": httpx.ASGITransport(app=app),
+        "base_url": "http://127.0.0.1:8000",
+        "headers": {"Origin": ORIGIN},
+    }
+    path = "/api/risks/reminders/stream"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(**options) as admin,
+        httpx.AsyncClient(**options) as member,
+        httpx.AsyncClient(**options) as anonymous,
+    ):
+        assert (await anonymous.get(path)).status_code == 401
+        for client, username in ((admin, "admin"), (member, "member")):
+            response = await client.post(
+                "/api/auth/register", json={"username": username, "password": PASSWORD}
+            )
+            assert response.status_code == 201
+        user_id = response.json()["user"]["id"]
+        account = f"/api/auth/users/{user_id}"
+        access = {"documentPermission": "edit"}
+        assert (await admin.patch(account, json=access)).status_code == 200
+        # Upload under the member's separate schema; the platform owns the stream.
+        original = "<p>本协议期限至2020-05-01。</p>".encode()
+        upload = await member.post(
+            "/api/library/files",
+            files={"files": ("expiry.html", original, "text/html")},
+            data={"document_type": "contract"},
+        )
+        assert upload.status_code == 201, upload.text
+        async with asyncio.timeout(10):
+            while True:
+                dashboard = (await admin.get("/api/risks")).json()
+                if not dashboard["coverage"].get("pending"):
+                    break
+                await asyncio.sleep(0.05)
+        (item,) = dashboard["items"]
+        endpoint = f"/api/risks/items/{item['itemId']}/evidence/{item['evidenceId']}"
+        assign = {"version": item["version"], "assigneeId": user_id, "expectedAssigneeId": None}
+
+        async with (
+            open_http_stream(app, admin.build_request("GET", path)) as admin_frame,
+            open_http_stream(app, member.build_request("GET", path)) as member_frame,
+        ):
+
+            async def expect_both(frame):
+                for consumer in (admin_frame, member_frame):
+                    assert await asyncio.wait_for(consumer(), 5) == frame
+
+            await expect_both("event: ready\ndata: {}\n\n")
+            # NOTIFY from another platform, rolled-back and rejected changes are silent.
+            with closing(database.connect("auth")) as db:
+                publish_reminder_change(db, database.schema_prefix + "_other", "access")
+                db.commit()
+                publish_reminder_change(db, database.schema_prefix, "assignment")
+                db.rollback()
+            assert (await admin.patch(account, json=access)).status_code == 200
+            invalid = {**assign, "version": "replaced"}
+            assert (await admin.post(endpoint + "/assign", json=invalid)).status_code == 409
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(member_frame(), 0.2)
+            assignment = "event: change\ndata: assignment\n\n"
+            assert (await admin.post(endpoint + "/assign", json=assign)).status_code == 204
+            await expect_both(assignment)
+            assert (await member.get("/api/risks/reminders")).json()["count"] == 1
+            (assigned,) = (await member.get("/api/risks")).json()["items"]
+            cancel = {
+                "version": item["version"],
+                "expectedAssigneeId": user_id,
+                "expectedAssignedAt": assigned["assignedAt"],
+            }
+            assert (await admin.post(endpoint + "/assign", json=assign)).status_code == 204
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(member_frame(), 0.2)
+            assert (await admin.post(endpoint + "/unassign", json=cancel)).status_code == 204
+            await expect_both(assignment)
+            assert (await member.get("/api/risks/reminders")).json()["count"] == 0
+            assert (await admin.post(endpoint + "/assign", json=assign)).status_code == 204
+            await expect_both(assignment)
+            outcome = {
+                "version": item["version"],
+                "expectedAssigneeId": user_id,
+                "status": "renewed",
+            }
+            assert (await member.post(endpoint + "/resolve", json=outcome)).status_code == 204
+            await expect_both("event: change\ndata: resolution\n\n")
+            assert (
+                await admin.patch(account, json={"documentPermission": "read"})
+            ).status_code == 200
+            await expect_both("event: change\ndata: access\n\n")
+            assert (await admin.patch(account, json={"active": False})).status_code == 200
+            assert await asyncio.wait_for(admin_frame(), 5) == "event: change\ndata: access\n\n"
+            assert await asyncio.wait_for(member_frame(), 5) == ""
+            assert (await member.get(path)).status_code == 401
+        assert not app.state.shared_library.risk_reminders._subscribers
 
 
 @pytest.mark.anyio

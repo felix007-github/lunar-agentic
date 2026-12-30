@@ -1,4 +1,4 @@
-"""Extract bounded, page-addressable text from managed contract PDFs."""
+"""Extract bounded, page-addressable text from Data Bank PDFs."""
 
 import hashlib
 import re

@@ -41,6 +41,7 @@ CACHE_DIRS = {
     ".uv-cache",
 }
 BUILD_DIRS = {"dist", "build", "coverage"}
+BUILD_DIR_EXCLUSIONS = {"docs", "contracts"}
 CACHE_SUFFIXES = (".pyc", ".pyo", ".eslintcache")
 BUILD_SUFFIXES = (".tsbuildinfo",)
 
@@ -55,46 +56,6 @@ GLOBAL_TARGETS = (
 
 class CleanError(RuntimeError):
     pass
-
-
-def _protected(path: Path) -> bool:
-    try:
-        relative = path.relative_to(ROOT)
-    except ValueError:
-        return True
-    return bool(relative.parts) and relative.parts[0] in PROTECTED_TOP_LEVEL
-
-
-def _scan_dir_names(names: set[str], *, prune: set[str]) -> list[Path]:
-    found: list[Path] = []
-    for current, dirnames, _ in os.walk(ROOT):
-        current_path = Path(current)
-        kept: list[str] = []
-        for name in dirnames:
-            child = current_path / name
-            if _protected(child) or name in prune:
-                continue
-            if name in names:
-                found.append(child)
-                continue
-            kept.append(name)
-        dirnames[:] = kept
-    return found
-
-
-def _scan_files(suffixes: tuple[str, ...], *, prune: set[str]) -> list[Path]:
-    found: list[Path] = []
-    for current, dirnames, filenames in os.walk(ROOT):
-        current_path = Path(current)
-        dirnames[:] = [
-            name
-            for name in dirnames
-            if not _protected(current_path / name) and name not in prune
-        ]
-        for name in filenames:
-            if name.endswith(suffixes):
-                found.append(current_path / name)
-    return found
 
 
 def _size(path: Path) -> int:
@@ -150,31 +111,39 @@ def _confirm(prompt: str) -> bool:
 
 
 def _collect(options: argparse.Namespace) -> list[tuple[str, Path]]:
+    deps = options.deps or options.all
+    caches = options.caches or options.all
+    build = options.build or options.all
+    if not (deps or caches or build):
+        return []
+
     selected: list[tuple[str, Path]] = []
-    if options.deps or options.all:
-        for path in _scan_dir_names(DEPENDENCY_DIRS, prune=set()):
-            selected.append(("deps", path))
-    if options.caches or options.all:
-        for path in _scan_dir_names(CACHE_DIRS, prune=DEPENDENCY_DIRS):
-            selected.append(("cache", path))
-        for path in _scan_files(CACHE_SUFFIXES, prune=DEPENDENCY_DIRS | CACHE_DIRS):
-            selected.append(("cache", path))
-    if options.build or options.all:
-        for path in _scan_dir_names(
-            BUILD_DIRS, prune=DEPENDENCY_DIRS | {"docs", "contracts"}
-        ):
-            selected.append(("build", path))
-        for path in _scan_files(BUILD_SUFFIXES, prune=DEPENDENCY_DIRS):
-            selected.append(("build", path))
-    paths = {path for _, path in selected}
-    return sorted(
-        (item for item in selected if paths.isdisjoint(item[1].parents)),
-        key=lambda item: str(item[1]),
-    )
-
-
-def _global_candidates() -> list[Path]:
-    return [path for path in GLOBAL_TARGETS if path.is_dir()]
+    for current, dirnames, filenames in os.walk(ROOT):
+        directory = Path(current)
+        if directory == ROOT:
+            dirnames[:] = [name for name in dirnames if name not in PROTECTED_TOP_LEVEL]
+        build_dirs = build and BUILD_DIR_EXCLUSIONS.isdisjoint(
+            directory.relative_to(ROOT).parts
+        )
+        kept: list[str] = []
+        for name in dirnames:
+            path = directory / name
+            if name in DEPENDENCY_DIRS:
+                if deps:
+                    selected.append(("deps", path))
+            elif caches and name in CACHE_DIRS:
+                selected.append(("cache", path))
+            elif build_dirs and name in BUILD_DIRS:
+                selected.append(("build", path))
+            else:
+                kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            if caches and name.endswith(CACHE_SUFFIXES):
+                selected.append(("cache", directory / name))
+            elif build and name.endswith(BUILD_SUFFIXES):
+                selected.append(("build", directory / name))
+    return sorted(selected, key=lambda item: str(item[1]))
 
 
 def _run_global() -> bool:
@@ -237,18 +206,24 @@ def main(argv: list[str] | None = None) -> int:
         options.build = True
 
     candidates = _collect(options)
-    targets = _global_candidates() if options.global_caches else []
-    total = sum(_size(path) for _, path in candidates) + sum(
-        _size(path) for path in targets
+    targets = (
+        [path for path in GLOBAL_TARGETS if path.is_dir()]
+        if options.global_caches
+        else []
     )
 
     print(f"repository: {ROOT}")
     print(f"mode: {'apply' if options.apply else 'dry run'}")
     print()
+    total = 0
     for group, path in candidates:
-        print(f"  [{group:5}] {_human(_size(path)):>10}  {path.relative_to(ROOT)}")
+        size = _size(path)
+        total += size
+        print(f"  [{group:5}] {_human(size):>10}  {path.relative_to(ROOT)}")
     for path in targets:
-        print(f"  [global] {_human(_size(path)):>9}  {path}")
+        size = _size(path)
+        total += size
+        print(f"  [global] {_human(size):>9}  {path}")
     print()
     print(f"total: {_human(total)}")
     print("kept:  data/, .git/, outputs/, .env files")

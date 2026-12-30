@@ -9,7 +9,7 @@ def _quote_key(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def locate_sources(blocks, sources):
+def locate_sources(blocks, sources, *, pdf_version: str | None = None):
     normalized_blocks = [_quote_key(block["text"]) for block in blocks]
     matches_by_quote = {}
     located = []
@@ -33,5 +33,10 @@ def locate_sources(blocks, sources):
             if quote is not None:
                 location["quote"] = quote
             source["location"] = location
+            # Repeated text can appear on many pages. Use the exact evidence block.
+            if pdf_version:
+                page = blocks[index].get("page")
+                if type(page) is int and page > 0:
+                    source.update(page=page, pdfVersion=pdf_version)
         located.append(source)
     return located

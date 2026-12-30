@@ -5,7 +5,7 @@ Search 是 [Lunar API](../README.md) 中负责 Assistant 的业务模块。前�
 ## 检索与追问
 
 - Data Bank 支持资料列表查询、指定资料问答、合同核对和通用资料问答。通用问答通过 `library_qa` 读取授权快照，由 Lunar AI 检索证据并生成回答，API 在输出前复验资料版本、原文块和引用。详细规则见 [Data Bank RAG](../../../docs/DATA_BANK_RAG.md)。
-- 从 Data Bank 选择「问这份资料」时，Assistant 发送当前选中的一个公开资料 ID。API 每轮重新检查访问范围和资料版本，仅使用所选资料的证据。缺少可读正文或证据时，会说明依据不足。
+- 从 Data Bank 选择「问这份资料」时，Assistant 保存会话的单份资料范围，重新打开会话时恢复选中项。追问可用同一资料的近期对话补全问题。API 每轮重新检查访问范围和资料版本，仅使用所选资料当前正文的证据。缺少可读正文或证据时，会说明依据不足。
 - 查询指定公司与我方的合同使用 `DATA_BANK_COMPANY_NAME` 和 `DATA_BANK_COMPANY_ALIASES`。按公开资料 ID 或完整资料名称可以直接定位正文，同名多份需要进一步选择。按公司查询时以签约方原文为依据，回答保留条款和定位信息。字段、别名及合同检索配置见 [Data Bank](../../../docs/DATA_BANK.md)。
 - Data Bank 检索结果和会话附件都可接着追问。指向一份资料时读取对应原文，多份资料无法区分时提示选择。会话内上传的 HTML 可预览、下载和用于问答。[HTML 附件](citations.md)
 
@@ -34,11 +34,13 @@ Search 是 [Lunar API](../README.md) 中负责 Assistant 的业务模块。前�
 | --- | --- |
 | `GET /api/legal/state` | 会话列表、运行状态与本地模型配置信息 |
 | `GET /api/legal/ai-status` | 独立探测 AI 服务，返回 `ready`、`unconfigured` 或 `unavailable` |
-| `POST /api/legal/conversations` | 创建会话 |
+| `POST /api/legal/conversations` | 创建会话，可传单个 `libraryItemId` 保存初始资料范围 |
 | `GET /api/legal/conversations/{id}` | 读取会话 |
 | `PATCH /api/legal/conversations/{id}` | 重命名会话，名称 1–100 字符 |
+| `PATCH /api/legal/conversations/{id}/library-scope` | 设置会话的单份资料范围。传入 `{"libraryItemId":null}` 清除范围 |
 | `DELETE /api/legal/conversations/{id}` | 删除对话、消息及关联请求记录 |
 | `POST /api/legal/chat` | 生成回复，支持 SSE。可用单个 `libraryItemId` 指定 Data Bank 资料。指定资料范围与会话附件或澄清选择互斥。保存后 `done` 返回 `conversationId`、`requestId` 和 `cached`，客户端可按请求读取已保存的会话 |
 | `GET /api/legal/chat/requests/{id}` | 按请求读取对应会话 |
+| `POST /api/legal/chat/metrics` | 当前会话所属用户可为已完成的聊天请求上报 `requestId`、`firstVisibleReplyMs` 和 `totalMs`。耗时为毫秒，成功或重复上报均返回 `204` |
 
 从仓库根目录运行 `uv run lunar-dev` 启动 API、AI 和前端，运行 `uv run scripts/postgres.py test` 执行独立 PostgreSQL 验证。浏览器验证见 [前端开发](../../../docs/development/frontend.md)。

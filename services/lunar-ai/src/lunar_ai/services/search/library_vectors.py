@@ -64,7 +64,7 @@ class DataBankVectorIndex:
         self.closed = False
 
     def ready_versions(self, documents, *, renew=False):
-        """Queue uncertain versions locally. Use dense search only for a complete set."""
+        """Queue uncertain versions locally and return the versions usable now."""
         now = time.monotonic()
         ready_until = now + (_RENEW_BEFORE_SECONDS if renew else 0)
         ready = []
@@ -90,11 +90,12 @@ class DataBankVectorIndex:
             self.queue.put_nowait((document, 0))
         if self.pending and self.worker is None and not self.closed:
             self.worker = asyncio.create_task(self._work())
-        return ready if len(ready) == len(documents) else []
+        return ready
 
     def preindex_status(self, documents):
         """Enqueue missing versions and describe the actual state of unfinished work."""
-        if self.ready_versions(documents, renew=True):
+        ready = self.ready_versions(documents, renew=True)
+        if ready and len(ready) == len(documents):
             return "ready"
 
         now = time.monotonic()
@@ -117,7 +118,7 @@ class DataBankVectorIndex:
         return "building" if building else "queued"
 
     def fallback_reason(self, documents):
-        """Explain why a complete set was unavailable at the most recent lookup."""
+        """Explain why the requested versions were unavailable at the last lookup."""
         now = time.monotonic()
         deferred = False
         for document in documents:

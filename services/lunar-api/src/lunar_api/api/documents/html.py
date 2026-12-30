@@ -6,11 +6,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from lunar_api.api.auth.http import require_actor
 from lunar_api.api.documents.dependencies import (
     edit_lease_hold_stream,
     edit_lease_stream,
     get_store,
-    require_document_actor,
     require_document_edit_permission,
 )
 from lunar_api.repositories.documents.store import (
@@ -104,7 +104,7 @@ def update_html_document(
     """Save HTML content on the document."""
     actor = getattr(request.state, "user", None)
     if actor is not None or getattr(request.app.state, "shared_library", None) is not None:
-        actor = require_document_actor(request)
+        actor = require_actor(request)
         require_document_edit_permission(actor)
     try:
         row = store.update_html_document(
@@ -133,7 +133,7 @@ def html_document_edit_lease(
     body: HtmlDocumentEditLeaseRequest,
     *,
     store: Annotated[Store, Depends(get_store)],
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
     renew_only: bool = False,
 ):
     if body.acquire:
@@ -153,7 +153,7 @@ def html_document_edit_lease(
         ) from None
 
 
-@router.get("/{html_document_id}/edit-lease/events", dependencies=[Depends(require_document_actor)])
+@router.get("/{html_document_id}/edit-lease/events", dependencies=[Depends(require_actor)])
 def html_document_edit_lease_events(
     html_document_id: str,
     request: Request,
@@ -176,7 +176,7 @@ def hold_html_document_edit_lease(
     request: Request,
     *,
     store: Annotated[Store, Depends(get_store)],
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
 ):
     def renew(current):
         require_document_edit_permission(current)
@@ -198,7 +198,7 @@ def release_html_document_edit_lease(
     body: HtmlDocumentEditLeaseToken,
     *,
     store: Annotated[Store, Depends(get_store)],
-    actor: Annotated[dict, Depends(require_document_actor)],
+    actor: Annotated[dict, Depends(require_actor)],
 ) -> Response:
     store.release_edit_lease(html_document_id, actor_id=actor["id"], lease_id=body.lease_id)
     return Response(status_code=204)

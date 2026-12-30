@@ -30,7 +30,7 @@ class _Vectors:
         pass
 
 
-def test_concurrent_builds_are_bounded_and_only_complete_snapshots_are_ready(monkeypatch):
+def test_concurrent_builds_report_ready_versions_without_marking_the_batch_ready(monkeypatch):
     monkeypatch.setattr(library_vectors, "_MAX_PENDING", 3)
 
     async def scenario():
@@ -67,7 +67,8 @@ def test_concurrent_builds_are_bounded_and_only_complete_snapshots_are_ready(mon
             releases["first"].set()
             assert await asyncio.wait_for(started.get(), 1) == "third"
             assert index.ready_versions([first]) == ["first"]
-            assert index.ready_versions(documents) == []
+            assert index.ready_versions(documents) == ["first"]
+            assert index.preindex_status(documents) == "building"
             assert index.fallback_reason(documents) == "vector-index-pending"
             assert peak == 2
 
@@ -75,6 +76,7 @@ def test_concurrent_builds_are_bounded_and_only_complete_snapshots_are_ready(mon
             releases["third"].set()
             await asyncio.wait_for(index.wait_for_indexing(), 1)
             assert index.ready_versions(documents) == ["first", "second", "third"]
+            assert index.preindex_status(documents) == "ready"
         finally:
             await index.aclose()
 
@@ -116,7 +118,7 @@ def test_expiry_sweep_defers_until_queue_drains_or_sweep_is_overdue(overdue):
             await asyncio.wait_for(first_staged.wait(), 1)
             if overdue:
                 await asyncio.wait_for(pruning.wait(), 1)
-                assert index.ready_versions([first, second]) == []
+                assert index.ready_versions([first, second]) == ["first"]
             else:
                 assert not pruning.is_set()
             release_second.set()

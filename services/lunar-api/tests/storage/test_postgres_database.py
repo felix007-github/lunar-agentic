@@ -125,6 +125,33 @@ def test_postgres_rows_and_bindings_commit_across_connections(postgres_database)
         ]
 
 
+def test_qualified_reads_keep_schema_and_transaction_state_isolated(postgres_database):
+    from psycopg import errors, sql
+
+    for module, value in (("documents", "published"), ("search", "private")):
+        with closing(postgres_database.connect(module)) as connection, connection:
+            connection.execute("CREATE TABLE adapter_values (label TEXT)")
+            connection.execute("INSERT INTO adapter_values VALUES (?)", (value,))
+
+    table = sql.Identifier(postgres_database.schema_name("documents"), "adapter_values")
+    with pytest.raises(errors.UndefinedColumn):
+        postgres_database.read_rows(sql.SQL("SELECT missing FROM {}").format(table), ())
+    rows = postgres_database.read_rows(
+        sql.SQL("SELECT label FROM {} WHERE label=%s").format(table),
+        ("published",),
+        mapping_rows=True,
+    )
+    assert rows == [{"label": "published"}]
+    assert postgres_database.read_rows(sql.SQL("SELECT label FROM {}").format(table), ()) == [
+        ("published",)
+    ]
+
+    with closing(postgres_database.connect("search")) as connection:
+        connection.execute("INSERT INTO adapter_values VALUES ('temporary')")
+        connection.rollback()
+        assert connection.execute("SELECT label FROM adapter_values").fetchall() == [("private",)]
+
+
 def test_postgres_exception_rolls_back_ddl_and_data_together(postgres_database):
     with closing(postgres_database.connect("search")) as connection, connection:
         connection.execute("CREATE TABLE adapter_original (id INTEGER PRIMARY KEY)")

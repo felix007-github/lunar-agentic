@@ -258,6 +258,23 @@ class BusinessScoreTests(unittest.TestCase):
         self.assertTrue(actual["checks"]["conclusionSupported"])
         self.assertIn("retrievalPath", actual["failures"])
 
+    def test_partial_hybrid_keeps_business_citation_checks_separate_from_retrieval_path(self):
+        case = self.raw_cases["C1"]
+        coverage = {"vectorCoverage": "partial", "vectorFallbackReason": "vector-index-pending"}
+        case["rpc"][0].update(coverage)
+        case["result"]["retrieval"].update(coverage)
+        report = self.score()
+        actual = next(value for value in report["cases"] if value["id"] == "C1")
+        self.assertEqual(report["metrics"]["partialHybridCases"], 1)
+        self.assertEqual(actual["retrieval"]["actualMode"], "hybrid")
+        attempt = actual["retrieval"]["attempts"][0]
+        self.assertEqual({field: attempt[field] for field in coverage}, coverage)
+        self.assertTrue(actual["retrieval"]["modeConsistent"])
+        self.assertTrue(actual["checks"]["candidateCoverage"])
+        self.assertTrue(actual["checks"]["conclusionSupported"])
+        self.assertEqual(actual["citations"]["verifiedCount"], 2)
+        self.assertEqual(actual["failures"], ["retrievalPath"])
+
     def test_missing_original_cell_fails_entire_row_citation(self):
         self.raw_cases["P1"]["result"]["sources"][0]["blockIds"].pop()
         actual = self.score_case("P1")

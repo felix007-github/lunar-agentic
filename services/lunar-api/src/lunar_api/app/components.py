@@ -83,8 +83,10 @@ class PlatformComponents:
                 await run_blocking(self.auth.ensure_local_admin)
             await run_blocking(self.shared_library.migrate_existing_documents)
             await stack.enter_async_context(self._edit_lease_events.lifespan())
+            await stack.enter_async_context(self.shared_library.risk_reminders.lifespan())
             await stack.enter_async_context(self.tenants.lifespan())
             await stack.enter_async_context(self.shared_library.preindex.lifespan())
+            await stack.enter_async_context(self.shared_library.risk_scanner.lifespan())
             yield
 
 

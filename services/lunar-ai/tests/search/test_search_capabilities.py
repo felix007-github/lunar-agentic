@@ -73,7 +73,67 @@ def test_contract_question_uses_authorized_snapshot_and_preserves_literal_citati
         assert result["summary"]["points"][0]["text"] == "保密义务持续三年。"
         assert result["sources"][0]["itemId"] == "0123456789ab"
         assert result["sources"][0]["text"] == "保密义务持续三年。"
+        assert "page" not in result["sources"][0] and "pdfVersion" not in result["sources"][0]
         assert len(model.inputs) == 1
+
+    run(tmp_path, execute)
+
+
+def test_pdf_contract_citation_uses_the_original_page_without_asking_the_model(tmp_path):
+    async def execute(client, model):
+        contract = {
+            "itemId": "0123456789ab",
+            "title": "技术合同",
+            "selectionKind": "id",
+            "pdfVersion": "pdf:current",
+            "blocks": [
+                {"text": "项目开发与交付。", "section": "", "page": 1},
+                {"text": "保密义务持续三年。", "section": "保密", "page": 7},
+            ],
+        }
+        result = await client.call(
+            "search.contract_answer",
+            {
+                "contracts": [contract],
+                "company": "我方公司",
+                "counterparty": "",
+                "question": "保密期多久？",
+            },
+        )
+        (source,) = result["sources"]
+        assert source["page"] == 7 and source["pdfVersion"] == contract["pdfVersion"]
+        evidence = json.loads(model.inputs[0][-1]["content"])["evidence"]
+        assert all("page" not in item and "pdfVersion" not in item for item in evidence)
+
+    run(tmp_path, execute)
+
+
+def test_pdf_lookup_uses_matched_page_for_repeated_text_and_none_for_name_only(tmp_path):
+    async def execute(client, model):
+        item = {
+            "itemId": "0123456789ab",
+            "title": "年度报告",
+            "documentType": "report",
+            "pdfVersion": "pdf:current",
+            "matchedBlock": 1,
+            "matchedTerm": "北辰",
+            "blocks": [{"text": "北辰公司", "section": "", "page": page} for page in (2, 8)],
+        }
+        name = {
+            "itemId": "0123456789ac",
+            "title": "北辰附件.pdf",
+            "documentType": "report",
+            "matchedBlock": None,
+        }
+        result = await client.call(
+            "search.material_answer",
+            {"matches": {"items": [item, name], "total": 2}, "term": "北辰"},
+        )
+        body, title = result["sources"]
+        assert body["page"] == 8 and body["pdfVersion"] == item["pdfVersion"]
+        assert body["location"]["occurrence"] == 1
+        assert "page" not in title and "pdfVersion" not in title
+        assert model.inputs == []
 
     run(tmp_path, execute)
 
@@ -212,6 +272,25 @@ def test_plan_contract_and_material_routes_are_validated_in_engine(tmp_path):
     ("operation", "payload", "status", "code"),
     [
         ("search.contract_answer", {}, 422, "invalid-ai-request"),
+        (
+            "search.contract_answer",
+            {
+                "contracts": [
+                    {
+                        "itemId": "0123456789ab",
+                        "title": "技术合同",
+                        "selectionKind": "id",
+                        "pdfVersion": "pdf:current",
+                        "blocks": [{"text": "保密义务持续三年。", "section": "", "page": True}],
+                    }
+                ],
+                "company": "我方公司",
+                "counterparty": "",
+                "question": "保密期多久？",
+            },
+            422,
+            "invalid-ai-request",
+        ),
         (
             "search.document_answer",
             _document_arguments([{"id": "b1", "text": [], "heading": False}]),

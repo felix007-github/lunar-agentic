@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -19,12 +19,17 @@ from pathlib import Path
 from psycopg import sql
 
 from lunar_api.common.errors import ServiceError
+from lunar_api.repositories.documents.risk_events import (
+    RISK_EVENTS_SCHEMA,
+    RISK_UNASSIGNMENT_SCHEMA,
+)
 from lunar_api.repositories.documents.risk_resolutions import (
     RISK_EXPIRIES_SCHEMA,
     RISK_PDF_RESOLUTIONS_SCHEMA,
     RISK_RESOLUTION_SNAPSHOTS_SCHEMA,
     RISK_RESOLUTIONS_SCHEMA,
 )
+from lunar_api.repositories.documents.risk_scans import RISK_SCANS_SCHEMA
 from lunar_api.repositories.studio.runs import delete_document_runs
 from lunar_api.storage.database import (
     DBConnection,
@@ -306,6 +311,9 @@ register("documents", 12, RISK_RESOLUTIONS_SCHEMA)
 register("documents", 13, RISK_RESOLUTION_SNAPSHOTS_SCHEMA)
 register("documents", 14, RISK_PDF_RESOLUTIONS_SCHEMA)
 register("documents", 15, RISK_EXPIRIES_SCHEMA)
+register("documents", 16, RISK_SCANS_SCHEMA)
+register("documents", 17, RISK_EVENTS_SCHEMA)
+register("documents", 18, RISK_UNASSIGNMENT_SCHEMA)
 
 
 _REQUIRED_TABLES = (
@@ -345,6 +353,27 @@ SELECT files.*, library_files.uploader_id, library_files.uploader_name,
     ) AS update_at,
     library_files.file_id IS NOT NULL AS retained
 FROM files LEFT JOIN library_files ON library_files.file_id = files.id
+"""
+
+_HTML_DOCUMENT_COLUMNS = """
+    rc.id,
+    rc.html_file_id,
+    rc.html_version,
+    rc.original_html_file_id,
+    rc.created_at,
+    rc.update_at,
+    rc.last_modified_at,
+    rc.last_modified_by,
+    rc.uploader_id,
+    rc.uploader_name,
+    rc.document_type,
+    rc.intake_source,
+    rc.display_name,
+    html.filename AS html_filename
+"""
+_HTML_DOCUMENT_FROM = """
+FROM html_documents rc
+JOIN files html ON html.id = rc.html_file_id
 """
 
 
@@ -531,6 +560,18 @@ class Store:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def retained_file_ids(self, file_ids: Iterable[str]) -> set[str]:
+        """Return the retained subset of exact owner-local file identities."""
+        identifiers = list(dict.fromkeys(file_ids))
+        if not identifiers:
+            return set()
+        table = sql.Identifier(self.database.schema_name("documents"), "library_files")
+        rows = self.database.read_rows(
+            sql.SQL("SELECT file_id FROM {} WHERE file_id = ANY(%s::text[])").format(table),
+            (identifiers,),
+        )
+        return {file_id for (file_id,) in rows}
+
     def get_library_file(self, file_id: str) -> dict:
         """Read one current-user content blob with its library metadata."""
         with closing(self._connect()) as conn:
@@ -538,6 +579,24 @@ class Store:
         if row is None:
             raise FileNotFoundInStore(file_id)
         return dict(row)
+
+    def get_published_pdfs(self, file_ids: Iterable[str]) -> list[dict]:
+        """Batch the publication and alias checks without opening any PDF files."""
+        identifiers = list(dict.fromkeys(file_ids))
+        if not identifiers:
+            return []
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                _LIBRARY_FILE_SELECT
+                + """
+                WHERE files.id = ANY(?::text[]) AND files.file_type = 'application/pdf'
+                  AND library_files.file_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM html_document_file_aliases
+                                  WHERE original_file_id=files.id)
+                """,
+                (identifiers,),
+            )
+            return [dict(row) for row in rows]
 
     def rename_library_file(
         self, file_id: str, title: str, *, modifier_username: str | None = None
@@ -829,31 +888,38 @@ class Store:
     @staticmethod
     def _get_html_document(conn: DBConnection, document_id: str) -> dict:
         row = conn.execute(
-            """
-                SELECT
-                    rc.id,
-                    rc.html_file_id,
-                    rc.html_version,
-                    rc.original_html_file_id,
-                    rc.created_at,
-                    rc.update_at,
-                    rc.last_modified_at,
-                    rc.last_modified_by,
-                    rc.uploader_id,
-                    rc.uploader_name,
-                    rc.document_type,
-                    rc.intake_source,
-                    rc.display_name,
-                    html.filename AS html_filename
-                FROM html_documents rc
-                JOIN files html ON html.id = rc.html_file_id
-                WHERE rc.id = ?
-                """,
+            f"SELECT {_HTML_DOCUMENT_COLUMNS} {_HTML_DOCUMENT_FROM} WHERE rc.id = ?",
             (document_id,),
         ).fetchone()
         if row is None:
             raise HtmlDocumentNotFound(document_id)
         return dict(row)
+
+    def library_html_query(self) -> sql.Composed:
+        """Owner-qualified current metadata, including the exact file's publication state."""
+        schema = self.database.schema_name("documents")
+        return sql.SQL("""
+            SELECT {columns},
+                html.size AS file_size,
+                retained.display_name AS file_display_name,
+                retained.file_id IS NOT NULL AS retained
+            FROM {documents} rc
+            JOIN {files} html ON html.id = rc.html_file_id
+            LEFT JOIN {retained} retained ON retained.file_id = html.id
+            """).format(
+            columns=sql.SQL(_HTML_DOCUMENT_COLUMNS),
+            documents=sql.Identifier(schema, "html_documents"),
+            files=sql.Identifier(schema, "files"),
+            retained=sql.Identifier(schema, "library_files"),
+        )
+
+    def get_library_html_documents(self, document_ids: Iterable[str]) -> list[dict]:
+        """Read exact current HTML documents and their publication state in one query."""
+        identifiers = list(dict.fromkeys(document_ids))
+        if not identifiers:
+            return []
+        query = self.library_html_query() + sql.SQL(" WHERE rc.id = ANY(%s::text[])")
+        return self.database.read_rows(query, (identifiers,), mapping_rows=True)
 
     def get_html_document_snapshot(self, document_id: str) -> dict:
         """Read canonical HTML and its version in the same save-lock snapshot."""
@@ -1195,24 +1261,8 @@ class Store:
         with closing(self._connect()) as conn:
             total = conn.execute("SELECT COUNT(*) FROM html_documents").fetchone()[0]
             rows = conn.execute(
-                """
-                SELECT
-                    rc.id,
-                    rc.html_file_id,
-                    rc.html_version,
-                    rc.original_html_file_id,
-                    rc.created_at,
-                    rc.update_at,
-                    rc.last_modified_at,
-                    rc.last_modified_by,
-                    rc.uploader_id,
-                    rc.uploader_name,
-                    rc.document_type,
-                    rc.intake_source,
-                    rc.display_name,
-                    html.filename AS html_filename
-                FROM html_documents rc
-                JOIN files html ON html.id = rc.html_file_id
+                f"""
+                SELECT {_HTML_DOCUMENT_COLUMNS} {_HTML_DOCUMENT_FROM}
                 ORDER BY rc.created_at DESC
                 LIMIT ? OFFSET ?
                 """,

@@ -9,6 +9,7 @@ from lunar_api.common.auth.passwords import hash_password, validate_password
 from lunar_api.common.auth.tokens import session_token_digest
 from lunar_api.common.errors import ServiceError
 from lunar_api.repositories.auth.repository import AuthRepository
+from lunar_api.storage.risk_reminders import publish_reminder_change
 
 USERNAME_PATTERN = re.compile(r"[a-z][a-z0-9._-]{2,31}\Z")
 _PUBLIC_FIELDS = (
@@ -171,4 +172,6 @@ class UserAccounts:
             elif encoded is not None:
                 keep = session_token_digest(current_token) if identifier == actor["id"] else None
                 self.repository.remove_user_sessions(db, identifier, keep=keep)
+            if any(row[key] != updated[key] for key in ("disabled", "role", "document_permission")):
+                publish_reminder_change(db, db.database.schema_prefix, "access")
             return public_user(internal_user(updated))

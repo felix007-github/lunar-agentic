@@ -1,7 +1,6 @@
 """List Data Bank matches with evidence drawn directly from the catalog."""
 
 import re
-from asyncio import to_thread as run_blocking
 from bisect import bisect_left
 
 from lunar_ai.common.company_aliases import normalize_company
@@ -44,13 +43,12 @@ def _source(item: dict) -> dict:
         section=block["section"],
         blockIndex=index,
     )
-    return locate_sources(blocks, [source])[0]
+    return locate_sources(blocks, [source], pdf_version=item.get("pdfVersion"))[0]
 
 
-async def answer_material_lookup(lookup, term: str) -> dict:
-    result = await run_blocking(lookup, term)
-    total = result["total"]
-    sources = [_source(item) for item in result["items"]]
+def answer_material_matches(matches: dict, term: str) -> dict:
+    total = matches["total"]
+    sources = [_source(item) for item in matches["items"]]
     name = _markdown_text(term)
     if total:
         conclusion = f"Data Bank 中找到 {total} 份与「{name}」匹配的资料。"
@@ -66,7 +64,10 @@ async def answer_material_lookup(lookup, term: str) -> dict:
                 {"text": _markdown_text(source["title"]), "citationIds": [source["id"]]}
                 for source in sources
             ],
-            "limitations": "检索覆盖资料名称、文件名及可检索正文。仅有 PDF 的资料按名称和文件名匹配。",  # noqa: E501
+            "limitations": (
+                "检索覆盖资料名称、文件名及可检索正文。"
+                "无法提取文字的 PDF 仅按资料名称和文件名匹配。"
+            ),
         },
         "sources": sources,
     }

@@ -165,7 +165,19 @@ async def observe_response(response):
     if row["operation"] == "search.library_retrieve" and not response.is_error:
         await response.aread()
         value = response.json()["result"]
-        row.update(fields(value, ("mode", "fallbackReason", "documentCount", "chunkCount")))
+        row.update(
+            fields(
+                value,
+                (
+                    "mode",
+                    "fallbackReason",
+                    "vectorCoverage",
+                    "vectorFallbackReason",
+                    "documentCount",
+                    "chunkCount",
+                ),
+            )
+        )
         row["hits"] = evidence_refs(value.get("hits", []))
 
 

@@ -1,7 +1,12 @@
 """Risk findings expose only current cited evidence from shared contracts."""
 
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from io import BytesIO
+from threading import Event
+from time import monotonic, sleep
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 from pypdf import PdfWriter
@@ -14,6 +19,43 @@ from tests.database import TestClient, database_for
 
 ORIGIN = "http://127.0.0.1:5100"
 REVIEW = "甲方验收通过后，乙方须提交结算文件，甲方据此支付尾款。"
+
+
+def risk_app(tmp_path):
+    return create_app(
+        Settings(data_dir=tmp_path / "data", env_file=None, environ={}),
+        overrides={
+            "database": database_for(tmp_path / "database"),
+            "library_preindex_client": SimpleNamespace(
+                call=AsyncMock(return_value={"status": "disabled"})
+            ),
+        },
+    )
+
+
+def ready_dashboard(client, headers):
+    deadline = monotonic() + 10
+    while True:
+        response = client.get("/api/risks", headers=headers)
+        assert response.status_code == 200, response.text
+        coverage = response.json()["coverage"]
+        if not coverage.get("pending"):
+            return response
+        assert monotonic() < deadline, coverage
+        sleep(0.05)
+
+
+def trace_contract_reads(app, monkeypatch):
+    index = app.state.shared_library.contract_index
+    original = index._contract_review_blocks
+    reads = []
+
+    def trace(source):
+        reads.append(source.contract_review_version)
+        return original(source)
+
+    monkeypatch.setattr(index, "_contract_review_blocks", trace)
+    return reads
 
 
 def register(client, username):
@@ -68,8 +110,7 @@ def text_pdf(*pages):
 
 
 def test_dashboard_and_version_bound_evidence(tmp_path):
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
-    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    app = risk_app(tmp_path)
     due = date.today() + timedelta(days=3)
     term = f"本协议有效期至{due.isoformat()}。"
     original = f"<h2>合同期限</h2><p>{term}</p><h2>验收与付款</h2><p>{REVIEW}</p>"
@@ -91,8 +132,7 @@ def test_dashboard_and_version_bound_evidence(tmp_path):
         key = f"html:{private['id']}"
         private_public_id = catalog.ids.ids_for(owner_id, [key])[key]
 
-        response = client.get("/api/risks", headers=reader)
-        assert response.status_code == 200, response.text
+        response = ready_dashboard(client, reader)
         assert response.headers["cache-control"] == "private, no-store"
         result = response.json()
         assert result["coverage"] == {"scanned": 1, "unavailable": 1}
@@ -154,12 +194,13 @@ def test_dashboard_and_version_bound_evidence(tmp_path):
         assert update.status_code == 200, update.text
         for path in evidence_paths:
             assert client.get(path, params=params, headers=reader).status_code == 409
-        assert client.get("/api/risks", headers=reader).json()["items"] == []
+        updated = ready_dashboard(client, reader).json()
+        assert updated["coverage"] == result["coverage"]
+        assert updated["items"] == []
 
 
 def test_review_disposition_is_shared_and_applies_only_to_its_saved_version(tmp_path):
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
-    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    app = risk_app(tmp_path)
     original = f"<h2>合同期限</h2><p>本协议有效期至2023-12-31。</p><p>{REVIEW}</p>"
 
     def resolve_path(item):
@@ -174,7 +215,7 @@ def test_review_disposition_is_shared_and_applies_only_to_its_saved_version(tmp_
         contract_path = f"/api/library/items/{contract['id']}"
         before = client.get(contract_path, headers=admin).json()
 
-        expiry, review = client.get("/api/risks", headers=reader).json()["items"]
+        expiry, review = ready_dashboard(client, reader).json()["items"]
         assert expiry["kind"] == "contract_expiry" and not expiry["canResolve"]
         assert review["kind"] == "acceptance_payment_review" and not review["canResolve"]
         assert review["itemId"] == contract["id"] and review["version"] == contract["htmlVersion"]
@@ -222,7 +263,7 @@ def test_review_disposition_is_shared_and_applies_only_to_its_saved_version(tmp_
             headers=admin,
         )
         assert changed.status_code == 200, changed.text
-        _, new_review = client.get("/api/risks", headers=admin).json()["items"]
+        _, new_review = ready_dashboard(client, admin).json()["items"]
         assert new_review["evidenceId"] == review["evidenceId"]
         assert new_review["version"] != review["version"]
         assert client.post(path, json=reviewed, headers=admin).status_code == 409
@@ -279,8 +320,7 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
 ):
     from lunar_api.api import risks
 
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
-    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    app = risk_app(tmp_path)
     today = date.today()
     deadline = today + timedelta(days=8)
     quote = f"本协议有效期至{deadline.isoformat()}。"
@@ -300,7 +340,7 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
             return client.get("/api/risks/reminders", headers=headers).json()["count"]
 
         def expiry_for(headers):
-            items = client.get("/api/risks", headers=headers).json()["items"]
+            items = ready_dashboard(client, headers).json()["items"]
             return next(item for item in items if item["kind"] == "contract_expiry")
 
         admin = register(client, "admin")
@@ -383,13 +423,12 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
 
 
 def test_processed_hydrates_legacy_evidence_only_at_its_original_version(tmp_path):
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
-    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    app = risk_app(tmp_path)
 
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         admin = register(client, "admin")
         contract = upload(client, admin, "legacy.html", f"<p>{REVIEW}</p>".encode())
-        (review,) = client.get("/api/risks", headers=admin).json()["items"]
+        (review,) = ready_dashboard(client, admin).json()["items"]
         actor_id = client.get("/api/auth/me", headers=admin).json()["user"]["id"]
         catalog = app.state.shared_library
         owner_id, local_id = catalog.resolve_identity(contract["id"])
@@ -418,8 +457,7 @@ def test_processed_hydrates_legacy_evidence_only_at_its_original_version(tmp_pat
 
 
 def test_published_pdf_contract_reports_exact_pages_and_supports_review_undo(tmp_path):
-    settings = Settings(data_dir=tmp_path / "data", env_file=None, environ={})
-    app = create_app(settings, overrides={"database": database_for(tmp_path / "database")})
+    app = risk_app(tmp_path)
     deadline = date.today() - timedelta(days=5)
     expiry_quote = f"This agreement expires on {deadline.isoformat()}."
     review_quote = "Payment is due after acceptance."
@@ -435,8 +473,7 @@ def test_published_pdf_contract_reports_exact_pages_and_supports_review_undo(tmp
         assert version.startswith("pdf:") and detail["content"] is None
         assert client.get(f"{scope}/download", headers=reader).content == pdf
 
-        dashboard = client.get("/api/risks", headers=reader)
-        assert dashboard.status_code == 200, dashboard.text
+        dashboard = ready_dashboard(client, reader)
         assert dashboard.json()["coverage"] == {"scanned": 1, "unavailable": 0}
         expiry, review = dashboard.json()["items"]
         assert (expiry["urgency"], expiry["dueDate"]) == ("overdue", deadline.isoformat())
@@ -470,3 +507,148 @@ def test_published_pdf_contract_reports_exact_pages_and_supports_review_undo(tmp
         assert client.get("/api/risks", headers=reader).json()["items"] == [expiry, review]
         assert client.get(scope, headers=reader).json() == detail
         assert client.get(f"{scope}/download", headers=reader).content == pdf
+
+
+def test_dashboard_and_history_use_incremental_results_without_reading_contracts(
+    tmp_path, monkeypatch
+):
+    app = risk_app(tmp_path)
+    reads = trace_contract_reads(app, monkeypatch)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        admin = register(client, "admin")
+        upload(client, admin, "report.html", f"<p>{REVIEW}</p>".encode(), kind="report")
+        contract = upload(client, admin, "review.html", f"<p>{REVIEW}</p><p>合同</p>".encode())
+        pdf = upload(
+            client,
+            admin,
+            "term.pdf",
+            text_pdf("This agreement expires on 2020-12-01."),
+            mime="application/pdf",
+        )
+        first = ready_dashboard(client, admin).json()
+        assert first["coverage"] == {"scanned": 2, "unavailable": 0}
+        expiry, review = first["items"]
+        assert expiry["itemId"] == pdf["id"] and review["itemId"] == contract["id"]
+        assert sorted(reads) == sorted([expiry["version"], review["version"]])
+
+        path = f"/api/risks/items/{contract['id']}/evidence/{review['evidenceId']}"
+        reads.clear()
+        resolved = client.post(
+            path + "/resolve",
+            json={"version": review["version"], "status": "reviewed"},
+            headers=admin,
+        )
+        assert resolved.status_code == 204
+        assert reads == [review["version"]]
+        reads.clear()
+        for _ in range(3):
+            assert client.get("/api/risks", headers=admin).json()["items"] == [expiry]
+            (record,) = client.get("/api/risks/processed", headers=admin).json()["items"]
+            assert record["evidence"] == review["evidence"] and record["canUndo"]
+        assert reads == []
+
+        item_path = f"/api/library/items/{pdf['id']}"
+        renamed = client.patch(item_path, json={"title": "服务合同"}, headers=admin)
+        assert renamed.status_code == 200, renamed.text
+        assert ready_dashboard(client, admin).json()["items"] == [
+            {**expiry, "documentTitle": "服务合同"}
+        ]
+        assert client.delete(item_path, headers=admin).status_code == 204
+        assert client.get("/api/risks", headers=admin).json() == {
+            "coverage": {"scanned": 1, "unavailable": 0},
+            "items": [],
+        }
+        assert reads == []
+
+        # A direct source request still revalidates the actual saved text.
+        located = client.get(path, params={"version": review["version"]}, headers=admin)
+        assert located.json()["quote"] == REVIEW
+        assert reads == [review["version"]]
+
+
+def test_dashboard_hides_superseded_scans_during_concurrent_saves(tmp_path, monkeypatch):
+    app = risk_app(tmp_path)
+    index = app.state.shared_library.contract_index
+    original = index._contract_review_blocks
+    entered = [Event(), Event()]
+    release = [Event(), Event()]
+    scanned = []
+
+    def pause_after_read(source):
+        blocks = original(source)
+        attempt = len(scanned)
+        scanned.append(source.contract_review_version)
+        if attempt < len(entered):
+            entered[attempt].set()
+            assert release[attempt].wait(15)
+        return blocks
+
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        admin = register(client, "admin")
+        contract = upload(client, admin, "saved.html", f"<p>{REVIEW}</p>".encode())
+        (previous,) = ready_dashboard(client, admin).json()["items"]
+        path = f"/api/library/items/{contract['id']}/html"
+
+        def save(version, date_text):
+            response = client.put(
+                path,
+                json={"html": f"<p>本协议有效期至{date_text}。</p>", "expected_version": version},
+                headers=admin,
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["item"]["htmlVersion"]
+
+        monkeypatch.setattr(index, "_contract_review_blocks", pause_after_read)
+        try:
+            intermediate = save(previous["version"], "2029-01-01")
+            assert entered[0].wait(10), "Saving should dispatch a scan without a Dashboard request"
+            waiting = client.get("/api/risks", headers=admin).json()
+            assert waiting["items"] == [] and waiting["coverage"]["pending"] == 1
+            latest = save(intermediate, "2030-12-31")
+            release[0].set()
+            assert entered[1].wait(10)
+            waiting = client.get("/api/risks", headers=admin).json()
+            assert waiting["items"] == [] and waiting["coverage"]["pending"] == 1
+        finally:
+            for event in release:
+                event.set()
+        (current,) = ready_dashboard(client, admin).json()["items"]
+        assert current["version"] == latest and current["dueDate"] == "2030-12-31"
+        assert scanned == [intermediate, latest]
+
+
+def test_restart_backfills_only_outdated_contract_or_rule_versions(tmp_path, monkeypatch):
+    app = risk_app(tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        admin = register(client, "admin")
+        kept = upload(client, admin, "unchanged.html", f"<p>{REVIEW}</p>".encode())
+        changed = upload(client, admin, "changed.html", b"<p>Original</p>")
+        old_rules = upload(client, admin, "rules.html", f"<p>条款</p><p>{REVIEW}</p>".encode())
+        assert ready_dashboard(client, admin).json()["coverage"]["scanned"] == 3
+        catalog = app.state.shared_library
+        owner_id, local_id = catalog.resolve_identity(changed["id"])
+        store = catalog._owner_library(owner_id).documents
+
+    # Simulate a committed document save followed by a crash before the wake-up.
+    updated = store.update_html_document(
+        local_id.removeprefix("html:"),
+        "<p>本协议有效期至2029-01-01。</p>",
+        expected_version=changed["htmlVersion"],
+    )
+    with closing(store.database.connect("documents")) as db, db:
+        stale = db.execute(
+            "UPDATE risk_html_scans SET rules_version=rules_version-1, findings='[]' "
+            "WHERE source_version=?",
+            (old_rules["htmlVersion"],),
+        )
+        assert stale.rowcount == 1
+    restarted = risk_app(tmp_path)
+    reads = trace_contract_reads(restarted, monkeypatch)
+    with TestClient(restarted, base_url="http://127.0.0.1:8000") as client:
+        result = ready_dashboard(client, admin).json()
+        assert {risk["itemId"] for risk in result["items"]} == {
+            kept["id"],
+            changed["id"],
+            old_rules["id"],
+        }
+        assert sorted(reads) == sorted([updated["html_version"], old_rules["htmlVersion"]])

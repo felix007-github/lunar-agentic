@@ -54,8 +54,9 @@ export default function DashboardSideRail({
     || (a.urgency === "overdue" ? b.dueDate.localeCompare(a.dueDate) : a.dueDate.localeCompare(b.dueDate)),
   );
   const recent = processedItems?.slice(0, 3);
-  const totalScanned = coverage ? coverage.scanned + coverage.unavailable : 0;
-  const scannedShare = coverage && totalScanned > 0 ? 100 * coverage.scanned / totalScanned : 0;
+  const pending = coverage?.pending ?? 0;
+  const totalContracts = coverage ? coverage.scanned + coverage.unavailable + pending : 0;
+  const scannedShare = coverage && totalContracts > 0 ? 100 * coverage.scanned / totalContracts : 0;
 
   return (
     <aside className="risk-side-rail" aria-label="合同日程和处理概况">
@@ -83,7 +84,8 @@ export default function DashboardSideRail({
             ))}
           </ul>
         ) : <p className="risk-side-rail__empty">
-          {overviewUnavailable ? "到期日程暂时无法加载。" : coverage ? "当前没有合同到期事项。" : "正在加载到期日程…"}
+          {overviewUnavailable ? "到期日程暂时无法加载。" : pending > 0 ? "正在识别合同到期日…"
+            : coverage ? "当前没有合同到期事项。" : "正在加载到期日程…"}
         </p>}
       </section>
 
@@ -94,11 +96,12 @@ export default function DashboardSideRail({
         </div>
         {coverage ? (
           <>
-            {totalScanned > 0 && <div className="risk-side-rail__coverage-bar" aria-hidden="true">
+            {totalContracts > 0 && <div className="risk-side-rail__coverage-bar" aria-hidden="true">
               <span style={{ width: `${scannedShare}%` }} />
             </div>}
             <p className="risk-side-rail__coverage risk-dashboard__coverage" role="status">
               已扫描 <strong>{coverage.scanned}</strong> 份合同
+              {pending > 0 && <> · <strong>{pending}</strong> 份识别中</>}
               {coverage.unavailable > 0 && <> · <strong>{coverage.unavailable}</strong> 份暂无法扫描</>}
             </p>
           </>

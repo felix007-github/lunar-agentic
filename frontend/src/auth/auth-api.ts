@@ -1,5 +1,6 @@
 import { API_BASE_URL } from "@/services/api-config";
 import { authenticatedFetch } from "@/services/authenticated-fetch.mjs";
+import { notifyRiskReminders } from "@/services/risk-reminders";
 import type { AccountCredentials, AuthUser, DocumentPermission, RegistrationStatus, UserRole } from "./types";
 
 const root = API_BASE_URL + "/auth";
@@ -61,12 +62,19 @@ export const authApi = {
   users: (signal?: AbortSignal) => request<{ items: AuthUser[] }>("/users", { signal }, true),
   createUser: (credentials: AccountCredentials & { role: UserRole }) =>
     request<{ user: AuthUser }>("/users", json(credentials), true),
-  updateUser: (id: string, changes: {
+  async updateUser(id: string, changes: {
     active?: boolean;
     role?: UserRole;
     displayName?: string;
     documentPermission?: DocumentPermission;
     newPassword?: string;
-  }, signal?: AbortSignal) =>
-    request<{ user: AuthUser }>("/users/" + encodeURIComponent(id), { ...json(changes, "PATCH"), signal }, true),
+  }, signal?: AbortSignal) {
+    const result = await request<{ user: AuthUser }>(
+      "/users/" + encodeURIComponent(id), { ...json(changes, "PATCH"), signal }, true,
+    );
+    if (changes.active !== undefined || changes.documentPermission !== undefined || changes.role !== undefined) {
+      notifyRiskReminders("access");
+    }
+    return result;
+  },
 };

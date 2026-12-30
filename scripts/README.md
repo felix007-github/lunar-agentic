@@ -108,7 +108,7 @@ tar -xzf /tmp/qdrant.tar.gz -C .tools/qdrant
 scripts/qdrant-local.sh
 ```
 
-默认监听 `127.0.0.1:16333`（gRPC `16334`），可用 `QDRANT_HTTP_PORT` / `QDRANT_GRPC_PORT` 覆盖。`services/lunar-api/.env` 已经指向这个地址；启动后可以验证：
+默认监听 `127.0.0.1:16333`（gRPC `16334`），可用 `QDRANT_HTTP_PORT` / `QDRANT_GRPC_PORT` 覆盖。应用通过 Lunar AI 的 `STUDIO_QDRANT_URL` 连接，示例配置见 [`services/lunar-ai/.env.example`](../services/lunar-ai/.env.example)。启动后可以验证：
 
 ```bash
 curl http://127.0.0.1:16333/collections

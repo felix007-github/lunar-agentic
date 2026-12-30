@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import json
+import threading
 
 import httpx
 import pytest
@@ -39,6 +41,65 @@ def settings(tmp_path, **overrides):
             **overrides,
         },
     )
+
+
+def test_single_question_cache_hit_skips_worker_and_still_validates(tmp_path, monkeypatch):
+    async def scenario():
+        cache = DerivedCache()
+        key = hashlib.sha256(b"question").hexdigest()
+
+        def unexpected_lookup(*args):
+            pytest.fail("In-memory hit should not require a batch lookup")
+
+        monkeypatch.setattr(cache, "get_embeddings", unexpected_lookup)
+        async with httpx.AsyncClient() as client:
+            embeddings = CachedEmbeddings(settings(tmp_path).studio, client, cache)
+            cache.put_embeddings(embeddings.namespace, {key: [1.0, 0.0]})
+            assert cache.try_get_embedding("other", key) is None
+            assert await embeddings.embed(["question"]) == [[1.0, 0.0]]
+            cache.put_embeddings(embeddings.namespace, {key: [float("nan")]})
+            with pytest.raises(ServiceError, match="vectors are invalid"):
+                await embeddings.embed(["question"])
+
+    asyncio.run(scenario())
+
+
+def test_contended_question_cache_waits_in_worker(tmp_path, monkeypatch):
+    async def scenario():
+        cache = DerivedCache()
+        key = hashlib.sha256(b"question").hexdigest()
+        loop = asyncio.get_running_loop()
+        caller = threading.get_ident()
+        locked, reading = asyncio.Event(), asyncio.Event()
+        release = threading.Event()
+        lookup = cache.get_embeddings
+
+        def hold_lock():
+            with cache.lock:
+                loop.call_soon_threadsafe(locked.set)
+                assert release.wait(5)
+
+        def worker_lookup(namespace, hashes):
+            assert threading.get_ident() != caller
+            loop.call_soon_threadsafe(reading.set)
+            return lookup(namespace, hashes)
+
+        monkeypatch.setattr(cache, "get_embeddings", worker_lookup)
+        async with httpx.AsyncClient() as client:
+            embeddings = CachedEmbeddings(settings(tmp_path).studio, client, cache)
+            cache.put_embeddings(embeddings.namespace, {key: [1.0, 0.0]})
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(asyncio.to_thread(hold_lock))
+                try:
+                    await asyncio.wait_for(locked.wait(), 2)
+                    pending = tasks.create_task(embeddings.embed(["question"]))
+                    await asyncio.wait_for(reading.wait(), 2)
+                    assert not pending.done()
+                finally:
+                    release.set()
+            assert pending.result() == [[1.0, 0.0]]
+
+    asyncio.run(scenario())
 
 
 def test_background_embeddings_leave_capacity_for_question_batches(tmp_path):
@@ -416,7 +477,8 @@ def test_slow_and_queued_retrieval_leaves_other_rpc_slots_available(tmp_path, st
         class BlockingRetrieval:
             calls = 0
 
-            async def retrieve(self, scope, documents, query, limit):
+            async def retrieve_validated(self, request):
+                assert isinstance(request, library_retrieval.RetrieveRequest)
                 self.calls += 1
                 started.set()
                 await release.wait()
@@ -447,6 +509,50 @@ def test_slow_and_queued_retrieval_leaves_other_rpc_slots_available(tmp_path, st
                 release.set()
                 await asyncio.gather(*jobs)
         assert engine.calls == 2
+
+    asyncio.run(scenario())
+
+
+def test_retrieval_rpc_validates_snapshot_once_and_matches_direct_search(tmp_path, monkeypatch):
+    async def scenario():
+        validated = []
+        validate = library_retrieval.validate_request
+
+        def record(payload):
+            request = validate(payload)
+            validated.append(request)
+            return request
+
+        monkeypatch.setattr(library_retrieval, "validate_request", record)
+        app = create_app(settings(tmp_path, STUDIO_RETRIEVAL_PROVIDER="none"))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+            client = AIClient("http://ai.test", TOKEN, client=http)
+            result = await client.call(
+                "search.library_retrieve",
+                {
+                    "scope": "shared",
+                    "libraryScope": "team",
+                    "documents": DOCUMENTS,
+                    "query": "vacation",
+                    "limit": 1,
+                    "strategy": "hybrid",
+                    "lexicalEvidenceTerms": ["vacation"],
+                },
+            )
+        assert len(validated) == 1
+        expected = await library_retrieval.DataBankRetrieval().retrieve(
+            "shared",
+            DOCUMENTS,
+            "vacation",
+            1,
+            library_scope="team",
+            lexical_evidence_terms=["vacation"],
+        )
+        assert len(validated) == 2
+        assert result["hits"] == expected["hits"]
+        assert result["hits"]
+        assert result["indexId"] == expected["indexId"]
+        assert result["lexicalEvidenceTerms"] == ["vacation"]
 
     asyncio.run(scenario())
 

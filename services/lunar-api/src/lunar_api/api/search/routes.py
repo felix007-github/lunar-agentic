@@ -2,7 +2,7 @@
 
 import re
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from lunar_api.api.search.stream import chat_response
 from lunar_api.common.blocking import run_blocking
@@ -11,6 +11,22 @@ from lunar_api.common.protocol import read_body, required_text
 from lunar_api.services.search import attachment as attachment_context
 
 router = APIRouter()
+
+
+def _library_item_id(value):
+    identifier = required_text(value, "资料编号", 12)
+    if re.fullmatch(r"[0-9a-f]{12}", identifier) is None:
+        raise ServiceError(400, "资料编号格式无效。")
+    return identifier
+
+
+async def _published_library(request, identifier):
+    catalog = getattr(request.app.state, "shared_library", None)
+    if catalog is None:
+        raise ServiceError(503, "资料库全文问答尚未配置。")
+    library = catalog.for_user(request.state.user, request.app.state.library)
+    await run_blocking(library.require_published_item, identifier)
+    return library
 
 
 @router.get("/api/legal/state")
@@ -26,16 +42,22 @@ async def ai_status(request: Request):
 @router.post("/api/legal/conversations")
 async def new_conversation(request: Request):
     create = request.app.state.search.repository.create_conversation
+    value = await read_body(request)
+    options = {}
+    if value.get("libraryItemId") is not None:
+        library_item_id = _library_item_id(value["libraryItemId"])
+        await _published_library(request, library_item_id)
+        options["library_item_id"] = library_item_id
     timing = getattr(request.state, "conversation_create_timing", None)
     if timing is None:
-        return await run_blocking(create)
+        return await run_blocking(create, **options)
 
     timing.mark("handler")
 
     def create_timed():
         timing.mark("storage_start")
         try:
-            return create()
+            return create(**options)
         finally:
             timing.mark("storage_done")
 
@@ -57,6 +79,21 @@ async def rename_conversation(identifier: str, request: Request):
     return await request.app.state.search.conversations.rename(identifier, title)
 
 
+@router.patch("/api/legal/conversations/{identifier}/library-scope")
+async def update_conversation_library_scope(identifier: str, request: Request):
+    value = await read_body(request)
+    if "libraryItemId" not in value:
+        raise ServiceError(400, "请指定资料编号或传入 null 移除资料范围。")
+    item_id = (
+        _library_item_id(value["libraryItemId"]) if value["libraryItemId"] is not None else None
+    )
+    resources = request.app.state.search
+    async with resources.locks.hold(identifier):
+        if item_id is not None:
+            await _published_library(request, item_id)
+        return await run_blocking(resources.repository.set_library_scope, identifier, item_id)
+
+
 @router.delete("/api/legal/conversations/{identifier}")
 async def delete_conversation(identifier: str, request: Request):
     await request.app.state.search.conversations.delete(identifier)
@@ -67,6 +104,29 @@ async def delete_conversation(identifier: str, request: Request):
 async def conversation_for_request(identifier: str, request: Request):
     resources = request.app.state.search
     return await run_blocking(resources.repository.for_request, identifier)
+
+
+@router.post("/api/legal/chat/metrics", status_code=204)
+async def chat_metrics(request: Request):
+    value = await read_body(request)
+    request_id = value.get("requestId")
+    first_reply = value.get("firstVisibleReplyMs")
+    total = value.get("totalMs")
+    if (
+        set(value) != {"requestId", "firstVisibleReplyMs", "totalMs"}
+        or not isinstance(request_id, str)
+        or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request_id
+        )
+        or type(first_reply) is not int
+        or type(total) is not int
+        or not 0 <= first_reply <= total <= 600_000
+    ):
+        raise ServiceError(400, "回复耗时指标格式无效。")
+
+    repository = request.app.state.search.repository
+    await run_blocking(repository.record_browser_metrics, request_id, first_reply, total)
+    return Response(status_code=204)
 
 
 @router.post("/api/legal/chat")
@@ -84,14 +144,9 @@ async def chat(request: Request):
         if "clarificationRequestId" in value
         else None
     )
-    library_item_id = (
-        required_text(value["libraryItemId"], "资料编号", 12) if "libraryItemId" in value else None
-    )
-    if library_item_id is not None:
-        if re.fullmatch(r"[0-9a-f]{12}", library_item_id) is None:
-            raise ServiceError(400, "资料编号格式无效。")
-        if attachment_id is not None or clarification_id is not None:
-            raise ServiceError(400, "指定 Data Bank 资料时，请先移除附件或资料选择。")
+    library_item_id = _library_item_id(value["libraryItemId"]) if "libraryItemId" in value else None
+    if library_item_id is not None and (attachment_id is not None or clarification_id is not None):
+        raise ServiceError(400, "指定 Data Bank 资料时，请先移除附件或资料选择。")
     if clarification_id and attachment_context.attachment_ordinal(message) is None:
         raise ServiceError(400, "文件选项需要提供有效的序号。")
     context = {
@@ -109,10 +164,7 @@ async def chat(request: Request):
             **context,
         )
         if library_item_id is not None:
-            if catalog is None:
-                raise ServiceError(503, "资料库全文问答尚未配置。")
-            library = catalog.for_user(request.state.user, request.app.state.library)
-            await run_blocking(library.require_published_item, library_item_id)
+            library = await _published_library(request, library_item_id)
         if cached:
             worker = resources.chat_worker()
         else:

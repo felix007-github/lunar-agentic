@@ -113,15 +113,7 @@ class DataBankVectors(QdrantVectorStore):
             result = await self._send("POST", "/points/query", payload, allow_missing=True)
         if result is None:
             return []
-        try:
-            identities = [point["payload"]["chunkId"] for point in result["points"]]
-            if any(not isinstance(identity, str) for identity in identities):
-                raise ValueError("Invalid chunk IDs")
-            return identities
-        except (KeyError, TypeError, ValueError) as error:
-            raise ServiceError(
-                502, "invalid-vector-index", "Qdrant search response is invalid."
-            ) from error
+        return self._search_chunk_ids(result)
 
     async def prune_expired(self) -> None:
         async with self._expiry_lock:
@@ -198,18 +190,7 @@ async def retrieve(request, context):
         if result is not None:
             return {**result, **annotations, "_modelCalls": selector_calls}
 
-    options = {"payment_section_recovery": True} if request.payment_section_recovery else {}
-    if (library_scope := getattr(request, "library_scope", None)) is not None:
-        options["library_scope"] = library_scope
-    if request.lexical_evidence_terms:
-        options["lexical_evidence_terms"] = request.lexical_evidence_terms
-    result = await retrieval_engine(context).retrieve(
-        request.scope,
-        [document.model_dump(by_alias=True) for document in request.documents],
-        request.query,
-        request.limit,
-        **options,
-    )
+    result = await retrieval_engine(context).retrieve_validated(request)
     if selector_calls:
         annotations["_modelCalls"] = selector_calls
     return {**result, **annotations}
