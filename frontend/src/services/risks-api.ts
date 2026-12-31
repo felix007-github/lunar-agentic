@@ -40,6 +40,7 @@ export type RiskItem = {
 
 export type RiskDashboard = {
   items: RiskItem[];
+  dateReviews?: { documentTitle: string; quote: string; sourceUrl: string }[];
   coverage: { scanned: number; unavailable: number; pending?: number };
 };
 
@@ -76,6 +77,15 @@ type RiskSource = {
   version: string;
 };
 
+// Preserve the server timestamp verbatim, including sub-millisecond precision.
+function assignmentSnapshot(item: RiskItem) {
+  return {
+    version: item.version,
+    expectedAssigneeId: item.assigneeId ?? null,
+    expectedAssignedAt: item.assignedAt ?? null,
+  };
+}
+
 export const risksApi = {
   list: (signal?: AbortSignal) => serve.get<RiskDashboard>("/risks", { baseURL: API_BASE_URL, signal }),
   reminders: (signal?: AbortSignal) => serve.get<{ count: number; reassignCount?: number }>("/risks/reminders", {
@@ -99,18 +109,18 @@ export const risksApi = {
   ),
   assign: (item: RiskItem, assigneeId: string, signal?: AbortSignal) => serve.post<void>(
     `/risks/items/${encodeURIComponent(item.itemId)}/evidence/${encodeURIComponent(item.evidenceId)}/assign`,
-    { version: item.version, assigneeId, expectedAssigneeId: item.assigneeId ?? null },
+    { ...assignmentSnapshot(item), assigneeId },
     { baseURL: API_BASE_URL, signal, timeout: 10_000 },
   ),
   unassign: (item: RiskItem, signal?: AbortSignal) => serve.post<void>(
     `/risks/items/${encodeURIComponent(item.itemId)}/evidence/${encodeURIComponent(item.evidenceId)}/unassign`,
-    { version: item.version, expectedAssigneeId: item.assigneeId, expectedAssignedAt: item.assignedAt },
+    assignmentSnapshot(item),
     { baseURL: API_BASE_URL, signal, timeout: 10_000 },
   ),
   resolve: (item: RiskItem, status: RiskResolutionStatus, signal?: AbortSignal) => serve.post<void>(
     `/risks/items/${encodeURIComponent(item.itemId)}/evidence/${encodeURIComponent(item.evidenceId)}/resolve`,
     item.kind === "contract_expiry"
-      ? { version: item.version, status, expectedAssigneeId: item.assigneeId }
+      ? { ...assignmentSnapshot(item), status }
       : { version: item.version, status },
     { baseURL: API_BASE_URL, signal, timeout: 10_000 },
   ),

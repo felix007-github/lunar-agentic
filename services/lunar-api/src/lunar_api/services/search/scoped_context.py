@@ -13,6 +13,17 @@ _MAX_QUESTION_LENGTH = 6000
 _RESOLUTION_SECONDS = 8
 
 
+def _same_document(question, answer, item_id):
+    if question.get("attachmentId") or answer.get("attachmentContext"):
+        return False
+    if selected := question.get("libraryItemId"):
+        return selected == item_id
+    reference = answer.get("materialContext")
+    if reference:
+        return reference.get("kind") == "library" and reference.get("id") == item_id
+    return {source.get("itemId") for source in answer.get("sources") or ()} == {item_id}
+
+
 def recent_scope_turns(messages, item_id):
     turns, completed = [], {}
     for message in reversed(messages[-_RECENT_MESSAGES:]):
@@ -21,9 +32,9 @@ def recent_scope_turns(messages, item_id):
         request_id = message.get("requestId")
         if message.get("role") == "assistant" and request_id:
             completed["user:" + request_id] = message
-        elif message.get("role") == "user" and message.get("libraryItemId") == item_id:
+        elif message.get("role") == "user":
             answer = completed.get(message.get("id"))
-            if answer is None:
+            if answer is None or not _same_document(message, answer, item_id):
                 continue
             sections = {}
             for source in answer.get("sources") or ():

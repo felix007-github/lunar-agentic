@@ -12,6 +12,10 @@ from lunar_api.services.risks.rules import RiskMatch, detect_contract_risks
         ("合同到期日：２０２７年２月１日。", ""),
         ("This Agreement expires on 2027-02-01.", ""),
         ("自2026-01-02起至2027-02-01止。", "第六条 合同期限"),
+        ("本合同自2026年2月1日起满一年当日到期。", ""),
+        ("本合同有效期自2027年1月3日起第30日到期。", ""),
+        ("本合同自2026年12月1日起满两个月之日届满。", ""),
+        ("本合同于2027年2月1日到期，乙方须提前30日通知甲方。", ""),
     ],
 )
 def test_finds_an_explicit_contract_expiry_and_keeps_its_original_quote(clause, section):
@@ -25,17 +29,56 @@ def test_finds_an_explicit_contract_expiry_and_keeps_its_original_quote(clause, 
 @pytest.mark.parametrize(
     "clause",
     [
-        "合同有效期自签署之日起一年。",
         "合同有效期至2027年2月30日。",
-        "合同到期日为2027年2月1日。合同到期日为2027年2月8日。",
+        "若甲方违约，本合同于2027年2月1日到期。",
+        "如未收到付款，本协议有效期至2027年2月1日。",
+        "若买方违约，则本协议到期日为2027年2月1日。",
+        "如遇违约，本协议于2027年2月1日届满。",
+        "If Buyer defaults, this Agreement shall expire on 2027-02-01.",
+        "This Agreement expires on 2027-02-01 if payment fails.",
         "若甲方违约，本合同于2027年2月1日终止。",
         "如未收到付款，本协议于2027年2月1日终止。",
         "If Buyer defaults, this Agreement shall terminate on 2027-02-01.",
         "本合同可于2027年2月1日提前终止。",
+        "本合同自签署之日起30日内完成首次培训。",
+        "发票有效期为三个月。",
     ],
 )
-def test_ignores_relative_invalid_conflicting_or_conditional_end_dates(clause):
+def test_ignores_invalid_or_conditional_end_dates(clause):
     assert detect_contract_risks([{"text": clause}]) == []
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "合同有效期自签署之日起一年。",
+        "本合同于2026年12月1日生效，有效期为一年。",
+        "本合同自2024年2月29日起满一年当日到期。",
+        "This agreement remains valid for twelve months.",
+    ],
+)
+def test_relative_term_with_uncertain_boundary_requires_review(clause):
+    assert detect_contract_risks([{"text": clause}]) == [
+        RiskMatch("contract_expiry_review", clause, 0)
+    ]
+
+
+def test_conflicting_unconditional_dates_retain_both_source_links_for_review():
+    terms = ["合同到期日为2027年2月1日。", "合同到期日为2027年2月8日。"]
+    assert detect_contract_risks([{"text": term} for term in terms]) == [
+        RiskMatch("contract_expiry_review", term, i) for i, term in enumerate(terms)
+    ]
+
+
+@pytest.mark.parametrize("separator", ["。", "，"])
+def test_conditional_end_does_not_suppress_a_fixed_deadline(separator):
+    term = "本协议有效期至2028年3月1日"
+    text = term + separator + "若甲方未完成交付，本协议于2027年2月1日到期。"
+    assert detect_contract_risks([{"text": text}]) == [
+        RiskMatch(
+            "contract_expiry", term + "。" if separator == "。" else text, 0, date(2028, 3, 1)
+        )
+    ]
 
 
 def test_supplemental_and_draft_expiries_do_not_create_a_task():

@@ -8,6 +8,7 @@ from lunar_api.common import citation_html
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.documents import DocumentBlock, DocumentContent
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.search.answer_evidence import verify_publication
 from lunar_api.services.search.document_answer import answer_snapshot
 
 
@@ -71,7 +72,8 @@ def _source_quotes(item, document, block_ids):
 
 
 async def answer_material_document(
-    read_detail, item_id, question, history, memory, complete, *, remote=None, query_library=None
+    read_detail, item_id, question, history, memory, complete, *, remote=None, query_library=None,
+    validate=None,
 ) -> dict:
     item, document = await run_blocking(_read_document, read_detail, item_id)
     reference = {"kind": "library", "id": item_id, "title": item["title"]}
@@ -100,6 +102,13 @@ async def answer_material_document(
         document, reference, question, history, memory, complete, remote=remote,
     )
     sources = await run_blocking(_source_quotes, item, document, evidence["blockIds"])
+    if not item.get("revision") or validate is None:
+        # Standalone readers without the catalog still have to prove the document is current.
+        current, latest = await run_blocking(_read_document, read_detail, item_id)
+        if latest != document or current != item:
+            raise ServiceError(409, "引用资料已变化或删除，请重新提问。")
+        validate = None
+    await verify_publication(sources, [{**item, "itemId": item_id}], validate)
     return {
         "summary": {
             "conclusion": content if sources else "这份资料中没有找到足够的原文依据来回答这个问题。",

@@ -39,12 +39,46 @@ def _events(client, headers, **params):
     return response.json()
 
 
-def _unassignment(item):
+def _assignment_snapshot(item):
     return {
         "version": item["version"],
         "expectedAssigneeId": item["assigneeId"],
         "expectedAssignedAt": item["assignedAt"],
     }
+
+
+def test_reassignment_back_to_original_user_rejects_actions_from_the_first_assignment(tmp_path):
+    with TestClient(risk_app(tmp_path), base_url="http://127.0.0.1:8000") as client:
+        admin = register(client, "admin")
+        editor = register(client, "editor")
+        admin_id, editor_id = _user_id(client, admin), _user_id(client, editor)
+        _update(client, admin, editor_id, documentPermission="edit")
+        upload(client, admin, "contract.html", b"<p>This agreement expires on 2027-03-01.</p>")
+
+        def assign_to(assignee_id):
+            (item,) = ready_dashboard(client, admin).json()["items"]
+            body = {**_assignment_snapshot(item), "assigneeId": assignee_id}
+            assert (
+                client.post(_endpoint(item, "assign"), headers=admin, json=body).status_code == 204
+            )
+            return item
+
+        assign_to(editor_id)
+        original = assign_to(admin_id)
+        assign_to(editor_id)
+        (latest,) = ready_dashboard(client, editor).json()["items"]
+        assert latest["assignedAt"] != original["assignedAt"]
+        assert latest["assigneeId"] == original["assigneeId"] == editor_id
+        for action, changes in (
+            ("assign", {"assigneeId": admin_id}),
+            ("resolve", {"status": "renewed"}),
+            ("unassign", {}),
+        ):
+            stale = {**_assignment_snapshot(original), **changes}
+            response = client.post(_endpoint(original, action), headers=editor, json=stale)
+            assert response.status_code == 409
+        assert _events(client, admin)["total"] == 3
+        assert ready_dashboard(client, editor).json()["items"] == [latest]
 
 
 def test_unassign_checks_actor_evidence_and_assignment_and_clears_reminders(tmp_path):
@@ -84,7 +118,7 @@ def test_unassign_checks_actor_evidence_and_assignment_and_clears_reminders(tmp_
         }
         assert client.post(assign, headers=admin, json=assignment).status_code == 204
         assigned = pending()
-        body = _unassignment(assigned)
+        body = _assignment_snapshot(assigned)
         assert assigned["remindMe"] and reminders(editor)["count"] == 1
         assert client.post(cancel, json=body, headers={"Origin": ORIGIN}).status_code == 401
         for headers in (reader, colleague):
@@ -103,9 +137,20 @@ def test_unassign_checks_actor_evidence_and_assignment_and_clears_reminders(tmp_
         # A cancellation from the first detail view must not clear a new
         # assignment to the same person on the exact same contract version.
         assert client.post(assign, headers=admin, json=assignment).status_code == 204
-        latest = _unassignment(pending())
+        latest = _assignment_snapshot(pending())
         assert latest["expectedAssignedAt"] != body["expectedAssignedAt"]
-        assert client.post(cancel, headers=admin, json=body).status_code == 409
+        resolve = _endpoint(expiry, "resolve")
+        for endpoint, changes in (
+            (cancel, {}),
+            (assign, {"assigneeId": colleague_id}),
+            (resolve, {"status": "renewed"}),
+            (resolve, {"status": "terminated"}),
+        ):
+            stale = {**body, **changes}
+            assert client.post(endpoint, headers=admin, json=stale).status_code == 409
+            del stale["expectedAssignedAt"]
+            assert client.post(endpoint, headers=admin, json=stale).status_code == 422
+        assert _assignment_snapshot(pending()) == latest and reminders(editor)["count"] == 1
         _update(client, admin, editor_id, documentPermission="read")
         assert client.post(cancel, headers=editor, json=latest).status_code == 403
         assert reminders(admin)["reassignCount"] == 1
@@ -166,7 +211,7 @@ def test_reassignment_uses_live_permissions_and_ignores_the_seven_day_window(tmp
         _update(client, admin, assigned_id, documentPermission="read")
         assert pending(admin)["reassignmentReason"] == "read_only"
         assert reminders(admin) == {"count": 0, "reassignCount": 1}
-        transfer = {**initial, "expectedAssigneeId": assigned_id, "assigneeId": editor_id}
+        transfer = {**_assignment_snapshot(pending(admin)), "assigneeId": editor_id}
         for headers in (assignee, editor, reader):
             item = pending(headers)
             assert "reassignmentReason" not in item
@@ -185,13 +230,9 @@ def test_reassignment_uses_live_permissions_and_ignores_the_seven_day_window(tmp
         assert "reassignmentReason" not in pending(admin)
         assert reminders(admin)["reassignCount"] == 0
         assert pending(editor)["canResolve"]
-        stale_cancel = _unassignment(pending(editor))
+        stale_cancel = _assignment_snapshot(pending(editor))
         assert client.post(assign, headers=admin, json=initial).status_code == 409
-        outcome = {
-            "version": expiry["version"],
-            "expectedAssigneeId": editor_id,
-            "status": "renewed",
-        }
+        outcome = {**stale_cancel, "status": "renewed"}
         for _ in range(2):
             assert (
                 client.post(_endpoint(expiry, "resolve"), headers=editor, json=outcome).status_code
@@ -320,7 +361,10 @@ def test_superseded_assignment_stays_in_history_without_an_admin_alert(tmp_path)
         assert current["assigneeId"] is None and "reassignmentReason" not in current
         assert client.post(path, json=assignment, headers=admin).status_code == 409
         cancel = _endpoint(expiry, "unassign")
-        assert client.post(cancel, json=_unassignment(assigned), headers=admin).status_code == 409
+        assert (
+            client.post(cancel, json=_assignment_snapshot(assigned), headers=admin).status_code
+            == 409
+        )
         assert _events(client, admin, **_lookup(current))["total"] == 0
         (row,) = _events(client, admin, **_lookup(expiry))["items"]
         assert not row["currentVersion"]

@@ -41,6 +41,7 @@ import { useRevealContractCitation } from "../hooks/editor/useRevealContractCita
 const STALE_RISK_CITATION = "资料版本已变化，请返回 Dashboard 刷新后查看。";
 const UNAVAILABLE_RISK_CITATION = "无法核验这条原文依据，请返回 Dashboard 后重试。";
 const STALE_PDF_CHAT_CITATION = "无法核验这条 PDF 引用的资料版本，请返回 Assistant 重新提问。";
+const STALE_HTML_CHAT_CITATION = "原文已更新或这条历史引用未记录 HTML 版本，无法准确定位。请返回 Assistant 重新提问。";
 
 type RiskCitation = { version: string; issue?: string };
 type CitationResolution = { citation?: ContractCitation; issue?: string };
@@ -50,8 +51,25 @@ function riskCitationIssue(riskCitation: RiskCitation | undefined, documentVersi
   return riskCitation.issue ?? (documentVersion !== riskCitation.version ? STALE_RISK_CITATION : undefined);
 }
 
-function RiskCitationNotice({ issue }: Readonly<{ issue?: string }>) {
-  return issue ? <Alert type="warning" showIcon message={issue} action={<Link to="/">返回 Dashboard</Link>} /> : null;
+function citationVersionIssue(citation: ContractCitation | undefined, risk: RiskCitation | undefined,
+  version: string | undefined, fileType: string) {
+  const isPdf = fileType === "application/pdf";
+  if (risk) {
+    const wrongFormat = citation && isPdf !== (citation.page !== undefined);
+    return riskCitationIssue(risk, version) ?? (wrongFormat ? UNAVAILABLE_RISK_CITATION : undefined);
+  }
+  if (!citation) return;
+  if (isPdf || citation.page !== undefined) {
+    if (!isPdf || !citation.pdfVersion || citation.pdfVersion !== version) return STALE_PDF_CHAT_CITATION;
+  } else if (fileType === "text/html" && (!citation.htmlVersion || citation.htmlVersion !== version)) {
+    return STALE_HTML_CHAT_CITATION;
+  }
+}
+
+function CitationNotice({ issue, risk }: Readonly<{ issue?: string; risk?: RiskCitation }>) {
+  if (!issue) return null;
+  return <Alert type="warning" showIcon message={issue} action={risk
+    ? <Link to="/">返回 Dashboard</Link> : <Link to="/assistant">返回 Assistant</Link>} />;
 }
 
 export default function DocumentWorkspacePage() {
@@ -178,15 +196,9 @@ function LibraryReadOnlyWorkspace({ detail, onClose, contractCitation, citationP
   const lease = useDocumentEditLease(url, false);
   const isPdf = detail.item.fileType === "application/pdf";
   const version = isPdf ? detail.item.pdfVersion : detail.item.htmlVersion;
-  const wrongFormat = riskCitation && contractCitation && isPdf !== (contractCitation.page !== undefined);
-  const riskIssue = riskCitationIssue(riskCitation, version) ?? (wrongFormat ? UNAVAILABLE_RISK_CITATION : undefined);
-  const invalidPdfChatCitation = !riskCitation && contractCitation?.page !== undefined
-    && (!isPdf || !contractCitation.pdfVersion || contractCitation.pdfVersion !== version);
-  const citationIssue = riskIssue ?? (invalidPdfChatCitation ? STALE_PDF_CHAT_CITATION : undefined);
+  const citationIssue = citationVersionIssue(contractCitation, riskCitation, version, detail.item.fileType);
   return <LibraryMaterialPreview detail={detail} onClose={onClose} contractCitation={citationIssue ? undefined : contractCitation}
-    workspaceNotice={invalidPdfChatCitation
-      ? <Alert type="warning" showIcon message={STALE_PDF_CHAT_CITATION} />
-      : <RiskCitationNotice issue={riskIssue} />}
+    workspaceNotice={<CitationNotice issue={citationIssue} risk={riskCitation} />}
     editPresence={lease.editor ? <DocumentEditPresence state="locked" editor={lease.editor} /> : undefined} />;
 }
 
@@ -240,8 +252,9 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation, citationPrev
     editorRevision,
     version,
   } = documentState;
-  const citationIssue = documentReady ? riskCitationIssue(riskCitation, version) : riskCitation?.issue;
-  useRevealContractCitation(htmlEditorRef, documentReady && editorMode === "rich" && !citationIssue ? contractCitation : undefined, editorRevision);
+  const citationIssue = documentReady ? citationVersionIssue(contractCitation, riskCitation, version, "text/html") : riskCitation?.issue;
+  const canLocate = documentReady && editorMode === "rich" && !isDirty && !conflict && !citationIssue;
+  useRevealContractCitation(htmlEditorRef, canLocate ? contractCitation : undefined, editorRevision);
   const leaseUrl = documentReady && !readingCitation
     ? documentEditLeaseUrl(documentId, Boolean(source.libraryDocument)) : undefined;
   const { state: editState, editor: editingUser, currentLeaseId, releaseBeforeClose, retry: retryEditLease } =
@@ -506,7 +519,7 @@ function HtmlDocumentWorkspace({ source, onClose, contractCitation, citationPrev
       resizerProps={resizerProps}
       validationStyles={targetNodeValidationStyles}
       workspaceNotice={<>
-        <RiskCitationNotice issue={citationIssue} />
+        <CitationNotice issue={citationIssue} risk={riskCitation} />
         {!readingCitation && <DocumentPersistenceNotice conflict={conflict} draftError={draftError} recovery={recoveryDraft} canRestore={canEdit}
           version={version} busy={saving || modeSwitching} onRestore={restoreLocalDraft} onDiscard={discardDraft}
           onReload={reloadLatest} onDownload={() => void downloadCurrent()} />}

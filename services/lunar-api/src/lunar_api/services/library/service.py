@@ -125,16 +125,16 @@ class LibraryService:
         return item
 
     @staticmethod
-    def _format_html_item(document, file):
+    def _format_html_item(document, size):
         filename = document["html_filename"]
         return {
             "id": "html:" + document["id"],
             "source": "file",
             "sourceId": document["id"],
-            "title": document.get("display_name") or file.get("display_name") or filename,
+            "title": document.get("display_name") or filename,
             "filename": filename,
             "fileType": "text/html",
-            "size": file["size"],
+            "size": size,
             "createdAt": document["created_at"],
             "updatedAt": document["update_at"] or document["created_at"],
             "canDelete": True,
@@ -191,7 +191,7 @@ class LibraryService:
     @classmethod
     def _catalog_item(cls, row):
         if row["kind"] == "html":
-            item = cls._format_html_item({**row, "html_filename": row["filename"]}, row)
+            item = cls._format_html_item({**row, "html_filename": row["filename"]}, row["size"])
         elif row["kind"] == "reference":
             item = cls._reference_item(
                 {**row, "title": row["original_title"], "updated_at": row["update_at"]},
@@ -249,10 +249,7 @@ class LibraryService:
     def html_items_from_rows(cls, rows):
         items = {}
         for document in rows:
-            item = cls._format_html_item(
-                document,
-                {"size": document["file_size"], "display_name": document["file_display_name"]},
-            )
+            item = cls._format_html_item(document, document["file_size"])
             items[item["id"]] = item, document["retained"]
         return items
 
@@ -318,7 +315,7 @@ class LibraryService:
             return item, self._read_content(local_id)
         if source == "html":
             document = self._html_snapshot(local_id)
-            item = self._format_html_item(document, document["html_file"])
+            item = self._format_html_item(document, document["html_file"]["size"])
             if for_download:
                 item["filename"] = _download_name(item["title"], item["filename"])
             return item, document["html_bytes"]
@@ -369,7 +366,7 @@ class LibraryService:
             raise _not_found() from None
         if published_only and not file["retained"]:
             return None
-        return self._format_html_item(document, file)
+        return self._format_html_item(document, file["size"])
 
     def _html_snapshot(self, local_id):
         try:
@@ -433,7 +430,7 @@ class LibraryService:
         except InvalidHtml as exc:
             raise ServiceError(400, str(exc)) from None
         return {
-            "item": self._format_html_item(document, document["html_file"]),
+            "item": self._format_html_item(document, document["html_file"]["size"]),
             "content": document["html"],
         }
 
@@ -442,7 +439,7 @@ class LibraryService:
         if source == "html":
             document = self._html_snapshot(local_id)
             return {
-                "item": self._format_html_item(document, document["html_file"]),
+                "item": self._format_html_item(document, document["html_file"]["size"]),
                 "content": document["html"],
             }
         if source == "file":

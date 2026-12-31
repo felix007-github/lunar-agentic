@@ -1,6 +1,7 @@
 """Assistant HTTP contracts; resources and adapters come from application state."""
 
 import re
+from functools import partial
 
 from fastapi import APIRouter, Request, Response
 
@@ -193,7 +194,7 @@ async def chat(request: Request):
                     contract_lookup=catalog.search_contracts if company else None,
                     contract_company=company,
                     material_lookup=catalog.search_related,
-                    material_reader=library.detail,
+                    material_reader=partial(library.detail, for_answer=True),
                     library_snapshot=catalog.retrieval_snapshot,
                     library_validate=catalog.validate_retrieval_snapshot,
                     company_aliases=settings.data_bank_company_aliases,

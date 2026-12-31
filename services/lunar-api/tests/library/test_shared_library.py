@@ -418,7 +418,15 @@ def test_related_search_covers_all_published_types_and_keeps_bilateral_scope(
     assert hits[contract_id]["matchedBlock"] == 1
     assert hits[case_id]["documentType"] == "case"
     assert hits[case_id]["matchedTerm"] == alias
-    assert {"title", "itemId", "blocks", "matchedBlock", "documentType"} == hits[pdf_id].keys()
+    assert {
+        "title",
+        "itemId",
+        "blocks",
+        "matchedBlock",
+        "documentType",
+        "revision",
+        "pdfVersion",
+    } == hits[pdf_id].keys()
     assert hits[pdf_id]["matchedBlock"] is None and hits[pdf_id]["blocks"] == []
     assert hits[case_pdf_id]["matchedBlock"] is None and hits[case_pdf_id]["blocks"] == []
     assert name in hits[reference_id]["blocks"][0]["text"]
@@ -581,6 +589,40 @@ def test_pdf_and_html_have_separate_rows_and_keep_actor_permissions(environment)
     downloaded, content = foreign.resolve(identifier, for_download=True)
     assert content == HTML and downloaded["fileType"] == "text/html"
     assert downloaded["filename"] == "Renamed group.html"
+
+
+def test_html_name_and_title_follow_the_document_across_shared_content_edits(environment):
+    env = environment
+    owner = env.catalog.for_user(env.owner, env.owner_library)
+    reader = env.catalog.for_user(env.member, env.member_library)
+    first = uploaded(env.owner_library, env.owner, "alpha.htm", body=b"<p>Original</p>")
+    second = uploaded(env.owner_library, env.owner, "beta.html")
+    alpha = public_id(env, env.owner, first["id"])
+    beta = public_id(env, env.owner, second["id"])
+    alias = public_id(env, env.owner, "file:" + first["htmlFileId"])
+    env.catalog.migrate_existing_documents()
+    saved = owner.update_html(alpha, HTML.decode(), expected_version=first["htmlVersion"])["item"]
+    assert saved["title"] == saved["filename"] == "alpha.htm"
+    assert env.owner_library.list_item(first["id"])["htmlFileId"] == second["htmlFileId"]
+    assert reader.detail(alias)["item"]["filename"] == "alpha.htm"
+    assert {item["id"]: item["filename"] for item in reader.list()["items"]} == {
+        alpha: "alpha.htm",
+        beta: "beta.html",
+    }
+    assert [item["id"] for item in reader.list(title="alpha")["items"]] == [alpha]
+    assert reader.list(item_id=alpha, title="beta")["total"] == 0
+    expect_status(403, reader.rename, alias, "Not allowed")
+    owner.rename(alpha, "New title")
+    for name, identifier in (("alpha.htm", alpha), ("New title", alpha), ("beta.html", beta)):
+        snapshot = env.catalog.retrieval_snapshot(f"请概括《{name}》")
+        assert [doc["itemId"] for doc in snapshot["documents"]] == [identifier]
+        env.catalog.validate_retrieval_snapshot(snapshot["documents"])
+    download, content = reader.resolve(alias, for_download=True)
+    assert download["filename"] == "New title.htm" and content == HTML
+    updated = owner.update_html(alpha, "<p>Diverged</p>", expected_version=saved["htmlVersion"])
+    assert updated["item"]["filename"] == "alpha.htm"
+    assert reader.detail(beta)["item"]["filename"] == "beta.html"
+    assert reader.resolve(beta, for_download=True)[1] == HTML
 
 
 def test_other_members_can_read_but_cannot_rename_or_delete_foreign_material(environment):

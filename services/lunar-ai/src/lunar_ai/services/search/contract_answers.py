@@ -1,5 +1,6 @@
 """Grounded Assistant answers over company matches in the Data Bank."""
 
+import asyncio
 import re
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from math import log1p
 
 from lunar_ai.common.company_aliases import CompanyAliases, normalize_company
 from lunar_ai.common.search.errors import ServiceError
+from lunar_ai.common.search.evidence_values import has_supported_values
 from lunar_ai.common.search.protocol import model_input, parse_object
 from lunar_ai.services.search.source_location import locate_sources as _locate_sources
 
@@ -452,7 +454,7 @@ async def answer_contract_question(
         note = (
             f"\n\n共匹配到 {len(contracts)} 份，仅展示前 {_CHOICE_DISPLAY_LIMIT} 份。"
             if len(contracts) > _CHOICE_DISPLAY_LIMIT
-            else ""
+            else f"\n\n共匹配到 {len(contracts)} 份。"
         )
         return _result(
             f"匹配到多份合同，请用资料 ID 明确指定。\n\n{titles}{note}",
@@ -529,6 +531,9 @@ async def answer_contract_question(
         citations = _citation_ids(point["citationIds"], by_id)
         if not citations:
             raise ServiceError(502, "合同回答有要点缺少原文出处。")
+        cited = [by_id[key] for key in citations]
+        if not await asyncio.to_thread(has_supported_values, point["text"], cited):
+            raise ServiceError(502, "合同要点中的关键数值与所引条款不一致，请重新提问。")
         points.append({"text": point["text"].strip(), "citationIds": citations})
         used.update((identifier, by_id[identifier]) for identifier in citations)
 

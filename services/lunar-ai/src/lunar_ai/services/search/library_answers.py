@@ -1,5 +1,6 @@
 """Answer only from retrieved evidence and verify every returned quotation."""
 
+import asyncio
 import json
 import re
 
@@ -8,6 +9,7 @@ from lunar_ai.common.search.citations import (
     is_table_row_block,
     rag_quote_id,
 )
+from lunar_ai.common.search.evidence_values import has_supported_values
 from lunar_ai.errors import AIServiceError
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -200,6 +202,7 @@ async def answer_library_question(question, retrieval, complete):
                 "一般规则、审批流程、相关指标不能证明某个特殊情形是否允许，也不能补足所问的金额或频次。"
                 "分别为每个得到原文支持的关键事实、数字或指标给出准确引文，"
                 "同一chunkId内的独立原句也要分别列出，例如恢复时间目标与恢复点目标。"
+                "金额、比例、日期和期限须与引文对应，保留单位和所属条款。"
                 "quote必须逐字来自对应证据text，至少6个非空白字符。"
                 "对于标有tableRow的表格证据，依据同一行中表头和单元格的对应关系，引用该证据的完整text。"
                 "提问要求原句或列举项时，每条quote应精确到对应的完整句子或列表项，上下文写入answer。"
@@ -235,6 +238,10 @@ async def answer_library_question(question, retrieval, complete):
         raise AIServiceError(
             502, "invalid-library-answer", "资料库回答的原文引用校验失败，请重新提问。"
         ) from error
+    if not await asyncio.to_thread(has_supported_values, answer["answer"], sources):
+        raise AIServiceError(
+            502, "invalid-library-answer", "回答中的关键数值与引用原文不一致，请重新提问。"
+        )
     return {
         "summary": {
             "conclusion": answer["answer"].strip(),
@@ -249,7 +256,10 @@ async def answer_library_question(question, retrieval, complete):
         "retrieval": {key: value for key, value in retrieval.items() if key != "hits"},
         "evaluation": {
             "passed": True,
-            "checks": [{"id": "exact-source-quotes", "passed": True}],
+            "checks": [
+                {"id": "exact-source-quotes", "passed": True},
+                {"id": "supported-values", "passed": True},
+            ],
             "abstained": False,
             "semanticFaithfulness": None,
         },

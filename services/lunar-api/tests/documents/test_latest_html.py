@@ -98,9 +98,23 @@ def test_explicit_reupload_creates_an_independent_target_when_multiple_documents
     upload = store.save_html_document("explicit-reupload.html", b"<p>initial</p>")
     assert upload["id"] not in {first["id"], second["id"]}
     assert upload["html_file_id"] == old
+    assert upload["html_filename"] == "explicit-reupload.html"
+    assert store.get_html_document(first["id"])["html_filename"] == "initial.html"
+    assert store.save_html_document("explicit-reupload.html", b"<p>initial</p>") == upload
     save(store, first, "<p>First updated</p>")
     save(store, second, "<p>Second updated</p>")
     assert old in pins(store) and store.file_path(old).exists()
+
+
+def test_upload_does_not_take_the_name_of_an_unpublished_duplicate(tmp_path):
+    store = Store(tmp_path)
+    blob, _ = store.save_file("private.html", "text/html", b"<p>Duplicate</p>")
+    document = store.save_html_document("public.htm", b"<p>Duplicate</p>")
+    assert document["html_file_id"] == blob["id"]
+    assert document["html_filename"] == "public.htm"
+    assert store.get_file(blob["id"])["filename"] == "private.html"
+    item = LibraryService(store).list()["items"][0]
+    assert item["title"] == item["filename"] == "public.htm"
 
 
 def test_standalone_alias_keeps_public_detail_download_and_reopen_pointing_to_latest(tmp_path):

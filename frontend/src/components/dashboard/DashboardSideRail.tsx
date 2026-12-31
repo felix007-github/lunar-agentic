@@ -11,6 +11,7 @@ interface DashboardSideRailProps {
   processedItems?: ProcessedRisk[];
   processedUnavailable: boolean;
   coverage?: RiskDashboard["coverage"];
+  dateReviews?: RiskDashboard["dateReviews"];
   overviewUnavailable?: boolean;
   disabled?: boolean;
   onOpenRisk: (itemId: string) => void;
@@ -46,7 +47,7 @@ function RecentTime({ value }: Readonly<{ value: string }>) {
 }
 
 export default function DashboardSideRail({
-  items, processedItems, processedUnavailable, coverage, overviewUnavailable, disabled,
+  items, processedItems, processedUnavailable, coverage, dateReviews, overviewUnavailable, disabled,
   onOpenRisk, onOpenHistory, onOpenProcessed,
 }: Readonly<DashboardSideRailProps>) {
   const deadlines = items.filter(isDeadline).sort((a, b) =>
@@ -85,8 +86,27 @@ export default function DashboardSideRail({
           </ul>
         ) : <p className="risk-side-rail__empty">
           {overviewUnavailable ? "到期日程暂时无法加载。" : pending > 0 ? "正在识别合同到期日…"
-            : coverage ? "当前没有合同到期事项。" : "正在加载到期日程…"}
+            : dateReviews?.length ? "暂无可确定的到期日。" : coverage ? "当前没有合同到期事项。" : "正在加载到期日程…"}
         </p>}
+        {dateReviews && dateReviews.length > 0 && (
+          <details className="risk-side-rail__date-review">
+            <summary>到期日待核对 · {dateReviews.length} 条</summary>
+            <p>期限表述不明确或到期日有冲突，请查看原文核对。以下条款未计入提醒。</p>
+            <ul className="risk-side-rail__list">
+              {dateReviews.map(({ documentTitle, sourceUrl, quote }) => (
+                <li key={sourceUrl}>
+                  <a className="risk-side-rail__row" href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                    <span className="risk-side-rail__row-copy">
+                      <strong className="risk-side-rail__title" title={documentTitle}>{documentTitle}</strong>
+                      <span>{quote}</span>
+                    </span>
+                    <RightOutlined className="risk-side-rail__chevron" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </section>
 
       <section className="risk-side-rail__card" aria-labelledby="risk-side-coverage">

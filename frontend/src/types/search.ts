@@ -7,7 +7,7 @@ type SourceText = { id: string; title: string; text: string };
 export type LibraryAnswerSource = SourceText & {
   itemId: string; section?: string; location?: ContractSourceLocation;
   documentType?: LibraryDocumentType | null; match?: 'name' | 'body';
-  page?: number; pdfVersion?: string;
+  page?: number; pdfVersion?: string; htmlVersion?: string;
 };
 type AnswerSource = LibraryAnswerSource | (SourceText & {
   itemId?: never; jurisdiction: string; year: number; synthetic?: boolean;
@@ -29,7 +29,7 @@ export type Message = {
   sources?: AnswerSource[];
   retrieval?: IndexFallback;
 };
-export type Conversation = { id: string; title?: string; messages: Message[]; libraryItemId?: string | null };
+export type Conversation = { id: string; title?: string; messages: Message[]; libraryItemId?: string | null; revision?: number };
 export type ChatState = {
   conversations: { id: string; title: string }[];
 };

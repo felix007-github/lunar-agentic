@@ -37,7 +37,6 @@ ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS is_contract BOOLEAN NOT
 ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS modified_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE data_bank_contracts ADD COLUMN IF NOT EXISTS pdf_blocks JSONB;
 """
-_MAX_CANDIDATES = 8
 _MAX_RELATED = 40
 _MAX_QA_CANDIDATES = 24
 _MAX_QA_BYTES = 8 * 1024 * 1024
@@ -649,12 +648,10 @@ class ContractIndex:
             for block in blocks:
                 block.pop("supplemental", None)
                 block.pop("tableEvidence", None)
-            item = {"itemId": item_id, "title": current["title"], "blocks": blocks}
-            if refreshed.is_pdf and blocks:
-                item["pdfVersion"] = current["pdfVersion"]
-            if related:
-                item["documentType"] = current.get("documentType")
-            yield item
+            yield {
+                **self._snapshot_metadata(owner_id, refreshed, item_id=item_id),
+                "blocks": blocks,
+            }
 
     @contextmanager
     def _transaction(self):
@@ -688,11 +685,7 @@ class ContractIndex:
             if selected is not None:
                 clauses = " OR ".join("(owner_id=? AND local_id=?)" for _ in selected)
                 parameters = tuple(value for key in sorted(selected) for value in key)
-                hits = db.execute(
-                    "SELECT owner_id,local_id,blocks FROM data_bank_contracts "
-                    f"WHERE {clauses} ORDER BY owner_id,local_id",
-                    parameters,
-                ).fetchall()
+                predicate = f"({clauses})"
             else:
                 clauses = [
                     "(" + " OR ".join("body LIKE ?" for _ in values) + ")"
@@ -703,13 +696,31 @@ class ContractIndex:
                     for values in (counterparties, companies)
                     for value in values
                 ]
-                hits = db.execute(
-                    "SELECT owner_id,local_id,blocks FROM data_bank_contracts "
-                    "WHERE is_contract AND "
-                    + " AND ".join(clauses)
-                    + " ORDER BY owner_id,local_id LIMIT ?",
-                    (*parameters, _MAX_CANDIDATES),
-                ).fetchall()
+                predicate = " AND ".join(clauses)
+            keys = db.execute(
+                "SELECT owner_id,local_id FROM data_bank_contracts "
+                f"WHERE is_contract AND body <> 'u' AND {predicate} "
+                "ORDER BY modified_at DESC,owner_id,local_id",
+                parameters,
+            ).fetchall()
+            if len(keys) > 1:
+                # Disambiguation only needs identities. Never fetch every matching body.
+                by_owner = defaultdict(list)
+                for owner, local in keys:
+                    by_owner[owner].append(local)
+                ids = {
+                    owner: self.catalog.ids.ids_for(owner, locals_)
+                    for owner, locals_ in by_owner.items()
+                }
+                return [
+                    self._snapshot_metadata(
+                        owner, sources[(owner, local)], item_id=ids[owner][local]
+                    )
+                    for owner, local in keys
+                ]
+            hits = [
+                (owner, local, blocks) for owner, local, _, blocks in self._snapshot_rows(db, keys)
+            ]
         matches = list(self._read_hits(hits, sources))
         if selection is not None:
             for match in matches:
@@ -852,6 +863,7 @@ class ContractIndex:
             "title": source.item["title"],
             "revision": source.snapshot_revision,
             "documentType": source.item.get("documentType"),
+            **({"htmlVersion": source.item["htmlVersion"]} if source.html_id is not None else {}),
             **({"pdfVersion": source.item["pdfVersion"]} if source.is_pdf else {}),
         }
 

@@ -101,6 +101,22 @@ def test_more_than_one_citation_to_a_chunk_still_validates_each_quote():
     assert error.value.code == "invalid-library-answer"
 
 
+@pytest.mark.parametrize(
+    ("answer", "citations"),
+    [
+        ("RTO 为 24 小时，RPO 为 2 小时。", [RTO, RPO]),
+        ("RPO 为 24 小时。", [RTO]),
+        ("恢复时间不得超过 30 分钟。", [RTO]),
+    ],
+)
+def test_exact_quote_cannot_validate_an_unsupported_conclusion(answer, citations):
+    with pytest.raises(AIServiceError, match="关键数值") as error:
+        _answer(
+            "恢复目标是什么？", {"answer": answer, "citations": list(map(_citation, citations))}
+        )
+    assert error.value.code == "invalid-library-answer"
+
+
 @pytest.mark.parametrize("quote", ["证明材料：双方验收确认单", "证明材料：启动计划"])
 def test_table_row_adds_all_its_cells_only_after_validating_the_excerpt(quote):
     chunk_id = "b" * 32

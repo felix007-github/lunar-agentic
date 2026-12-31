@@ -4,6 +4,7 @@ import asyncio
 from asyncio import to_thread as run_blocking
 
 from lunar_ai.common.search.errors import ServiceError
+from lunar_ai.common.search.evidence_values import has_supported_values
 from lunar_ai.common.search.protocol import model_input, parse_object
 from lunar_ai.errors import AIServiceError
 from lunar_ai.services.search.snapshots import DocumentContent
@@ -99,6 +100,14 @@ async def answer_document(document, attachment, question, history, memory, compl
         or any(not isinstance(key, str) or key not in block_ids for key in sources)
     ):
         raise ServiceError(502, "文档回答或段落引用格式无效，请重试。")
+    selected = set(sources)
+    evidence = (
+        {"text": block.text, "title": document.filename}
+        for block in document.blocks
+        if block.id in selected
+    )
+    if not await run_blocking(has_supported_values, content, evidence):
+        raise ServiceError(502, "回答中的关键数值与引用段落不一致，请重新提问。")
     metadata = {
         **attachment,
         "revision": document.revision,

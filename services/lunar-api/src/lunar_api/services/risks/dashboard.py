@@ -57,15 +57,25 @@ def _source_url(item_id, evidence_id, version):
 
 def read_dashboard(index: ContractIndex, *, today: date) -> dict:
     items = []
+    date_reviews = []
     review_items = defaultdict(dict)
     expiry_items = defaultdict(dict)
     coverage, documents = index.contract_scans(RULES_VERSION)
     for document in documents:
         item_id = document["itemId"]
         for evidence_id, finding in _findings(document):
+            version = document["version"]
+            if finding["kind"] == "contract_expiry_review":
+                date_reviews.append(
+                    {
+                        "documentTitle": document["title"],
+                        "quote": finding["quote"],
+                        "sourceUrl": _source_url(item_id, evidence_id, version),
+                    }
+                )
+                continue
             expiry = finding["kind"] == _EXPIRY_KIND
             due_on = date.fromisoformat(finding["dueDate"]) if finding["dueDate"] else None
-            version = document["version"]
             item = {
                 "id": f"{item_id}:{evidence_id}",
                 "itemId": item_id,
@@ -115,6 +125,7 @@ def read_dashboard(index: ContractIndex, *, today: date) -> dict:
     return {
         "items": items,
         "coverage": coverage,
+        **({"dateReviews": date_reviews} if date_reviews else {}),
     }
 
 
@@ -231,6 +242,7 @@ def assign_expiry(
     *,
     assignee_id: str,
     expected_assignee_id: str | None,
+    expected_assigned_at: datetime | None,
     authorized_actor: Callable[[], dict],
 ) -> None:
     document, due_date, _ = _verified_expiry(index, item_id, evidence_id, version)
@@ -248,6 +260,7 @@ def assign_expiry(
         assignee_id=assignee_id,
         assignee_name=assignees[0]["displayName"],
         expected_assignee_id=expected_assignee_id,
+        expected_assigned_at=expected_assigned_at,
         actor_id=actor["id"],
         actor_name=actor["displayName"],
         document_title=document["title"],
@@ -292,6 +305,7 @@ def resolve_expiry(
     *,
     status: Literal["renewed", "terminated"],
     expected_assignee_id: str,
+    expected_assigned_at: datetime,
     authorized_actor: Callable[[], dict],
 ) -> None:
     document, due_date, evidence = _verified_expiry(index, item_id, evidence_id, version)
@@ -305,6 +319,7 @@ def resolve_expiry(
         evidence_id,
         state=status,
         expected_assignee_id=expected_assignee_id,
+        expected_assigned_at=expected_assigned_at,
         actor_id=actor["id"],
         actor_name=actor["displayName"],
         document_title=document["title"],

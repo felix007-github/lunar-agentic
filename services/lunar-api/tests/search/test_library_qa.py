@@ -204,7 +204,7 @@ async def test_remote_library_qa_keeps_compute_in_ai_and_validates_the_same_snap
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "first_answer",
-    ["valid", "abstention", "invalid-quote", "invalid-model", "index-pending", "partial-index"],
+    ["valid", "abstention", "invalid-quote", "invalid-value", "invalid-model", "index-pending", "partial-index"],
 )
 async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_fallback(
     first_answer,
@@ -249,6 +249,8 @@ async def test_pageindex_uses_the_same_snapshot_for_a_verified_answer_or_mixed_f
                 answer["sources"] = []
             elif first_answer == "invalid-quote":
                 answer["sources"][0]["text"] = "不是资料中的原文。"
+            elif first_answer == "invalid-value":
+                answer["summary"]["conclusion"] = "技术负责人须在 30 天内核对 800 万元。"
             elif first_answer == "invalid-model":
                 error = AIServiceError(502, "invalid-library-answer", "原文引用校验失败。")
                 return httpx.Response(error.status, json={"error": error.as_dict()})

@@ -420,11 +420,17 @@ try {
   });
   await page.waitForSelector(".lunar-table-toolbar", { visible: true });
   await page.setViewport({ width: 1000, height: 800 });
+  // The narrow layout stacks chat below the editor. The selected cell now
+  // sits below the shorter viewport, where the toolbar must stay hidden.
+  await page.waitForSelector(".lunar-table-toolbar", { hidden: true });
+  await page.$eval(".ProseMirror #a", cell => cell.scrollIntoView({ block: "center" }));
   await page.waitForFunction(() => {
     const box = document
       .querySelector(".lunar-table-toolbar")
       ?.getBoundingClientRect();
-    return box && box.left >= 0 && box.right <= innerWidth && box.top >= 90;
+    const viewport = document.querySelector(".document-page__editor").getBoundingClientRect();
+    return box && box.left >= viewport.left && box.right <= viewport.right
+      && box.top >= 90 && box.bottom <= viewport.bottom;
   });
   await page.setViewport({ width: 1600, height: 1000 });
   await page.click(".ProseMirror #a p");

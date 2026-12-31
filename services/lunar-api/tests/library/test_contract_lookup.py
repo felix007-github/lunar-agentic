@@ -26,10 +26,11 @@ def contract(env, number, *, title=None, owner=None, library=None, body=None, ki
 
 def test_explicit_public_id_and_name_can_select_a_contract_beyond_eight_candidates(environment):
     env = environment
-    entries = [contract(env, number) for number in range(12)]
+    entries = [contract(env, number) for number in range(22)]
     broad = env.catalog.search_contracts(COUNTERPARTY, COMPANY)
-    assert len(broad) == 8
-    identifiers = {item["itemId"] for item in broad}
+    assert len(broad) == 22
+    assert all("blocks" not in item for item in broad)
+    identifiers = {item["itemId"] for item in broad[:20]}
     item, identifier = next(entry for entry in entries if entry[1] not in identifiers)
 
     for question in (

@@ -109,6 +109,25 @@ def text_pdf(*pages):
     return output.getvalue()
 
 
+def test_uncertain_terms_link_to_evidence_without_creating_expiry_tasks(tmp_path):
+    app = risk_app(tmp_path)
+    clause = "本合同于2026年12月1日生效，有效期为一年。"
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        admin = register(client, "admin")
+        contract = upload(client, admin, "relative.html", f"<p>{clause}</p>".encode())
+        result = ready_dashboard(client, admin).json()
+        assert result["items"] == []
+        (review,) = result["dateReviews"]
+        assert review["quote"] == clause
+        fragment = parse_qs(urlsplit(review["sourceUrl"]).fragment)
+        path = f"/api/risks/items/{contract['id']}/evidence/{fragment['riskEvidence'][0]}"
+        version = fragment["version"][0]
+        evidence = client.get(path, headers=admin, params={"version": version})
+        assert evidence.json()["quote"] == clause and evidence.json()["location"]
+        body = {"version": version, "assigneeId": "0" * 32, "expectedAssigneeId": None}
+        assert client.post(path + "/assign", headers=admin, json=body).status_code == 404
+
+
 def test_dashboard_and_version_bound_evidence(tmp_path):
     app = risk_app(tmp_path)
     due = date.today() + timedelta(days=3)
@@ -369,7 +388,12 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
         assign, resolve = f"{path}/assign", f"{path}/resolve"
         version = expiry["version"]
         assignment = {"version": version, "assigneeId": editor_id, "expectedAssigneeId": None}
-        renewal = {"version": version, "status": "renewed", "expectedAssigneeId": editor_id}
+        renewal = {
+            "version": version,
+            "status": "renewed",
+            "expectedAssigneeId": editor_id,
+            "expectedAssignedAt": "2026-01-01T00:00:00Z",
+        }
         assert expiry["canAssign"] and not expiry["canResolve"] and not expiry["remindMe"]
         assert client.post(assign, json=assignment, headers=reader).status_code == 403
         assert client.post(resolve, json=renewal, headers=editor).status_code == 409
@@ -382,6 +406,7 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
 
         monkeypatch.setattr(risks, "date", Tomorrow)
         assigned = expiry_for(editor)
+        renewal["expectedAssignedAt"] = assigned["assignedAt"]
         assert assigned["urgency"] == "due_soon" and assigned["assigneeName"] == "editor"
         assert assigned["remindMe"] and assigned["canResolve"] and reminder_count(editor) == 1
         assert not expiry_for(admin)["remindMe"] and reminder_count(admin) == 0
@@ -390,12 +415,21 @@ def test_expiry_assignment_reminder_and_resolution_are_scoped_to_user_and_versio
         assert client.post(resolve, json=renewal, headers=colleague).status_code == 403
         forged_owner = {**renewal, "expectedAssigneeId": colleague_id}
         assert client.post(resolve, json=forged_owner, headers=colleague).status_code == 409
-        transfer = {**assignment, "assigneeId": colleague_id, "expectedAssigneeId": editor_id}
+        transfer = {
+            **assignment,
+            "assigneeId": colleague_id,
+            "expectedAssigneeId": editor_id,
+            "expectedAssignedAt": assigned["assignedAt"],
+        }
         assert client.post(assign, json=transfer, headers=colleague).status_code == 403
         assert client.post(assign, json=transfer, headers=editor).status_code == 204
         assert reminder_count(editor) == 0 and reminder_count(colleague) == 1
         assert client.post(resolve, json=renewal, headers=editor).status_code == 409
-        renewed = {**renewal, "expectedAssigneeId": colleague_id}
+        renewed = {
+            **renewal,
+            "expectedAssigneeId": colleague_id,
+            "expectedAssignedAt": expiry_for(colleague)["assignedAt"],
+        }
         assert client.post(resolve, json=renewed, headers=admin).status_code == 204
         assert reminder_count(colleague) == 0
         (pending,) = client.get("/api/risks", headers=reader).json()["items"]

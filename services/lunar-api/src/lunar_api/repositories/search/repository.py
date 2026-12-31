@@ -19,6 +19,25 @@ CREATE TABLE IF NOT EXISTS chat_turns(id TEXT PRIMARY KEY,conversation_id TEXT N
 """
 
 
+def _decode_conversation(data: str) -> dict:
+    chat = json.loads(data)
+    chat.setdefault("revision", 0)
+    return chat
+
+
+def _save_conversation(db: DBConnection, chat: dict, *, update_timestamp: bool = True) -> None:
+    # The revision includes changes that leave the sidebar's sort order alone.
+    chat["revision"] += 1
+    if update_timestamp:
+        chat["updatedAt"] = now()
+        db.execute(
+            "UPDATE conversations SET updated_at=?,data=? WHERE id=?",
+            (chat["updatedAt"], encode(chat), chat["id"]),
+        )
+    else:
+        db.execute("UPDATE conversations SET data=? WHERE id=?", (encode(chat), chat["id"]))
+
+
 def _index_fallback_metadata(result):
     retrieval = result.get("retrieval")
     if not isinstance(retrieval, dict):
@@ -157,7 +176,7 @@ class Repository:
     def _conversation(self,db,identifier):
         row=db.execute('SELECT data FROM conversations WHERE id=?',(identifier,)).fetchone()
         if not row:raise ServiceError(404,'会话不存在。')
-        return json.loads(row[0])
+        return _decode_conversation(row[0])
 
     def _turn_context(self, db, chat_id, request_id):
         row = db.execute(
@@ -174,7 +193,7 @@ class Repository:
         if row is None:
             raise ServiceError(404, "会话不存在。")
         chat, conversation_id, status, execution = row
-        return json.loads(chat), conversation_id, status, execution
+        return _decode_conversation(chat), conversation_id, status, execution
 
     def _replay_turn(
         self, db, chat_id, message, request_id, *,
@@ -217,7 +236,10 @@ class Repository:
 
     def create_conversation(self, *, library_item_id=None):
         from uuid import uuid4
-        chat={'id':str(uuid4()),'title':'新的对话','createdAt':now(),'updatedAt':now(),'messages':[]}
+        chat = {
+            "id": str(uuid4()), "title": "新的对话", "createdAt": now(), "updatedAt": now(),
+            "messages": [], "revision": 0,
+        }
         if library_item_id is not None:
             chat["libraryItemId"] = library_item_id
         with self._conversation_transaction(chat["id"]) as db:
@@ -227,9 +249,8 @@ class Repository:
     def rename_conversation(self, identifier, title):
         with self._conversation_transaction(identifier) as db:
             chat = self._conversation(db, identifier)
-            chat.update(title=title, titleEdited=True, updatedAt=now())
-            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',
-                       (chat['updatedAt'], encode(chat), identifier))
+            chat.update(title=title, titleEdited=True)
+            _save_conversation(db, chat)
             return _restore_library_scope(chat)
 
     def set_library_scope(self, identifier, item_id):
@@ -237,7 +258,7 @@ class Repository:
             chat = self._conversation(db, identifier)
             if "libraryItemId" not in chat or chat["libraryItemId"] != item_id:
                 chat["libraryItemId"] = item_id
-                db.execute('UPDATE conversations SET data=? WHERE id=?', (encode(chat), identifier))
+                _save_conversation(db, chat, update_timestamp=False)
             return chat
 
     def delete_conversation(self, identifier, *, connection=None):
@@ -258,12 +279,17 @@ class Repository:
             if chat_id:
                 chat = self._conversation(db, chat_id)
             else:
-                chat = {'id': str(uuid4()), 'title': '新的对话', 'createdAt': now(), 'updatedAt': now(), 'messages': []}
+                chat = {
+                    "id": str(uuid4()), "title": "新的对话", "createdAt": now(), "updatedAt": now(),
+                    "messages": [], "revision": 0,
+                }
                 db.execute('INSERT INTO conversations VALUES (?,?,?,?)', (chat['id'], chat['createdAt'], chat['updatedAt'], encode(chat)))
             if any(m.get('citationDocumentId') == document_id for m in chat['messages']):
                 return _restore_library_scope(chat)
             if any(m.get('status') == 'pending' and m.get('requestId') for m in chat['messages']):
                 raise ServiceError(409, '请等待当前回复完成后再上传 HTML。')
+            if _restore_library_scope(chat).get("libraryItemId"):
+                chat["libraryItemId"] = None
             common = {'citationDocumentId': document_id, 'citationFilename': filename, 'status': 'complete', 'createdAt': now()}
             chat['messages'].extend([
                 {**common, 'id': 'citation-upload:' + document_id, 'role': 'user', 'kind': 'citation_upload',
@@ -273,8 +299,7 @@ class Repository:
             ])
             if chat['title'] == '新的对话' and not chat.get('titleEdited'):
                 chat['title'] = filename[:48]
-            chat['updatedAt'] = now()
-            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat['id']))
+            _save_conversation(db, chat)
             return _restore_library_scope(chat)
 
     def cached_turn(self,chat_id,message,request_id,*,attachment_id=None,clarification_request_id=None,library_item_id=None):
@@ -297,8 +322,7 @@ class Repository:
             if answer is None:
                 return
             answer.update(status='failed', content='连接已断开，本轮回复尚未开始，请重新发送消息。')
-            chat['updatedAt'] = now()
-            db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?', (chat['updatedAt'], encode(chat), chat_id))
+            _save_conversation(db, chat)
             db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
         search_event('request.finished', request_id, chat_id, status='cancelled', errorCode='request-cancelled')
 
@@ -326,6 +350,8 @@ class Repository:
             user={'id':'user:'+request_id,'role':'user','content':message,'status':'complete','createdAt':now()}
             if attachment_id:
                 user['attachmentId']=attachment_id
+                if _restore_library_scope(chat).get("libraryItemId"):
+                    chat["libraryItemId"] = None
             if clarification_request_id:
                 user['clarificationRequestId']=clarification_request_id
             if library_item_id:
@@ -334,7 +360,7 @@ class Repository:
             chat['messages'].extend([user,
                                      {'id':'assistant:'+request_id,'role':'assistant','content':'','status':'pending','createdAt':now(),'requestId':request_id}])
             if chat['title']=='新的对话' and not chat.get('titleEdited'):chat['title']=message[:32]
-            chat['updatedAt']=now();db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',(chat['updatedAt'],encode(chat),chat_id))
+            _save_conversation(db, chat)
         search_event('request.started', request_id, chat_id, status='running', documentId=attachment_id)
         return chat,None
 
@@ -366,7 +392,7 @@ class Repository:
                     answer[key]=result[key]
             if not failed and memory is not None:
                 chat['memory']=memory
-            chat['updatedAt']=now();db.execute('UPDATE conversations SET updated_at=?,data=? WHERE id=?',(chat['updatedAt'],encode(chat),chat_id))
+            _save_conversation(db, chat)
             db.execute('UPDATE chat_turns SET status=? WHERE id=?',(status,result['id']))
             self._save_execution(db,result,'public')
         log_result(result, conversation_id=chat_id, status=log_status)
@@ -417,11 +443,7 @@ class Repository:
                 # completed replies or source data.
                 if message is not None:
                     message.update(status='failed', content='服务重启中断了这条回复，请重新发送消息。')
-                    chat['updatedAt'] = now()
-                    db.execute(
-                        'UPDATE conversations SET updated_at=?,data=? WHERE id=?',
-                        (chat['updatedAt'], encode(chat), cid),
-                    )
+                    _save_conversation(db, chat)
                 db.execute("UPDATE chat_turns SET status='failed' WHERE id=?", (request_id,))
                 interrupted.append((request_id, cid))
         for request_id, cid in interrupted:

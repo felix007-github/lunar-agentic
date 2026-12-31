@@ -17,6 +17,7 @@ export type SseResponse = {
 export async function requestSse(
   input: RequestInfo | URL,
   init: RequestInit = {},
+  { maxEventCharacters = MAX_EVENT_CHARACTERS } = {},
 ): Promise<SseResponse> {
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
@@ -27,7 +28,7 @@ export async function requestSse(
   return {
     response,
     events: response.ok && contentType === "text/event-stream"
-      ? readServerSentEvents(response, signal ?? undefined)
+      ? readServerSentEvents(response, signal ?? undefined, maxEventCharacters)
       : undefined,
   };
 }
@@ -36,6 +37,7 @@ export async function requestSse(
 export async function* readServerSentEvents(
   response: Response,
   signal?: AbortSignal,
+  maxEventCharacters = MAX_EVENT_CHARACTERS,
 ): AsyncGenerator<ServerSentEvent> {
   if (!response.body) throw new Error("服务没有返回可读取的 SSE 事件流。");
   const reader = response.body.getReader();
@@ -76,14 +78,14 @@ export async function* readServerSentEvents(
           if (field === "event") event = fieldValue || "message";
           if (field === "data") {
             dataLength += fieldValue.length + 1;
-            if (dataLength > MAX_EVENT_CHARACTERS) throw new Error("SSE 事件数据过大。");
+            if (dataLength > maxEventCharacters) throw new Error("SSE 事件数据过大。");
             data.push(fieldValue);
           }
         }
       }
       buffer = buffer.slice(consumed);
       scanFrom = index - consumed;
-      if (buffer.length + dataLength > MAX_EVENT_CHARACTERS) {
+      if (buffer.length + dataLength > maxEventCharacters) {
         throw new Error("SSE 事件数据过大。");
       }
       if (done) break;

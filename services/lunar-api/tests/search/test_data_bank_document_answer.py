@@ -58,6 +58,7 @@ async def test_bank_answer_uses_fresh_original_with_occurrence_and_heading():
     assert result["documentContext"] == {"revision": "current-version", "blockIds": ["b000004"]}
     assert result["sources"] == [{
         "id": "b000004", "itemId": ITEM_ID, "title": "软件实施交付纠纷案例文书",
+        "htmlVersion": "current-version",
         "text": QUOTE, "section": "争议焦点", "documentType": "case",
         "location": {"occurrence": 1, "matchCount": 2, "before": "争议焦点", "after": "另涉延期责任。"},
     }]
@@ -103,7 +104,7 @@ async def test_bank_answer_handles_unreadable_file_and_honors_current_read_permi
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("state", ["readable", "scan", "changed"])
+@pytest.mark.parametrize("state", ["readable", "scan", "changed", "implicit"])
 async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
     title = "交付纠纷.pdf"
     document = {
@@ -119,6 +120,12 @@ async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
             "sources": [{"itemId": ITEM_ID, "title": title, "page": 1}],
         },
     ]
+    question = QUESTION
+    if state == "implicit":
+        history[0].update(id="user:prior", content="这份文书约定的保修期是什么？")
+        history[1].update(kind="library_document", content="不要复用这条旧回答。")
+        history[1]["sources"][0]["section"] = "保修期"
+        question = "这份文书的保修期有效期多久？"
     operations = []
 
     class Repository:
@@ -138,9 +145,16 @@ async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
             if not operations:
                 operations.append("plan")
                 return '{"mode":"document"}'
-            operations.append("answer")
             payload = json.loads(messages[-1]["content"])
-            assert payload["question"] == QUESTION
+            if "scopedFollowup" in payload:
+                operations.append("rewrite")
+                assert payload["scopedFollowup"] == {
+                    "question": "那有效期多久？",
+                    "recentTurns": [{"question": history[0]["content"], "sections": ["保修期"]}],
+                }
+                return json.dumps({"question": question})
+            operations.append("answer")
+            assert payload["question"] == question
             (hit,) = payload["evidence"]
             assert hit["text"] == QUOTE
             return json.dumps({
@@ -153,8 +167,8 @@ async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
         operations.append("detail")
         return {"item": {"id": item_id, "title": title, "fileType": "application/pdf"}, "content": None}
 
-    def snapshot(question, *, item_id):
-        assert item_id == ITEM_ID and question == QUESTION
+    def snapshot(query, *, item_id):
+        assert item_id == ITEM_ID and query == question
         operations.append("retrieve")
         documents = [] if state == "scan" else [document]
         return {"scope": "selected-pdf", "selection": "scope", "documents": documents}
@@ -172,14 +186,15 @@ async def test_pdf_lookup_followup_uses_only_the_selected_current_pdf(state):
         assert error.value.status == 409
         return
 
-    result = (await agent.execute("chat", QUESTION, "current-request"))["result"]
+    message = "那有效期多久？" if state == "implicit" else QUESTION
+    result = (await agent.execute("chat", message, "current-request"))["result"]
     assert result["materialContext"] == {"id": ITEM_ID, "kind": "library", "title": title}
     assert result["kind"] == "library_document"
     if state == "scan":
         assert operations == ["plan", "detail", "retrieve"]
         assert result["sources"] == [] and "没有可读取的正文" in result["text"]
         return
-    assert operations == ["plan", "detail", "retrieve", "answer"]
+    assert operations == ["plan", "detail", *(["rewrite"] if state == "implicit" else []), "retrieve", "answer"]
     assert result["documentContext"] == {"revision": "current", "blockIds": ["p000003-1"]}
     (source,) = result["sources"]
     assert (source["itemId"], source["page"], source["pdfVersion"]) == (ITEM_ID, 3, "pdf-current")

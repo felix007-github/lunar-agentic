@@ -67,13 +67,44 @@ class ChatTurnStorageTests(unittest.TestCase):
                 "UPDATE conversations SET data=? WHERE id=?", (json.dumps(conversation), cid)
             )
 
-        attached = self.repository.attach_citation(cid, "upload", "test.html")
-        self.assertEqual(attached["libraryItemId"], item_id)
         self.assertEqual(self.repository.conversation(cid)["libraryItemId"], item_id)
-        self.assertEqual(self.repository.for_request(result["id"])["libraryItemId"], item_id)
+        attached = self.repository.attach_citation(cid, "upload", "test.html")
+        self.assertIsNone(attached["libraryItemId"])
+        self.assertIsNone(self.repository.conversation(cid)["libraryItemId"])
+        self.assertIsNone(self.repository.for_request(result["id"])["libraryItemId"])
 
         self.repository.begin_turn(cid, "普通问题", str(uuid4()))
-        self.assertNotIn("libraryItemId", self.repository.conversation(cid))
+        self.assertIsNone(self.repository.conversation(cid)["libraryItemId"])
+
+    def test_conversation_revision_tracks_history_and_metadata_in_legacy_records(self):
+        cid, result = self.prepare()
+        self.assertEqual(self.repository.conversation(cid)["revision"], 1)
+        chat = self.repository.finish_turn(cid, result)
+        self.assertEqual(chat["revision"], 2)
+        self.assertEqual(self.repository.finish_turn(cid, result)["revision"], 2)
+
+        chat.pop("revision")
+        with self.repository.transaction() as db:
+            db.execute("UPDATE conversations SET data=? WHERE id=?", (json.dumps(chat), cid))
+        self.assertEqual(self.repository.for_request(result["id"])["revision"], 0)
+
+        attached = self.repository.attach_citation(cid, "upload", "test.html")
+        self.assertEqual(attached["revision"], 1)
+        self.assertEqual(self.repository.attach_citation(cid, "upload", "test.html"), attached)
+        renamed = self.repository.rename_conversation(cid, "更新后的会话")
+        self.assertEqual(renamed["revision"], 2)
+        scoped = self.repository.set_library_scope(cid, None)
+        self.assertEqual(scoped["revision"], 3)
+        self.assertEqual(scoped["updatedAt"], renamed["updatedAt"])
+        self.assertEqual(self.repository.set_library_scope(cid, None), scoped)
+
+        cancelled = str(uuid4())
+        self.repository.begin_turn(cid, "取消的问题", cancelled)
+        self.repository.fail_cancelled_turn(cid, cancelled)
+        self.assertEqual(self.repository.conversation(cid)["revision"], 5)
+        self.repository.begin_turn(cid, "重启中断的问题", str(uuid4()))
+        self.repository.interrupt_chat_turns()
+        self.assertEqual(self.repository.conversation(cid)["revision"], 7)
 
     def test_execution_logs_correlate_request_and_exclude_private_content(self):
         private = "private-gateway-response-placeholder"

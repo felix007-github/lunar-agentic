@@ -150,6 +150,10 @@ class SearchModel:
         if "scopedFollowup" in data:
             followup = data["scopedFollowup"]
             turns = followup["recentTurns"]
+            if followup["question"] == "那有效期多久？":
+                assert [turn["question"] for turn in turns] == ["When does the warranty period begin?"]
+                assert "signed acceptance form" not in messages[-1]["content"]
+                return json.dumps({"question": "How long does the warranty period last?"})
             if (
                 followup["question"] != "那异议期限呢？"
                 or len(turns) != 1
@@ -163,7 +167,7 @@ class SearchModel:
             message = data["message"]
             if "栖原软件工作室" in message:
                 result = {"mode": "library_lookup", "term": "栖原软件工作室"}
-            elif message == "具体是啥纠纷啊" and data.get("materials"):
+            elif message in ("具体是啥纠纷啊", "那有效期多久？") and data.get("materials"):
                 result = {"mode": "document"}
             elif message == "When does the warranty period begin?":
                 result = {"mode": "library_qa"}
@@ -180,6 +184,8 @@ class SearchModel:
                 quote = revised_excerpt
                 if any(original_excerpt in hit["text"] for hit in data["evidence"]):
                     raise AssertionError("The scoped follow-up must exclude earlier document evidence")
+            elif question == "How long does the warranty period last?":
+                quote = "The warranty period lasts 24 months."
             elif question in (
                 "When does the warranty period begin in the selected PDF?",
                 "When does the warranty period begin?",

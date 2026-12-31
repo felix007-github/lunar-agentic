@@ -13,6 +13,7 @@ const frontendRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const contractSource = {
   itemId: '4a401657b7b7',
   title: '软件开发技术服务协议',
+  htmlVersion: 'contract-v1',
   section: '第五条 付款节点',
 };
 const paymentAmount = '二十四万元';
@@ -31,6 +32,7 @@ const paymentTable = stage => `<table><tbody><tr><td>${stage}</td><td>${paymentA
 const contractHtml = `<h2>${contractSource.section}</h2>${contractPadding}${paymentTable('项目启动款')}` +
   `${contractPadding}${paymentTable('项目验收款')}${contractPadding}`;
 let canEditContract = false;
+let contractVersion = 'contract-v1';
 const materialChatId = 'navigation-materials';
 const materialRequestId = `${materialChatId}-0`;
 const materialTerm = '栖原软件工作室';
@@ -124,10 +126,10 @@ const api = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === contractItemPath) {
       return json(response, {
         item: { id: contractSource.itemId, title: contractSource.title,
-          filename: 'contract.html', fileType: 'text/html', htmlVersion: 'contract-v1', documentType: 'contract',
+          filename: 'contract.html', fileType: 'text/html', htmlVersion: contractVersion, documentType: 'contract',
           intakeSource: 'manual_upload', canEdit: canEditContract,
           canOpenPrivateWorkspace: false },
-        content: contractHtml,
+        content: contractVersion === 'contract-v1' ? contractHtml : paymentTable('尾款'),
       });
     }
     if (request.method === 'POST' && url.pathname === contractItemPath + '/edit-lease') {
@@ -353,6 +355,13 @@ try {
     } else {
       assert.equal(await contractTab.$('::-p-text(编辑原文)'), null, 'viewers cannot request an edit lease');
     }
+    contractVersion = 'contract-v2';
+    await contractTab.reload({ waitUntil: 'domcontentloaded' });
+    await contractTab.waitForSelector('::-p-text(无法准确定位)');
+    await contractTab.waitForSelector('.document-page__editor .ProseMirror');
+    assert.equal(await contractTab.$('.rich-editor__selection-link-target'), null,
+      'an amount that moved to another row must not carry over a historical highlight');
+    contractVersion = 'contract-v1';
     await contractTab.close();
   }
   assert.equal(page.url(), chatUrl, 'opening the contract retains the conversation in the original tab');

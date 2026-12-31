@@ -135,11 +135,18 @@ class ChatAgent:
                 await emit(kind,value)
 
         async def query_library(item_id, *, require_explicit_contract=False, search_terms=()):
+            nonlocal calls
             if self.library_snapshot is None or self.library_validate is None:
                 raise ServiceError(503,'资料库全文问答尚未配置。')
             snapshot = self.library_snapshot
+            query = question
             if item_id is not None:
                 snapshot = partial(snapshot, item_id=item_id)
+                turns = recent_scope_turns(saved_chat['messages'], item_id)
+                if turns:
+                    await notify('stage', {'text':'正在理解所选资料的追问…'})
+                    calls += 1
+                    query = await resolve_scope_question(question, turns, self.provider.complete)
             elif require_explicit_contract:
                 snapshot = partial(snapshot, require_explicit_contract=True)
 
@@ -153,7 +160,7 @@ class ChatAgent:
                 library_retrieval = metadata
 
             return await answer_library_question(
-                snapshot,self.library_validate,question,complete_library,
+                snapshot,self.library_validate,query,complete_library,
                 remote=getattr(self.provider,'capability',None),
                 search_terms=search_terms,
                 on_retrieval=capture_retrieval,
@@ -187,17 +194,8 @@ class ChatAgent:
             if not self.provider.public().get('configured'):
                 raise ServiceError(503, '助手尚未配置模型。')
             await notify('start', {'conversationId':chat_id,'requestId':request_id})
-            if library_item_id is None and not choice:
-                remote=getattr(self.provider, 'capability', None)
-                messages=(await remote('search.plan_messages', {'message':message,'history':history,'context':planner_context})
-                          if remote is not None else plan_messages(message,history,planner_context))
             if library_item_id is not None:
                 plan={'mode':'library_qa'}
-                turns=recent_scope_turns(saved_chat['messages'], library_item_id)
-                if turns:
-                    await notify('stage',{'text':'正在理解所选资料的追问…'})
-                    calls+=1
-                    question=await resolve_scope_question(question,turns,self.provider.complete)
             elif choice:
                 plan={'mode':'document'}
                 legacy_choice=legacy_attachment_clarification(choice['clarification']) is not None
@@ -208,11 +206,19 @@ class ChatAgent:
                     'input':{'index':choice['index'],'questionMessageId':choice['clarification']['questionMessageId']},
                     'output':choice['material'],
                 })
+            elif attachment_id and not memory.get('memoryCandidates'):
+                plan={'mode':'document'}
             else:
+                remote=getattr(self.provider, 'capability', None)
+                messages=(await remote('search.plan_messages', {'message':message,'history':history,'context':planner_context})
+                          if remote is not None else plan_messages(message,history,planner_context))
                 await notify('stage',{'text':'正在理解问题与会话上下文…'})
                 started=monotonic();calls+=1
                 understand_attempt={'id':'understand','kind':'understand_question','name':'理解问题与对话上下文','status':'error','durationMs':None,'input':{'messages':messages},'output':None}
-                raw=await call_model(messages)
+                # An explicit preview owns the question. A memory-only planner response
+                # must never reach the answer stream or switch to another document.
+                raw=(await asyncio.wait_for(self.provider.complete(messages),90)
+                     if attachment_id else await call_model(messages))
                 trace.append({'id':'understand','kind':'understand_question','name':'理解问题与对话上下文','status':'success','durationMs':round((monotonic()-started)*1000,2),'input':{'messages':messages},'output':{'raw':raw}})
                 parsed=parse_object(raw)
                 memory_candidates=memory.pop('memoryCandidates',[])
@@ -231,8 +237,8 @@ class ChatAgent:
                     plan_options['material_ids']=[item['id'] for item in planner_context['materials']]
                 if focused:
                     plan_options['has_previous_material']=True
-                remote=getattr(self.provider, "capability", None)
-                plan=(await remote("search.validate_plan", {"value":parsed,"options":plan_options,
+                plan=({'mode':'document'} if attachment_id else
+                    await remote("search.validate_plan", {"value":parsed,"options":plan_options,
                     "aliases":self.company_aliases.as_dict()}) if remote is not None
                     else validate_plan(parsed,**plan_options,company_aliases=self.company_aliases))
                 trace[0]['output']['plan']=plan
@@ -253,6 +259,7 @@ class ChatAgent:
                 result=await answer_contract_question(
                     self.contract_lookup,self.contract_company,plan['counterparty'],question,complete_contract,
                     company_aliases=self.company_aliases, remote=getattr(self.provider, "capability", None),
+                    validate=self.library_validate,
                 )
                 calls+=result.pop('_modelCalls',0)
                 trace.append({
@@ -287,7 +294,8 @@ class ChatAgent:
             elif plan['mode']=='library_lookup':
                 await notify('stage',{'text':'正在 Data Bank 中查找相关资料…'})
                 started=monotonic()
-                result=await answer_material_lookup(self.material_lookup,plan['term'], remote=getattr(self.provider, 'capability', None))
+                result=await answer_material_lookup(self.material_lookup,plan['term'],
+                    remote=getattr(self.provider, 'capability', None),validate=self.library_validate)
                 trace.append({
                     'id':'library-lookup','kind':'library_lookup','name':'检索 Data Bank 相关资料',
                     'status':'success','durationMs':round((monotonic()-started)*1000,2),
@@ -331,7 +339,7 @@ class ChatAgent:
                         else:
                             result=await answer_material_document(
                                 self.material_reader,material['id'],question,history,memory,complete,remote=remote,
-                                query_library=query_library,
+                                query_library=query_library,validate=self.library_validate,
                             )
                             calls+=result.pop('_modelCalls',0)
                             step={'id':'library-document','kind':'read_material','name':'读取 Data Bank 原文',

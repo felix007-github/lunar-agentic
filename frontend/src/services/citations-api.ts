@@ -42,7 +42,7 @@ export const citationsApi = {
     const form = new FormData();
     form.append("file", file);
     form.append("conversationId", conversationId);
-    return request<CitationDocumentSummary>(root + "?include_preview=false", signal, {
+    return request<CitationDocumentSummary & { id: string }>(root + "?include_preview=false", signal, {
       method: "POST",
       body: form,
     });

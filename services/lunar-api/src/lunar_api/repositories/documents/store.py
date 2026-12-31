@@ -261,12 +261,14 @@ def _current_schema(statement: str) -> str:
     )
 
 
+_ADD_HTML_FILENAME = "ALTER TABLE html_documents ADD COLUMN IF NOT EXISTS html_filename TEXT;"
+
 _PUBLISH_RETAINED_HTML = """
 INSERT INTO html_documents (
-    id, html_file_id, html_version, created_at, update_at, last_modified_at,
+    id, html_file_id, html_filename, html_version, created_at, update_at, last_modified_at,
     last_modified_by, uploader_id, uploader_name, document_type, intake_source, display_name
 )
-SELECT replace(gen_random_uuid()::text, '-', ''), f.id,
+SELECT replace(gen_random_uuid()::text, '-', ''), f.id, f.filename,
     replace(gen_random_uuid()::text, '-', ''), f.created_at, f.created_at, f.last_modified_at,
     f.last_modified_by, l.uploader_id, l.uploader_name, l.document_type, l.intake_source,
     COALESCE(l.display_name, f.filename)
@@ -299,6 +301,7 @@ register(
     ALTER INDEX IF EXISTS chat_messages_case_sequence RENAME TO chat_messages_document_sequence;
     """
     + _DELETED_DOCUMENTS_SCHEMA
+    + _ADD_HTML_FILENAME
     + _PUBLISH_RETAINED_HTML
     + """;
     INSERT INTO html_document_file_aliases(original_file_id, document_id)
@@ -314,6 +317,20 @@ register("documents", 15, RISK_EXPIRIES_SCHEMA)
 register("documents", 16, RISK_SCANS_SCHEMA)
 register("documents", 17, RISK_EVENTS_SCHEMA)
 register("documents", 18, RISK_UNASSIGNMENT_SCHEMA)
+
+# Old edits may have released the original bytes. Use the oldest file still
+# linked to each document once, then keep the name independent of blob reuse.
+_HTML_FILENAME_SCHEMA = (
+    _ADD_HTML_FILENAME
+    + """
+UPDATE html_documents d
+SET html_filename = f.filename, display_name = COALESCE(NULLIF(d.display_name, ''), l.display_name)
+FROM files f LEFT JOIN library_files l ON l.file_id = f.id
+WHERE d.html_filename IS NULL AND f.id = COALESCE(d.original_html_file_id, d.html_file_id);
+ALTER TABLE html_documents ALTER COLUMN html_filename SET NOT NULL;
+"""
+)
+register("documents", 19, _HTML_FILENAME_SCHEMA)
 
 
 _REQUIRED_TABLES = (
@@ -336,7 +353,8 @@ def _documents_schema_needs_repair(conn: DBConnection) -> bool:
     return not (
         set(required) <= table_columns(conn, "library_files")
         and {*last_modified, "file_type"} <= table_columns(conn, "files")
-        and {*required, *last_modified, "html_version"} <= table_columns(conn, "html_documents")
+        and {*required, *last_modified, "html_version", "html_filename"}
+        <= table_columns(conn, "html_documents")
     )
 
 
@@ -369,11 +387,7 @@ _HTML_DOCUMENT_COLUMNS = """
     rc.document_type,
     rc.intake_source,
     rc.display_name,
-    html.filename AS html_filename
-"""
-_HTML_DOCUMENT_FROM = """
-FROM html_documents rc
-JOIN files html ON html.id = rc.html_file_id
+    rc.html_filename
 """
 
 
@@ -474,6 +488,7 @@ class Store:
                 conn.executescript(_current_schema(_EDIT_LEASE_SCHEMA))
                 conn.executescript(_current_schema(_LAST_MODIFIED_SCHEMA))
                 conn.executescript(_DELETED_DOCUMENTS_SCHEMA)
+                conn.executescript(_HTML_FILENAME_SCHEMA)
                 _rename_file_type_column(conn)
             _restrict_library_file_fk(conn)
 
@@ -502,7 +517,9 @@ class Store:
             if retain:
                 self._retain_file(conn, row["id"], library_metadata=library_metadata)
                 if file_type == HTML_CONTENT_TYPE:
-                    self._publish_html_document(conn, row, library_metadata, modifier_username)
+                    self._publish_html_document(
+                        conn, row, filename, library_metadata, modifier_username
+                    )
                 row = self._get_file(conn, row["id"])
             return row, deduplicated
 
@@ -719,22 +736,28 @@ class Store:
                 conn, filename, HTML_CONTENT_TYPE, data, modifier_username=modifier_username
             )
             self._retain_file(conn, file["id"], library_metadata=library_metadata)
-            return self._publish_html_document(conn, file, library_metadata, modifier_username)
+            return self._publish_html_document(
+                conn, file, filename, library_metadata, modifier_username
+            )
 
     def _publish_html_document(
         self,
         conn: DBConnection,
         file: dict,
+        filename: str,
         library_metadata: dict | None,
         modifier_username: str | None,
     ) -> dict:
         matches = conn.execute(
-            "SELECT id, intake_source FROM html_documents WHERE html_file_id=? "
+            "SELECT id, html_filename, intake_source FROM html_documents WHERE html_file_id=? "
             "ORDER BY created_at,id",
             (file["id"],),
         ).fetchall()
-        # Repeated uploads reuse one result. Shared content among several existing
-        # documents is not enough to select one of them as the upload target.
+        # After two edits converge, the original name can still identify a repeat
+        # upload. Don't select an arbitrary document just because it shares bytes.
+        if len(matches) > 1:
+            named = [row for row in matches if row["html_filename"] == filename]
+            matches = named or matches
         if len(matches) == 1:
             return self._get_html_document(conn, matches[0]["id"])
         same_channel = [
@@ -745,7 +768,11 @@ class Store:
         if len(same_channel) == 1:
             return self._get_html_document(conn, same_channel[0]["id"])
         return self._insert_html_document(
-            conn, file, library_metadata=library_metadata, modifier_username=modifier_username
+            conn,
+            file,
+            filename=filename,
+            library_metadata=library_metadata,
+            modifier_username=modifier_username,
         )
 
     def create_html_document(
@@ -769,6 +796,7 @@ class Store:
         conn: DBConnection,
         file: dict,
         *,
+        filename: str | None = None,
         library_metadata: dict | None,
         modifier_username: str | None,
         inherit_file_details: bool = False,
@@ -777,6 +805,7 @@ class Store:
         row = {
             "id": uuid.uuid4().hex,
             "html_file_id": file["id"],
+            "html_filename": filename if filename is not None else file["filename"],
             "html_version": uuid.uuid4().hex,
             "created_at": file["created_at"] if inherit_file_details else now,
             "update_at": file["created_at"] if inherit_file_details else now,
@@ -790,12 +819,17 @@ class Store:
             "display_name": (library_metadata or {}).get("display_name"),
         }
         conn.execute(
-            "INSERT INTO html_documents "
-            "(id, html_file_id, html_version, created_at, update_at, last_modified_at, "
-            "last_modified_by, uploader_id, uploader_name, document_type, intake_source, "
-            "display_name) VALUES (:id, :html_file_id, :html_version, :created_at, :update_at, "
-            ":last_modified_at, :last_modified_by, :uploader_id, :uploader_name, :document_type, "
-            ":intake_source, :display_name)",
+            """
+            INSERT INTO html_documents (
+                id, html_file_id, html_filename, html_version, created_at, update_at,
+                last_modified_at, last_modified_by, uploader_id, uploader_name, document_type,
+                intake_source, display_name
+            ) VALUES (
+                :id, :html_file_id, :html_filename, :html_version, :created_at, :update_at,
+                :last_modified_at, :last_modified_by, :uploader_id, :uploader_name, :document_type,
+                :intake_source, :display_name
+            )
+            """,
             row,
         )
         conn.execute("UPDATE files SET pending_upload_at=NULL WHERE id=?", (file["id"],))
@@ -888,7 +922,7 @@ class Store:
     @staticmethod
     def _get_html_document(conn: DBConnection, document_id: str) -> dict:
         row = conn.execute(
-            f"SELECT {_HTML_DOCUMENT_COLUMNS} {_HTML_DOCUMENT_FROM} WHERE rc.id = ?",
+            f"SELECT {_HTML_DOCUMENT_COLUMNS} FROM html_documents rc WHERE rc.id = ?",
             (document_id,),
         ).fetchone()
         if row is None:
@@ -901,7 +935,6 @@ class Store:
         return sql.SQL("""
             SELECT {columns},
                 html.size AS file_size,
-                retained.display_name AS file_display_name,
                 retained.file_id IS NOT NULL AS retained
             FROM {documents} rc
             JOIN {files} html ON html.id = rc.html_file_id
@@ -1262,7 +1295,7 @@ class Store:
             total = conn.execute("SELECT COUNT(*) FROM html_documents").fetchone()[0]
             rows = conn.execute(
                 f"""
-                SELECT {_HTML_DOCUMENT_COLUMNS} {_HTML_DOCUMENT_FROM}
+                SELECT {_HTML_DOCUMENT_COLUMNS} FROM html_documents rc
                 ORDER BY rc.created_at DESC
                 LIMIT ? OFFSET ?
                 """,

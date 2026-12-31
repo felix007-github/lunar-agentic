@@ -290,6 +290,7 @@ try {
   const originalSource = scopedHistory.messages.find(message => message.role === 'assistant').sources[0];
   assert.equal(scopedHistory.libraryItemId, item.id);
   assert.equal(originalSource.text, excerpt);
+  assert.equal(originalSource.htmlVersion, item.htmlVersion);
 
   await switchConversation(scopedConversation);
   await waitForScope();
@@ -329,6 +330,8 @@ try {
   assert.equal(latestSources[0].itemId, item.id);
   assert.equal(latestSources[0].text, revisedExcerpt);
   assert.notEqual(latestSources[0].revision, originalSource.revision);
+  assert.ok(latestSources[0].htmlVersion);
+  assert.notEqual(latestSources[0].htmlVersion, originalSource.htmlVersion);
 
   const [scopeCleared] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'PATCH'
@@ -366,7 +369,8 @@ try {
   const pdfForm = new FormData();
   pdfForm.set('document_type', 'report');
   try {
-    await printPage.setContent(`<h1>Equipment delivery checklist</h1><p style="break-before:page">${pdfQuote}</p>`);
+    await printPage.setContent(`<h1>Equipment delivery checklist</h1><p style="break-before:page">${pdfQuote}</p>
+      <p style="break-before:page">The warranty period lasts 24 months.</p>`);
     pdfForm.append('files', new Blob([await printPage.pdf()], { type: 'application/pdf' }), 'delivery-checklist.pdf');
   } finally {
     await printPage.close();
@@ -451,12 +455,132 @@ try {
     browser.off('targetcreated', observePdfLoading);
   }
 
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(scopedCitationSelector);
+  await page.waitForFunction(() => document.querySelector('#connection')?.textContent.includes('已连接'));
+  await page.type('#message', '那有效期多久？');
+  await page.click('#send');
+  await page.waitForFunction(() => [...document.querySelectorAll('.assistant.complete .message-content')]
+    .at(-1)?.textContent.includes('24 months'));
+  const pdfFollowup = chatRequests.at(-1);
+  assert.equal(pdfFollowup.libraryItemId, undefined);
+  assert.equal(pdfFollowup.conversationId, pdfRequest.conversationId);
+  const verified = await backend.fetch('/api/legal/chat/requests/' + encodeURIComponent(pdfFollowup.requestId));
+  const [duration] = (await verified.json()).messages.at(-1).sources;
+  assert.deepEqual([duration.itemId, duration.page, duration.pdfVersion], [pdf.id, 3, pdfItem.pdfVersion]);
+
   const cache = new URL('../../../.cache/search/', import.meta.url);
   mkdirSync(cache, { recursive: true });
   await page.screenshot({
     path: fileURLToPath(new URL('search-desktop.png', cache)), fullPage: true, waitForFonts: false,
   });
   assert.equal(await page.$('a[href^="/flows"]'), null);
+
+  const sharedChatResponse = await backend.fetch('/api/legal/conversations', { method: 'POST' });
+  assert.equal(sharedChatResponse.status, 200);
+  const sharedChat = await sharedChatResponse.json();
+  const sharedChatUrl = ui + '/assistant?' + new URLSearchParams({ conversation: sharedChat.id });
+  const otherTab = await browser.newPage();
+  otherTab.setDefaultTimeout(30000);
+  otherTab.setDefaultNavigationTimeout(120000);
+  otherTab.on('pageerror', error => errors.push(error.message));
+  // Drop incoming chat notifications in the first tab while it can still notify its peer.
+  const missedNotice = await page.evaluateOnNewDocument(channelName => {
+    const NativeBroadcastChannel = window.BroadcastChannel;
+    window.BroadcastChannel = class extends NativeBroadcastChannel {
+      constructor(name) {
+        super(name);
+        if (name === channelName) {
+          this.addEventListener('message', event => event.stopImmediatePropagation());
+        }
+      }
+    };
+  }, `lunar-assistant-history:${backend.user.id}`);
+  try {
+    async function openSharedChat(tab) {
+      await tab.bringToFront();
+      await tab.goto(sharedChatUrl, { waitUntil: 'domcontentloaded' });
+      await tab.waitForFunction(id => (
+        document.querySelector(`[data-conversation="${id}"]`)?.getAttribute('aria-current') === 'page'
+        && document.querySelector('#connection')?.textContent.includes('已连接')
+        && document.querySelector('#message')?.disabled === false
+      ), { polling: 100 }, sharedChat.id);
+      assert.equal(await tab.$('.message'), null, 'Both tabs start from the empty saved history');
+    }
+
+    async function sendInTab(tab, question) {
+      await tab.bringToFront();
+      await tab.type('#message', question);
+      const [response] = await Promise.all([
+        tab.waitForResponse(response => response.request().method() === 'POST'
+          && new URL(response.url()).pathname === '/api/legal/chat'),
+        tab.click('#send'),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.match(response.headers()['content-type'], /^text\/event-stream/);
+      const { conversationId, requestId } = JSON.parse(response.request().postData());
+      assert.equal(conversationId, sharedChat.id);
+      await tab.waitForSelector(`.assistant.complete[data-message-request="${requestId}"]`);
+      await tab.waitForFunction(() => document.querySelector('#message')?.disabled === false);
+      return requestId;
+    }
+
+    await openSharedChat(page);
+    await openSharedChat(otherTab);
+    const peerQuestion = '另一标签页保存的消息';
+    const currentQuestion = '当前标签页随后提交的问题';
+    const peerRequest = await sendInTab(otherTab, peerQuestion);
+    assert.equal(await page.$('.message'), null, 'The first tab missed the other tab’s notification');
+    const currentRequest = await sendInTab(page, currentQuestion);
+    assert.ok(completionReads.includes('/api/legal/chat/requests/' + encodeURIComponent(currentRequest)),
+      'A stale local snapshot must read the saved conversation');
+
+    assert.deepEqual(
+      await page.$$eval('.message.user .message-content', messages => messages.map(message => message.textContent.trim())),
+      [peerQuestion, currentQuestion],
+      'Finishing a turn in the first tab also displays the other tab’s saved question',
+    );
+    assert.deepEqual(
+      await page.$$eval('.assistant.complete', messages => messages.map(message => message.dataset.messageRequest)),
+      [peerRequest, currentRequest],
+      'The stale tab catches up to both saved replies without reloading the page',
+    );
+    await otherTab.waitForFunction(id => (
+      document.querySelector(`.assistant.complete[data-message-request="${id}"]`) !== null
+    ), { polling: 100 }, currentRequest);
+    assert.deepEqual(
+      await otherTab.$$eval('.assistant.complete', messages => messages.map(message => message.dataset.messageRequest)),
+      [peerRequest, currentRequest],
+      'The idle tab also catches up when another tab finishes the turn',
+    );
+  } finally {
+    await page.removeScriptToEvaluateOnNewDocument(missedNotice.identifier);
+    await otherTab.close();
+  }
+
+  await page.goto(scopedUrl, { waitUntil: 'domcontentloaded' });
+  await waitForScope();
+  await page.$eval('.citation-file-input', (input, quote) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['<p>' + quote + '</p>'], 'attachment-B.html', { type: 'text/html' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, excerpt);
+  await page.waitForSelector('.assistant-page--with-preview');
+  await page.waitForSelector(removeScope, { hidden: true });
+  await page.waitForFunction(() => !document.querySelector('#message')?.disabled);
+  assert.equal(new URL(page.url()).searchParams.get('libraryItemId'), null);
+  await page.type('#message', '具体是啥纠纷啊');
+  await page.click('#send');
+  await page.waitForFunction(quote => [...document.querySelectorAll('.assistant.complete .message-content')]
+    .at(-1)?.textContent.includes(quote), {}, excerpt);
+  const switched = chatRequests.at(-1);
+  assert.ok(switched.attachmentId);
+  assert.equal(switched.libraryItemId, undefined);
+  const switchedHistory = await (await backend.fetch('/api/legal/conversations/' + switched.conversationId)).json();
+  assert.equal(switchedHistory.libraryItemId, null);
+  assert.equal(switchedHistory.messages.at(-1).attachmentContext.id, switched.attachmentId);
+
   await page.setViewport({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 
@@ -472,7 +596,7 @@ try {
   assert.equal(await page.$eval('#send', element => element.disabled), true);
   assert.equal(await page.$('.message'), null);
   assert.deepEqual(errors, []);
-  console.log('PASS: streamed replies, saved citations, Data Bank scope, same-document follow-up, full-library PDF search and citation page navigation.');
+  console.log('PASS: streamed replies, cross-tab history, saved citations, Data Bank scope, same-document follow-up, full-library PDF search and citation page navigation.');
 } catch (error) {
   console.error('NAVIGATION', JSON.stringify(navigation));
   console.error('FRONTEND', frontendLogs);

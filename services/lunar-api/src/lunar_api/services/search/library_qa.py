@@ -13,6 +13,7 @@ from lunar_ai.services.search.source_location import locate_sources
 
 from lunar_api.common.blocking import run_blocking
 from lunar_api.common.errors import ServiceError
+from lunar_api.services.search.answer_evidence import supported_summary, verify_publication
 from lunar_api.services.library.preindex import retrieval_document
 
 _ORIGINAL_TEXT = re.compile(
@@ -194,6 +195,8 @@ def _sources(result, chunks, documents):
             or any(identifier not in seen_ids for identifier in point["citationIds"])
         ):
             raise _invalid()
+    if not supported_summary(summary, located):
+        raise _invalid()
     return located
 
 
@@ -290,7 +293,7 @@ async def answer_library_question(
             raise _invalid()
         model_calls += _model_call_count(result)
         try:
-            return result, _sources(result, chunks, documents)
+            return result, await run_blocking(_sources, result, chunks, documents)
         except _InvalidEvidence:
             if not can_fallback:
                 raise
@@ -330,7 +333,7 @@ async def answer_library_question(
         raise ServiceError(error.status, error.message) from error
     # A rename, type change, save or delete during either AI call invalidates
     # the turn rather than publishing a citation for a different current body.
-    await run_blocking(validate, documents)
+    await verify_publication(sources, documents, validate)
     if authorized.get("prefiltered"):
         result["summary"]["limitations"] += (
             " 本轮根据问题筛选了资料，结果仅覆盖入选资料。可指定资料 ID 或完整名称继续查找。"

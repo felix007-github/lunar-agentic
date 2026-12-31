@@ -10,6 +10,7 @@ export type ContractCitation = {
   location?: ContractSourceLocation;
   page?: number;
   pdfVersion?: string;
+  htmlVersion?: string;
   relatedQuotes: readonly string[];
 };
 
@@ -58,7 +59,7 @@ export async function resolveContractCitation(
     section: source.section,
     location: source.location,
     relatedQuotes,
-    ...(page === undefined ? {} : { page, pdfVersion }),
+    ...(page === undefined ? { htmlVersion: source.htmlVersion } : { page, pdfVersion }),
   };
 }
 

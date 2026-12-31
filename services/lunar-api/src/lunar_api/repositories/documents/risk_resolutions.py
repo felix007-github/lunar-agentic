@@ -132,10 +132,20 @@ def _expiry_for_write(db: DBConnection, key: ResolutionKey, file_type: RiskFileT
     db.begin_write()
     _require_current_contract(db, key[0], key[1], file_type)
     return db.execute(
-        f"SELECT assignee_id, state, assignee_name FROM {_EXPIRY_TABLES[file_type]} "
+        f"SELECT assignee_id, state, assignee_name, assigned_at FROM {_EXPIRY_TABLES[file_type]} "
         "WHERE document_id=? AND document_version=? AND evidence_id=?",
         key,
     ).fetchone()
+
+
+def _check_assignment(
+    existing, expected_assignee_id: str | None, expected_assigned_at: datetime | None
+) -> None:
+    # Check both fields under the same write lock. After A -> B -> A the user id
+    # alone cannot tell whether the caller saw the current assignment.
+    current = (existing[0], existing[3]) if existing is not None else (None, None)
+    if current != (expected_assignee_id, expected_assigned_at):
+        raise ServiceError(409, "到期事项的分派或处理状态已变化，请刷新 Dashboard。")
 
 
 class RiskResolutionRepository:
@@ -192,8 +202,14 @@ class RiskResolutionRepository:
             del item["total"]
         return total, items
 
-    def pending_expiry_assignees(self, *, rules_version: int | None = None) -> list[str]:
-        """Return one id per open, published, current assignment regardless of due date."""
+    def pending_expiry_assignees(
+        self,
+        *,
+        rules_version: int | None = None,
+        assigned_to: str | None = None,
+        through: date | None = None,
+    ) -> list[str]:
+        """Use the same evidence check for personal reminders and reassignment alerts."""
         pending = []
         with closing(self.database.connect("documents")) as db:
             for file_type, table in _EXPIRY_TABLES.items():
@@ -210,13 +226,20 @@ class RiskResolutionRepository:
                             ON finding->>'kind'='contract_expiry'
                     """
                     params = (rules_version,)
+                conditions = ["task.state IS NULL"]
+                if assigned_to is not None:
+                    conditions.append("task.assignee_id=?")
+                    params += (assigned_to,)
+                if through is not None:
+                    conditions.append("task.due_date<=?")
+                    params += (through,)
                 rows = db.execute(
                     f"""
                     SELECT task.assignee_id, task.document_version, contract.version {scan_columns}
                     FROM {table} AS task
                     JOIN ({published}) AS contract USING (document_id)
                     {scan_join}
-                    WHERE task.state IS NULL
+                    WHERE {" AND ".join(conditions)}
                     """,
                     params,
                 )
@@ -260,24 +283,16 @@ class RiskResolutionRepository:
                 for document_id, version, evidence_id, user_id, name, assigned_at, state in rows
             }
 
-    def expiry_reminder_count(self, assignee_id: str, through: date) -> int:
-        count = 0
-        with closing(self.database.connect("documents")) as db:
-            for file_type, table in _EXPIRY_TABLES.items():
-                published = _PUBLISHED_CONTRACTS[file_type]
-                rows = db.execute(
-                    f"""
-                    SELECT document_version, contract.version
-                    FROM {table}
-                    JOIN ({published}) AS contract USING (document_id)
-                    WHERE assignee_id=? AND due_date<=? AND state IS NULL
-                    """,
-                    (assignee_id, through),
-                )
-                count += sum(
-                    assigned == _published_version(file_type, current) for assigned, current in rows
-                )
-        return count
+    def expiry_reminder_count(
+        self, assignee_id: str, through: date, *, rules_version: int | None = None
+    ) -> int:
+        return len(
+            self.pending_expiry_assignees(
+                rules_version=rules_version,
+                assigned_to=assignee_id,
+                through=through,
+            )
+        )
 
     def processed_expiries_for(
         self, document_ids: Iterable[str], *, file_type: RiskFileType = "text/html"
@@ -311,6 +326,7 @@ class RiskResolutionRepository:
         assignee_id: str,
         assignee_name: str,
         expected_assignee_id: str | None,
+        expected_assigned_at: datetime | None = None,
         actor_id: str,
         due_date: str,
         actor_name: str | None = None,
@@ -324,10 +340,15 @@ class RiskResolutionRepository:
             if existing is not None and existing[1] is not None:
                 raise ServiceError(409, "该到期事项已处理，请刷新 Dashboard。")
             current = existing[0] if existing is not None else None
+            if (
+                current == assignee_id
+                and expected_assignee_id is None
+                and expected_assigned_at is None
+            ):
+                return  # Idempotent replay of an initial assignment.
+            _check_assignment(existing, expected_assignee_id, expected_assigned_at)
             if current == assignee_id:
                 return
-            if current != expected_assignee_id:
-                raise ServiceError(409, "负责人已变化，请刷新 Dashboard。")
             assigned_at = db.execute(
                 f"""
                 INSERT INTO {table} (
@@ -411,6 +432,7 @@ class RiskResolutionRepository:
         *,
         state: ExpiryState,
         expected_assignee_id: str,
+        expected_assigned_at: datetime,
         actor_id: str,
         actor_name: str,
         quote: str,
@@ -422,8 +444,7 @@ class RiskResolutionRepository:
         table = _EXPIRY_TABLES[file_type]
         with closing(self.database.connect("documents")) as db, db:
             existing = _expiry_for_write(db, key, file_type)
-            if existing is None or existing[0] != expected_assignee_id:
-                raise ServiceError(409, "请刷新 Dashboard 并确认到期事项的负责人。")
+            _check_assignment(existing, expected_assignee_id, expected_assigned_at)
             if existing[1] == state:
                 return
             if existing[1] is not None:

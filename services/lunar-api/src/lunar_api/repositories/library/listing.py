@@ -31,15 +31,14 @@ _OWNER_ROWS = sql.SQL("""
     WHERE f.file_type <> 'text/html'
     UNION ALL
     SELECT {owner}, 'html', d.id,
-        d.id, COALESCE(NULLIF(d.display_name, ''), l.display_name), NULL,
-        f.filename, 'text/html', f.size, d.created_at,
+        d.id, d.display_name, NULL,
+        d.html_filename, 'text/html', f.size, d.created_at,
         COALESCE(NULLIF(d.update_at, ''), d.created_at),
         d.last_modified_at, d.last_modified_by,
         d.uploader_name, d.document_type, d.intake_source,
         d.html_file_id, d.html_version, NULL
     FROM {schema}.html_documents d
     JOIN {schema}.files f ON f.id = d.html_file_id
-    LEFT JOIN {schema}.library_files l ON l.file_id = f.id
     UNION ALL
     SELECT {owner}, 'reference', r.id,
         r.source_id, r.display_name, r.title,

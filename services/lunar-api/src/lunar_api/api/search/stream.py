@@ -58,6 +58,22 @@ def _completion_receipt(result, chat_id, request_id):
             key: assistant[key] for key in _PUBLIC_ASSISTANT_FIELDS if key in assistant
         },
     }
+    revision = conversation.get("revision")
+    if (
+        not result["cached"]
+        and isinstance(revision, int)
+        and 2 <= revision < 2**53
+        and len(messages) >= 2
+        and messages[-1] is assistant
+        and assistant.get("id") == "assistant:" + request_id
+        and isinstance(previous := messages[-2], dict)
+        and previous.get("id") == "user:" + request_id
+        and previous.get("role") == "user"
+    ):
+        # Reserving and completing the turn each advance the revision once.
+        # Any other write makes this check fail for a pre-send client snapshot.
+        final_receipt["previousConversationRevision"] = revision - 2
+        final_receipt["conversationRevision"] = revision
     if len(event("done", final_receipt).encode("utf-8")) <= _MAX_COMPLETION_BYTES:
         return final_receipt
     return receipt
@@ -137,7 +153,12 @@ async def chat_response(
                     or actor is None
                     or not await run_blocking(_is_current_session, reauthenticate, actor)
                 ):
-                    del receipt["assistantMessage"]
+                    for key in (
+                        "assistantMessage",
+                        "previousConversationRevision",
+                        "conversationRevision",
+                    ):
+                        receipt.pop(key, None)
                 await emit("done", receipt)
             except ServiceError as error:
                 if asyncio.current_task().cancelling():

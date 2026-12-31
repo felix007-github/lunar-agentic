@@ -167,8 +167,8 @@ def test_selected_contract_beyond_eight_uses_both_aliases_and_late_question_evid
             )
             materials[identifier] = (title, clause)
         initial = env.catalog.search_contracts(COUNTERPARTY_ALIAS, OUR_ALIAS)
-        assert len(initial) == 8
-        first_eight = {item["itemId"] for item in initial}
+        assert len(initial) == len(materials)
+        first_eight = {item["itemId"] for item in initial[:8]}
         target = next(identifier for identifier in materials if identifier not in first_eight)
         title, clause = materials[target]
         for selector in (f"资料 ID {target}", f"《{title}》"):

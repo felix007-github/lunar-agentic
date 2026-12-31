@@ -278,7 +278,13 @@ try {
   assert.equal(new URL(owner.url()).pathname, '/files-center');
   assert.equal(await owner.evaluate(() => performance.timeOrigin), dataBankPageStart);
   assert.equal(await owner.$(previewAction), null);
-  assert.equal(await owner.$eval(`${foreignRow} wt-button[aria-label="更多操作"]`, button => button.getAttribute('aria-disabled')), 'true');
+  await owner.locator(`${foreignRow} wt-button[aria-label="更多操作"]`).click();
+  const foreignActions = `#library-actions-${foreignItem.id} [role="menuitem"]`;
+  await owner.waitForSelector(foreignActions, { visible: true });
+  assert.deepEqual(await owner.$$eval(foreignActions, items => items.map(item => item.textContent.trim())),
+    ['下载'], 'Editing a shared document does not grant rename or delete permission');
+  await owner.keyboard.press('Escape');
+  await owner.waitForSelector(foreignActions, { hidden: true });
 
   console.log('Document permissions: the open shared preview becomes editable after the grant');
   await refocus(foreignEditor);

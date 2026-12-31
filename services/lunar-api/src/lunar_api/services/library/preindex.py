@@ -67,9 +67,9 @@ def retrieval_document(document, *, body_only=False):
                     if key not in {"supplemental", "tableEvidence", "page"}
                 }
             )
-    return {key: value for key, value in document.items() if key != "pdfVersion"} | {
-        "blocks": blocks
-    }
+    return {
+        key: value for key, value in document.items() if key not in ("pdfVersion", "htmlVersion")
+    } | {"blocks": blocks}
 
 
 class LibraryPreindex:

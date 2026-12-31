@@ -16,7 +16,7 @@ from lunar_api.services.risks.rules import detect_contract_risks
 _log = logging.getLogger(__name__)
 _RECONCILE_SECONDS = 60
 # Bump when extraction, rule matching, or the persisted evidence format changes.
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 
 def evidence(document):

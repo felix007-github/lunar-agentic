@@ -37,6 +37,20 @@ def exchange(request_id, item_id, question, *, complete=True):
     ]
 
 
+def test_implicit_scope_requires_one_unique_material_and_ignores_private_attachments():
+    one = exchange("one", ITEM, "保修期从哪天开始？")
+    multiple = exchange("many", ITEM, "比较这两份合同")
+    private = exchange("private", ITEM, "私人附件的问题")
+    for user, _ in (one, multiple, private):
+        user.pop("libraryItemId")
+    one[1]["sources"].pop()
+    private[1]["sources"].pop()
+    private[0]["attachmentId"] = "upload"
+    assert recent_scope_turns(one + multiple + private, ITEM) == [
+        {"question": "保修期从哪天开始？", "sections": ["付款"]}
+    ]
+
+
 def test_context_keeps_only_recent_completed_questions_in_the_selected_scope():
     messages = [message for i in range(8) for message in exchange(i, ITEM, f"问题{i}")]
     messages += exchange("other", OTHER_ITEM, "其他资料") + exchange(

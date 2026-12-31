@@ -49,23 +49,27 @@ class DocumentModel:
             return json.dumps({"notes": payload["document"][:120]})
         self.reads.append(payload.get("document", ""))
         self.questions.append(payload["question"])
+        if payload["filename"] == "other.html":
+            return json.dumps({"content": "独立附件", "blockIds": ["b000001"]})
         remembered = [item["content"] for item in payload.get("remembered", [])]
         content = (
-            "ARCHIVE-731\nThere were 76 minutes."
+            "ARCHIVE-731\nThere were 76 records."
             if REQUIREMENT in remembered
             else "76 份会议纪要。"
         )
-        return json.dumps({"content": content, "blockIds": ["b000001"]})
+        return json.dumps({"content": content, "blockIds": ["b000002"]})
 
 
 def test_document_and_memory_survive_restart(tmp_path, caplog):
-    settings = Settings(data_dir=tmp_path, environ={}, env_file=None,)
+    settings = Settings(
+        data_dir=tmp_path,
+        environ={},
+        env_file=None,
+    )
     model = DocumentModel()
 
     def client():
-        app = create_app(
-            settings, overrides={"search_provider": model}
-        )
+        app = create_app(settings, overrides={"search_provider": model})
         return TestClient(app, base_url="http://127.0.0.1:8000", headers=ORIGIN)
 
     def send(api, chat, message, **fields):
@@ -193,12 +197,12 @@ def test_document_and_memory_survive_restart(tmp_path, caplog):
         )
         assert "attachmentContext" not in send(api, chat, "第二份")
         result = send(api, chat, "读 minutes.html 全文，会议纪要的数量是多少？")
-        assert result["text"] == "ARCHIVE-731\nThere were 76 minutes."
+        assert result["text"] == "ARCHIVE-731\nThere were 76 records."
         assert result["attachmentContext"] == {
             "id": first["id"],
             "filename": "minutes.html",
             "revision": first["revision"],
-            "blockIds": ["b000001"],
+            "blockIds": ["b000002"],
         }
         assert all(REQUIREMENT != item["content"] for item in model.planner["history"])
         assert {
@@ -208,3 +212,8 @@ def test_document_and_memory_survive_restart(tmp_path, caplog):
         } in model.planner["remembered"]
         saved = api.get("/api/legal/conversations/" + chat).json()
         assert saved["messages"][-1]["attachmentContext"] == result["attachmentContext"]
+        pending = send(api, chat, question)
+        assert pending["attachmentClarification"]
+        resumed = send(api, chat, "第二份", attachmentId=first["id"])
+        assert resumed["attachmentContext"]["id"] == second["id"]
+        assert model.questions[-1] == question

@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from threading import Barrier
 
 import pytest
@@ -171,6 +171,9 @@ def test_expiry_assignment_and_outcome_serialize_without_rewriting_the_contract(
             assignee_id=assignee,
             assignee_name=assignee.title(),
             expected_assignee_id=expected,
+            expected_assigned_at=repository.expiry_for([key])[key]["assigned_at"]
+            if expected
+            else None,
             actor_id="manager",
             actor_name="Manager",
             document_title="Assigned contract",
@@ -182,6 +185,9 @@ def test_expiry_assignment_and_outcome_serialize_without_rewriting_the_contract(
             *key,
             state=state,
             expected_assignee_id=assignee,
+            expected_assigned_at=repository.expiry_for([key])
+            .get(key, {})
+            .get("assigned_at", datetime.now(UTC)),
             actor_id=assignee,
             actor_name=assignee.title(),
             quote="This contract expires on 2030-05-31.",
@@ -371,6 +377,7 @@ def test_pdf_unassign_and_reassign_serialize_across_history_upgrade(tmp_path):
             assignee_id=assignee,
             assignee_name=assignee.title(),
             expected_assignee_id=expected,
+            expected_assigned_at=assigned_at if expected else None,
             actor_id="editor",
             due_date="2030-05-31",
         )
@@ -507,19 +514,24 @@ def test_pending_assignees_filter_by_current_rule_and_evidence_without_an_expiry
         )
     assert repository.pending_expiry_assignees(rules_version=1) == []
     assert repository.pending_expiry_assignees(rules_version=2) == ["owner", "owner"]
+    assert repository.expiry_reminder_count("owner", date.max, rules_version=1) == 0
+    assert repository.expiry_reminder_count("owner", date.max, rules_version=2) == 2
     assert scans.publish(
         ScanTarget("text/html", html["id"], html["html_version"]),
         readable=True,
         findings=[{**finding, "quote": "A different clause"}],
     )
     assert repository.pending_expiry_assignees(rules_version=2) == ["owner"]
+    assert repository.expiry_reminder_count("owner", date.max, rules_version=2) == 1
+    key = (pdf["id"], pdf_file_version(pdf["id"]), identifier)
     repository.resolve_expiry(
-        pdf["id"],
-        pdf_file_version(pdf["id"]),
-        identifier,
+        *key,
         file_type="application/pdf",
         state="terminated",
         expected_assignee_id="owner",
+        expected_assigned_at=repository.expiry_for([key], file_type="application/pdf")[key][
+            "assigned_at"
+        ],
         actor_id="manager",
         actor_name="Manager",
         quote=finding["quote"],
@@ -587,6 +599,9 @@ def test_migration_backfills_only_known_assignment_and_resolution_facts(tmp_path
         file_type="application/pdf",
         state="renewed",
         expected_assignee_id="owner",
+        expected_assigned_at=repository.expiry_for([key], file_type="application/pdf")[key][
+            "assigned_at"
+        ],
         actor_id="owner",
         actor_name="Owner",
         quote="Private evidence",

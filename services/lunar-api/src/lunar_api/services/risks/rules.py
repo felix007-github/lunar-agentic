@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 _NUMERIC_DATE = r"\d{4}\s*(?:年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|-\d{1,2}-\d{1,2}|/\d{1,2}/\d{1,2})"
@@ -50,10 +50,28 @@ _SECTION_EXPIRY = tuple(
         rf"^(?:expiry|expiration)(?:\s+date)?\s*[:=]?\s*(?P<date>{_DATE})",
     )
 )
-_TERMINATION = re.compile(r"终止|\bterminat(?:e|es|ion)\b", re.IGNORECASE)
 _CONDITIONAL_END = re.compile(
-    r"提前|(?:^|[,，])\s*(?:如果|如若|如遇|若|倘若|除非|如(?=未|发生|出现|一方|任一方|甲方|乙方|双方))"
-    r"|\b(?:early|earlier|if|unless|in the event|subject to)\b",
+    r"(?P<prefix>提前|如果|如若|如遇|若(?!干)|倘若|除非|如(?=未|发生|出现|一方|任一方|甲方|乙方|双方)"
+    r"|在[^，,。；;]{1,32}(?:情形|情况|条件)下)|以[^，,。；;]{1,24}为条件"
+    r"|\b(?:early|earlier|if|unless|in the event|subject to|provided that|on condition that)\b",
+    re.IGNORECASE,
+)
+# Only compute a date if the clause specifies the counting convention. A bare
+# "one year" does not say whether the anniversary itself is included.
+_RELATIVE_END = re.compile(
+    rf"{_CONTRACT}\s*(?:{_TERM}\s*)?(?:自|从)\s*(?P<start>{_DATE})\s*起\s*"
+    r"(?:第\s*(?P<day>[1-9]\d{0,4})\s*(?:个自然日|日|天)"
+    r"|满\s*(?P<count>[1-9]\d{0,2}|一|两|二|三|四|五|六|七|八|九|十)\s*"
+    r"(?P<unit>年|个月|月)(?:的)?(?:当日|之日))"
+    rf"\s*{_END_LABEL}"
+)
+_CALENDAR_DATE = re.compile(_DATE, re.IGNORECASE)
+_RELATIVE_TERM = re.compile(
+    rf"(?:{_CONTRACT}\s*{_TERM}|(?:^|{_CONTRACT}[^,]{{0,32}},)\s*有效期限?"
+    rf"|{_CONTRACT}\s*(?:自|从)[^,]{{0,24}}起(?=[^,]{{0,16}}{_END_LABEL}))"
+    r"[^,]{0,32}?(?:\d+|[一二三四五六七八九十百两半]+)\s*(?:年|个?月|周|天|日)"
+    r"|\b(?:contract|agreement)\b.{0,60}?\b(?:for|term of)\s+"
+    r"(?:\d+|one|two|three|six|twelve)\s+(?:days?|months?|years?)\b",
     re.IGNORECASE,
 )
 _DRAFT = re.compile(
@@ -106,7 +124,7 @@ _NO_REQUIREMENT = re.compile(
 
 @dataclass(frozen=True)
 class RiskMatch:
-    kind: Literal["contract_expiry", "acceptance_payment_review"]
+    kind: Literal["contract_expiry", "contract_expiry_review", "acceptance_payment_review"]
     quote: str
     block_index: int
     due_on: date | None = None
@@ -120,14 +138,40 @@ def _parse_date(text: str) -> date:
     return date(*numbers)
 
 
+def _unconditional_term(clause: str) -> str:
+    condition = _CONDITIONAL_END.search(clause)
+    if not condition:
+        return clause
+    # A separate obligation (e.g. advance notice) after a fixed Chinese
+    # deadline does not qualify it. A trailing "if ..." can qualify it.
+    if condition["prefix"]:
+        return clause[: condition.start()].rpartition(",")[0]
+    return ""
+
+
+def _relative_expiry(match: re.Match[str]) -> date:
+    start = _parse_date(match["start"])
+    if match["day"]:
+        return start + timedelta(days=int(match["day"]) - 1)
+    count = match["count"].replace("两", "二")
+    amount = int(count) if count.isdecimal() else "一二三四五六七八九十".index(count) + 1
+    months = amount * 12 if match["unit"] == "年" else amount
+    years, month = divmod(start.month - 1 + months, 12)
+    # An anniversary missing from the target month requires a human check.
+    return start.replace(year=start.year + years, month=month + 1)
+
+
 def _expiry_dates(clause: str, section: str) -> Iterable[date]:
+    for match in _RELATIVE_END.finditer(clause):
+        try:
+            yield _relative_expiry(match)
+        except (ValueError, OverflowError):
+            continue
     patterns = _EXPIRY_PATTERNS
     if _TERM_HEADING.search(section):
         patterns += _SECTION_EXPIRY
     for pattern in patterns:
         for match in pattern.finditer(clause):
-            if _TERMINATION.search(match[0]) and _CONDITIONAL_END.search(clause):
-                continue
             try:
                 expiry = _parse_date(match["date"])
                 start = match.groupdict().get("start")
@@ -152,12 +196,13 @@ def _review_priority(clause: str) -> int:
 
 
 def detect_contract_risks(blocks: list[dict]) -> list[RiskMatch]:
-    """Return an unambiguous expiry and the strongest distinct review clauses.
+    """Separate confirmed deadlines, uncertain terms, and payment review clauses.
 
     A review identifies a clause to check. The text alone cannot confirm whether its
     prerequisite has been fulfilled or whether an attachment exists elsewhere.
     """
     expiries: dict[date, RiskMatch] = {}
+    relative_term = None
     reviews: dict[tuple[str, str], RiskMatch] = {}
     review_priority = 0
     draft = False
@@ -171,8 +216,13 @@ def detect_contract_risks(blocks: list[dict]) -> list[RiskMatch]:
                 continue
             clause = unicodedata.normalize("NFKC", quote)
             draft = draft or bool(_DRAFT.search(clause))
-            for expires in _expiry_dates(clause, section):
+            # Classify the condition before aggregating any end dates. A
+            # conditional expiry cannot invalidate a separate fixed deadline.
+            term = _unconditional_term(clause)
+            for expires in _expiry_dates(term, section):
                 expiries.setdefault(expires, RiskMatch("contract_expiry", quote, index, expires))
+            if relative_term is None and _RELATIVE_TERM.search(_CALENDAR_DATE.sub("", term)):
+                relative_term = RiskMatch("contract_expiry_review", quote, index)
             priority = _review_priority(clause)
             if priority > review_priority:
                 review_priority = priority
@@ -180,5 +230,16 @@ def detect_contract_risks(blocks: list[dict]) -> list[RiskMatch]:
             if priority and priority == review_priority:
                 key = (section.casefold(), " ".join(clause.casefold().split()))
                 reviews.setdefault(key, RiskMatch("acceptance_payment_review", quote, index))
-    matches = list(expiries.values()) if len(expiries) == 1 and not draft else []
+    matches = []
+    if not draft:
+        if len(expiries) == 1:
+            matches.extend(expiries.values())
+        elif expiries:
+            conflicts = dict.fromkeys(
+                RiskMatch("contract_expiry_review", risk.quote, risk.block_index)
+                for risk in expiries.values()
+            )
+            matches.extend(conflicts)
+        elif relative_term:
+            matches.append(relative_term)
     return matches + list(reviews.values())

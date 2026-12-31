@@ -299,6 +299,34 @@ def test_documents_file_type_migration_preserves_a_legacy_upload(postgres_databa
         restarted_database.close()
 
 
+def test_html_filename_migration_prefers_retained_original_and_keeps_identity(
+    postgres_database, tmp_path
+):
+    store = Store(tmp_path, database=postgres_database)
+    original, _ = store.save_file("original.htm", "text/html", b"<p>Earlier body</p>")
+    shared = store.save_html_document("shared.html", b"<p>Current body</p>")
+    first = store.create_html_document(shared["html_file_id"])
+    store.rename_html_document(first["id"], "Edited title")
+    with store._write_connection() as db:
+        db.execute(
+            "UPDATE html_documents SET original_html_file_id=? WHERE id=?",
+            (original["id"], first["id"]),
+        )
+        db.execute("ALTER TABLE html_documents DROP COLUMN html_filename")
+        db.execute("DELETE FROM schema_migrations WHERE version=19")
+
+    with closing(PostgresDatabase(postgres_database.dsn, postgres_database.schema_prefix)) as db:
+        migrated = Store(tmp_path, database=db)
+        assert migrated.get_html_document(shared["id"]) == shared
+        current = migrated.get_html_document(first["id"])
+        assert current["display_name"] == "Edited title"
+        assert current["html_filename"] == "original.htm"
+        assert current["html_version"] == first["html_version"]
+        migrated.prune_html_originals([first["id"]])
+        assert migrated.get_html_document(first["id"])["html_filename"] == "original.htm"
+        assert migrated.find_html_document_alias(original["id"]) == first["id"]
+
+
 def test_pdf_unlink_migration_keeps_legacy_files_and_review_history(postgres_database, tmp_path):
     store = Store(tmp_path, database=postgres_database)
     unpinned_bytes = b"%PDF-1.4 unpinned legacy PDF"

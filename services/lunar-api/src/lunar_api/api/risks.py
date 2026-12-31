@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from lunar_api.api.auth.http import require_actor
 from lunar_api.api.documents.dependencies import require_document_edit_permission
@@ -38,9 +38,16 @@ class ExpiryAssignment(BaseModel):
     version: DocumentVersion
     assignee_id: AccountId = Field(alias="assigneeId")
     expected_assignee_id: AccountId | None = Field(alias="expectedAssigneeId")
+    expected_assigned_at: AwareDatetime | None = Field(None, alias="expectedAssignedAt")
+
+    @model_validator(mode="after")
+    def check_assignment(self):
+        if (self.expected_assignee_id is None) != (self.expected_assigned_at is None):
+            raise ValueError("Expected assignee and assignment time must be supplied together.")
+        return self
 
 
-class ExpiryUnassignment(BaseModel):
+class AssignedExpiry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: DocumentVersion
@@ -48,12 +55,8 @@ class ExpiryUnassignment(BaseModel):
     expected_assigned_at: AwareDatetime = Field(alias="expectedAssignedAt")
 
 
-class ExpiryResolution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    version: DocumentVersion
+class ExpiryResolution(AssignedExpiry):
     status: Literal["renewed", "terminated"]
-    expected_assignee_id: AccountId = Field(alias="expectedAssigneeId")
 
 
 class ReviewResolution(BaseModel):
@@ -218,13 +221,14 @@ def assign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: Exp
         body.version,
         assignee_id=body.assignee_id,
         expected_assignee_id=body.expected_assignee_id,
+        expected_assigned_at=body.expected_assigned_at,
         authorized_actor=lambda: _review_actor(request),
     )
     return Response(status_code=204)
 
 
 @router.post("/items/{item_id}/evidence/{evidence_id}/unassign", status_code=204)
-def unassign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: ExpiryUnassignment):
+def unassign(request: Request, item_id: ItemId, evidence_id: EvidenceId, body: AssignedExpiry):
     require_document_edit_permission(require_actor(request))
     unassign_expiry(
         _index(request),
@@ -254,6 +258,7 @@ def resolve(
             body.version,
             status=body.status,
             expected_assignee_id=body.expected_assignee_id,
+            expected_assigned_at=body.expected_assigned_at,
             authorized_actor=lambda: _review_actor(request),
         )
     else:

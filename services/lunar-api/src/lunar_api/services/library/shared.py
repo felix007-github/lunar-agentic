@@ -373,7 +373,9 @@ class SharedLibraryCatalog:
             library = self._library_for(owner, published_only=True)
             if library is not None:
                 repository = RiskResolutionRepository(library.database)
-                count += repository.expiry_reminder_count(assignee_id, through)
+                count += repository.expiry_reminder_count(
+                    assignee_id, through, rules_version=RULES_VERSION
+                )
                 if include_reassignments:
                     assigned.extend(
                         repository.pending_expiry_assignees(rules_version=RULES_VERSION)
@@ -550,10 +552,12 @@ class SharedLibraryView:
         if library.list_item(local_id, published_only=True) is None:
             raise ServiceError(404, "选中的资料已不存在或尚未同步至 Data Bank。")
 
-    def detail(self, identifier):
+    def detail(self, identifier, *, for_answer=False):
         owner_id, local_id, library = self._route(identifier)
         detail = library.detail(local_id)
         item = self._publish(owner_id, detail["item"])
+        if for_answer:
+            item["revision"] = self.catalog.contract_index.preindex_revision(detail["item"])
         if item["canOpenPrivateWorkspace"]:
             item["htmlDocumentId"] = detail["item"]["htmlDocumentId"]
         return {**detail, "item": item}

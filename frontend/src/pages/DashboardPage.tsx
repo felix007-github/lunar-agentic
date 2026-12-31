@@ -497,7 +497,7 @@ export default function DashboardPage() {
                   </footer>
                 </>}
               </section>
-              <DashboardSideRail items={items} coverage={dashboard?.coverage}
+              <DashboardSideRail items={items} coverage={dashboard?.coverage} dateReviews={dashboard?.dateReviews}
                 overviewUnavailable={Boolean(result && "message" in result)}
                 processedItems={processedItems} processedUnavailable={Boolean(processedResult && "message" in processedResult)}
                 onOpenRisk={itemId => select(itemId, "pending")} onOpenProcessed={itemId => select(itemId, "processed")}

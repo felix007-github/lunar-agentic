@@ -166,6 +166,35 @@ class ProjectionTests(unittest.TestCase):
         result["conversation"]["messages"][0]["content"] = "大" * 700_000
         assert "assistantMessage" not in _completion_receipt(result, "conversation", "request")
 
+    def test_inline_revision_proof_requires_the_latest_uncached_turn(self):
+        user = {"id": "user:request", "role": "user", "content": "当前问题"}
+        answer = {
+            "id": "assistant:request",
+            "role": "assistant",
+            "requestId": "request",
+            "status": "complete",
+            "content": "已保存的回答",
+        }
+        conversation = {"id": "conversation", "revision": 4, "messages": [user, answer]}
+        result = {"cached": False, "conversation": conversation}
+        receipt = _completion_receipt(result, "conversation", "request")
+        assert receipt["previousConversationRevision"] == 2
+        assert receipt["conversationRevision"] == 4
+
+        for cached, history in ((True, [user, answer]), (False, [user, answer, user])):
+            receipt = _completion_receipt(
+                {"cached": cached, "conversation": {**conversation, "messages": history}},
+                "conversation",
+                "request",
+            )
+            assert receipt["assistantMessage"] == answer
+            assert "previousConversationRevision" not in receipt
+            assert "conversationRevision" not in receipt
+
+        answer["content"] = "大" * 700_000
+        receipt = _completion_receipt(result, "conversation", "request")
+        assert receipt == {"conversationId": "conversation", "requestId": "request", "cached": False}
+
 
 class StreamTests(AssistantChatTestCase):
     async def test_sse_endpoint_delivers_validated_answers_and_caches_retry(self):
@@ -269,12 +298,16 @@ class StreamTests(AssistantChatTestCase):
                 receipt = json.loads(packets[-1].split("data: ", 1)[1])
                 self.assertEqual(receipt["requestId"], request_id)
                 if current == actor:
+                    self.assertEqual(receipt["previousConversationRevision"], 0)
+                    self.assertEqual(receipt["conversationRevision"], 2)
                     self.assertEqual(
                         receipt["assistantMessage"],
                         self.repository.for_request(request_id)["messages"][-1],
                     )
                 else:
                     self.assertNotIn("assistantMessage", receipt)
+                    self.assertNotIn("previousConversationRevision", receipt)
+                    self.assertNotIn("conversationRevision", receipt)
 
     async def test_delta_arrives_before_model_finishes_and_disconnect_cancels(self):
         gate, closed = asyncio.Event(), asyncio.Event()

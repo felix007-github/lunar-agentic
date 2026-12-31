@@ -323,6 +323,30 @@ async def test_citations_still_cannot_reference_unprovided_excerpts():
 
 
 @pytest.mark.anyio
+async def test_remote_contract_value_must_be_in_the_specific_cited_evidence():
+    document = contract([block("总价为八十万元。"), block("首付款占30%。")])
+
+    async def remote(operation, payload):
+        assert operation == "search.contract_answer"
+        return {
+            "summary": {
+                "conclusion": "合同条款",
+                "points": [{"text": "总价为八十万元。", "citationIds": ["C2"]}],
+            },
+            "sources": [
+                {"id": f"C{i}", "itemId": document["itemId"], "text": entry["text"]}
+                for i, entry in enumerate(document["blocks"], 1)
+            ],
+        }
+
+    with pytest.raises(ServiceError) as error:
+        await answer_contract_question(
+            lambda *args, **kwargs: [document], COMPANY, COUNTERPARTY, "合同总价", None, remote=remote
+        )
+    assert error.value.status == 502
+
+
+@pytest.mark.anyio
 async def test_ambiguous_lookup_results_are_not_arbitrarily_selected_downstream():
     first = contract([block(PARTY)])
     second = {**first, "itemId": "bbbbbbbbbbbb"}
@@ -338,6 +362,7 @@ async def test_ambiguous_lookup_results_are_not_arbitrarily_selected_downstream(
         no_model,
     )
     assert "多份" in result["summary"]["conclusion"]
+    assert "共匹配到 2 份" in result["summary"]["conclusion"]
     assert first["itemId"] in result["summary"]["conclusion"]
     assert second["itemId"] in result["summary"]["conclusion"]
 

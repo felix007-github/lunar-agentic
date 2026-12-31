@@ -13,6 +13,7 @@ from lunar_api.services.library.preindex import retrieval_document
 from lunar_api.services.search.contract_answers import answer_contract_question
 from lunar_api.services.search.library_qa import answer_library_question
 from lunar_api.services.search.material_answers import answer_material_lookup
+from lunar_api.services.search.material_document import answer_material_document
 from lunar_api.storage.database import PostgresDatabase
 from tests.library.test_risk_dashboard import text_pdf
 from tests.library.test_shared_library import PDF, public_id, reviewed, uploaded, uploaded_pdf
@@ -777,6 +778,63 @@ def test_scoped_ready_snapshot_completes_while_index_writer_is_open(environment)
         with env.catalog.contract_index._transaction():
             reader = workers.submit(env.catalog.retrieval_snapshot, question, item_id=identifier)
             assert reader.result(timeout=10) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", ["contract", "document", "lookup"])
+@pytest.mark.parametrize("change", ["save", "delete"])
+async def test_answer_cannot_publish_after_original_changes(environment, route, change):
+    env = environment
+    body = "<p>甲方为月光科技公司，乙方为北辰工作室。</p><p>服务费为八十万元。</p>"
+    item = uploaded(env.member_library, env.member, body=body.encode(), kind="contract")
+    item_id = public_id(env, env.member, item["id"])
+    view = env.catalog.for_user(env.owner, env.owner_library)
+    validate = env.catalog.validate_retrieval_snapshot
+    question = "和北辰工作室的服务费是多少？"
+
+    async def mutate(operation, payload):
+        if change == "save":
+            env.member_store.update_html_document(
+                item["htmlDocumentId"],
+                "<p>服务费已改为九十万元。</p>",
+                expected_version=item["htmlVersion"],
+            )
+        else:
+            env.member_library.delete(item["id"])
+        if operation == "search.document_answer":
+            return {"content": "服务费为八十万元。", "metadata": {"blockIds": ["b000002"]}}
+        return {
+            "sources": [{"id": "C1", "text": "服务费为八十万元。", "itemId": item_id}],
+            "summary": {"conclusion": "服务费为八十万元。", "points": []},
+        }
+
+    with pytest.raises(ServiceError) as stale:
+        if route == "contract":
+            await answer_contract_question(
+                env.catalog.search_contracts,
+                "月光科技公司",
+                "北辰工作室",
+                question,
+                None,
+                remote=mutate,
+                validate=validate,
+            )
+        elif route == "lookup":
+            await answer_material_lookup(
+                env.catalog.search_related, "北辰工作室", remote=mutate, validate=validate
+            )
+        else:
+            await answer_material_document(
+                lambda identifier: view.detail(identifier, for_answer=True),
+                item_id,
+                question,
+                [],
+                {},
+                None,
+                remote=mutate,
+                validate=validate,
+            )
+    assert stale.value.status == 409
 
 
 def test_snapshot_rechecks_save_and_delete_and_removes_only_derived_rows(environment):

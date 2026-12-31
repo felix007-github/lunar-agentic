@@ -1170,9 +1170,11 @@ async def test_risk_stream_tracks_only_committed_platform_changes_and_live_sessi
             assert (await member.get("/api/risks/reminders")).json()["count"] == 0
             assert (await admin.post(endpoint + "/assign", json=assign)).status_code == 204
             await expect_both(assignment)
+            (reassigned,) = (await member.get("/api/risks")).json()["items"]
             outcome = {
                 "version": item["version"],
                 "expectedAssigneeId": user_id,
+                "expectedAssignedAt": reassigned["assignedAt"],
                 "status": "renewed",
             }
             assert (await member.post(endpoint + "/resolve", json=outcome)).status_code == 204

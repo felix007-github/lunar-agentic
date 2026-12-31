@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
-import { committedAssistantMessage } from '../../src/services/search-stream.mjs';
 
 const vite = await createServer({
   resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
@@ -15,6 +14,7 @@ const vite = await createServer({
 });
 after(() => vite.close());
 const { SearchMessageCard } = await vite.ssrLoadModule('/src/components/chat/SearchMessageCard.tsx');
+const { committedAssistantMessage } = await vite.ssrLoadModule('/src/services/search-stream.mjs');
 const notice = /资料索引尚未就绪，本次使用词法检索。/;
 const requestId = 'turn-1';
 const answer = { id: 'assistant:' + requestId, role: 'assistant', status: 'complete', requestId, content: '回答。' };

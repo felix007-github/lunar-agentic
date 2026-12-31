@@ -314,10 +314,18 @@ try {
     await waitForCounts(tab, 0, overdueCount);
   }
 
+  async function assignmentTime(version, expectedAssigneeId) {
+    const { items } = await (await backend.fetch('/api/risks')).json();
+    const item = items.find(task => task.kind === 'contract_expiry' && task.version === version);
+    assert.equal(item.assigneeId, expectedAssigneeId);
+    return item.assignedAt;
+  }
+
   async function assignExpiry(source, assignee, expectedAssigneeId = null) {
     const evidence = new URLSearchParams(source.hash.slice(1));
     const itemId = source.pathname.split('/').at(-1);
     const path = `/api/risks/items/${itemId}/evidence/${evidence.get('riskEvidence')}/assign`;
+    const expectedAssignedAt = await assignmentTime(evidence.get('version'), expectedAssigneeId);
     await page.waitForSelector(`${assigneeSelect} option[value="${assignee.id}"]`);
     await page.select(assigneeSelect, assignee.id);
     const [response] = await Promise.all([
@@ -326,7 +334,7 @@ try {
     ]);
     assert.equal(response.status(), 204);
     assert.deepEqual(JSON.parse(response.request().postData()), {
-      version: evidence.get('version'), assigneeId: assignee.id, expectedAssigneeId,
+      version: evidence.get('version'), assigneeId: assignee.id, expectedAssigneeId, expectedAssignedAt,
     });
     await page.waitForFunction((selector, name) => Array.from(document.querySelectorAll(selector))
       .some(element => element.textContent.includes(name)), {}, row, assignee.displayName);
@@ -334,12 +342,13 @@ try {
   }
 
   async function resolveExpiry(tab, action, status, assigneeId, version) {
+    const expectedAssignedAt = await assignmentTime(version, assigneeId);
     const [response] = await Promise.all([
       tab.waitForResponse(result => result.request().method() === 'POST' && new URL(result.url()).pathname.endsWith('/resolve')),
       tab.locator(`${drawer} ::-p-text(${action})`).click(),
     ]);
     assert.equal(response.status(), 204);
-    assert.deepEqual(JSON.parse(response.request().postData()), { version, status, expectedAssigneeId: assigneeId });
+    assert.deepEqual(JSON.parse(response.request().postData()), { version, status, expectedAssigneeId: assigneeId, expectedAssignedAt });
     await tab.waitForSelector(drawer, { hidden: true });
     await tab.waitForSelector(reminder, { hidden: true });
   }
@@ -908,6 +917,21 @@ try {
   assert.equal(await page.$(reminder), null);
   assert.equal(await page.$(reassignPrompt), null);
   assert.deepEqual(await contractSnapshot(), beforeReassignment, 'Unassigning preserves the original HTML and version');
+  const unclear = new FormData();
+  const relativeTerm = '本合同于2026年12月1日生效，有效期为一年。';
+  unclear.set('document_type', 'contract');
+  unclear.append('files', new Blob(['<p>', relativeTerm, '</p>'], { type: 'text/html' }), '期限待核对.html');
+  const uploadedTerm = await backend.fetch('/api/library/files', { method: 'POST', body: unclear });
+  assert.equal(uploadedTerm.status, 201);
+  const [term] = (await uploadedTerm.json()).items;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const checks = '.risk-side-rail__date-review';
+  await page.locator(checks + ' summary').click();
+  const link = await page.$eval(checks + ' a', node => ({ href: node.href, text: node.textContent }));
+  assert.ok(link.text.includes(relativeTerm));
+  assert.equal(new URL(link.href).pathname, '/human-loop/' + term.id);
+  assert.ok(new URL(link.href).hash.includes('riskEvidence='));
+  assert.equal((await page.$$(deadlineRow)).length, 1, 'Uncertain dates must not create deadlines');
   assert.deepEqual(leaseRequests, [], 'Risk history and assignment changes never acquire an edit lease');
   console.log('PASS: expiry assignments, invalid assignee alerts, reassignment, cancellation, action history, personal reminders, renewal and termination, risk evidence, processed history, review dispositions, undo persistence, permission controls, and version checks.');
 } finally {

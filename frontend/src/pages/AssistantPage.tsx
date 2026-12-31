@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useNavigate } from 'react-router-dom';
 import { WtIcon } from '@mache-hangar/components/react';
 import { ConfigProvider } from 'antd';
+import { useAuth } from '../auth/useAuth';
 import { workspaceTheme } from '../assets/styles/workspace-theme';
 import { errorText, LEGAL_API } from '../services/operations-api';
 import { searchApi } from '../services/search-api';
@@ -13,6 +14,7 @@ import { MessageNavigator } from '../components/chat/MessageNavigator';
 import { messageNavigationEntries } from '../models/message-navigation';
 import { readConversationPreference, writeBookmarks, writeConversationPreference } from '../models/search-preferences';
 import { UiButton } from '../components/common/UiButton';
+import { useAssistantHistorySync } from '../hooks/useAssistantHistorySync';
 import { useAssistantLibraryScope } from '../hooks/useAssistantLibraryScope';
 import { citationsApi } from '../services/citations-api';
 import { committedAssistantMessage, streamChat } from '../services/search-stream.mjs';
@@ -20,7 +22,11 @@ import type { AssistantAiStatus, ChatState, Conversation, Message } from '../typ
 
 type FilePreview = { id: string; open: boolean };
 type ChatCompletion = { conversation: Conversation } | {
-  conversationId: string; requestId: string; assistantMessage?: Message;
+  conversationId: string;
+  requestId: string;
+  assistantMessage?: Message;
+  previousConversationRevision?: number;
+  conversationRevision?: number;
 };
 type CreationTiming = { startedAt: number; returnedAt: number };
 type AnswerTiming = {
@@ -68,6 +74,7 @@ const aiStatusText = {
 };
 
 export function AssistantPage() {
+  const { user } = useAuth();
   const { search } = useLocation();
   const navigate = useNavigate();
   // Read the opening link once. Selecting a conversation replaces the active URL.
@@ -76,14 +83,15 @@ export function AssistantPage() {
   const [aiStatus, setAiStatus] = useState<AssistantAiStatus | 'checking'>('checking');
   const [conversation, setConversation] = useState<Conversation>();
   const [draftLibraryItemId, setDraftLibraryItemId] = useState(() => initialParams.get('libraryItemId'));
-  const libraryScope = useAssistantLibraryScope(conversation ? conversation.libraryItemId ?? null : draftLibraryItemId);
+  const [preview, setPreview] = useState<FilePreview>();
+  const selectedLibraryId = conversation ? conversation.libraryItemId ?? null : draftLibraryItemId;
+  const libraryScope = useAssistantLibraryScope(preview?.open ? null : selectedLibraryId);
   const canSend = aiStatus === 'ready' && (!libraryScope || libraryScope.status === 'ready');
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(true);
   const [status, setStatus] = useState('正在加载会话…');
   const [sidebar, setSidebar] = useState(false);
-  const [preview, setPreview] = useState<FilePreview>();
   const [previewSlot, setPreviewSlot] = useState<HTMLElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
@@ -99,6 +107,7 @@ export function AssistantPage() {
     previewTrigger.current = null;
   }, []);
   const busyRef = useRef(true);
+  const publishHistory = useAssistantHistorySync(user?.id, currentId, busy, busyRef, setConversation);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const answerTiming = useRef<AnswerTiming | undefined>(undefined);
   const statusNode = useRef<HTMLParagraphElement>(null);
@@ -280,6 +289,7 @@ export function AssistantPage() {
         if (signal?.aborted) return;
         setConversation(chat);
         remember(chat.id, chat.libraryItemId);
+        publishHistory(chat.id);
       });
       return;
     }
@@ -293,19 +303,20 @@ export function AssistantPage() {
     const signal = lifetime.current?.signal;
     const pending: Message = { id: 'assistant:' + requestId, role: 'assistant', content: '', status: 'pending', requestId };
     const messages = [...chat.messages, { id: 'user:' + requestId, role: 'user', content: instruction, status: 'complete' }, pending];
+    let acknowledged = false;
     const applyHistory = (saved: Conversation) => {
       if (saved.id !== chat.id) return false;
       const answer = saved.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
       const timing = answerTiming.current;
       if (timing?.requestId === requestId && answer?.status === 'complete') timing.savedReply = true;
       setConversation(current => current?.id === chat.id ? saved : current);
+      if (answer && !acknowledged) publishHistory(saved.id);
       if (answer?.status !== 'complete') return false;
       const { kind, sources } = answer;
       setStatus(kind === 'reply' || ((kind === 'library_contract' || kind === 'library_lookup' || kind === 'library_document' || kind === 'library_qa') && !sources?.length)
         ? '可以继续补充条件或追问。' : '回答完成，可展开查看本轮引用资料。');
       return true;
     };
-    let acknowledged = false;
     follow.current = true;
     setConversation({ ...chat, messages });
     const timing = import.meta.env.DEV ? answerTiming.current : undefined;
@@ -327,9 +338,16 @@ export function AssistantPage() {
       } else {
         if (completion.conversationId !== chat.id || completion.requestId !== requestId) throw new Error('回复确认与当前请求不匹配。');
         acknowledged = true;
-        const answer = committedAssistantMessage(completion, requestId);
+        publishHistory(chat.id);
+        const revision = completion.conversationRevision;
+        const canApplyInline = typeof chat.revision === 'number'
+          && completion.previousConversationRevision === chat.revision
+          && typeof revision === 'number'
+          && Number.isSafeInteger(revision)
+          && revision > chat.revision;
+        const answer = canApplyInline ? committedAssistantMessage(completion, requestId) : undefined;
         saved = answer
-          ? { ...chat, messages: [...messages.slice(0, -1), answer] }
+          ? { ...chat, revision, messages: [...messages.slice(0, -1), answer] }
           : await searchApi.forRequest(requestId, signal);
       }
       if (signal?.aborted) return;
@@ -342,7 +360,13 @@ export function AssistantPage() {
       const unavailable = acknowledged ? '回复已保存，暂时无法读取，请刷新会话查看。' : '未取得本轮回复，请刷新会话查看实际结果。';
       setStatus(acknowledged ? unavailable : errorText(error));
       if (recovered?.id !== chat.id) {
-        setConversation(current => current?.id === chat.id ? { ...current, messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId ? { ...pending, status: acknowledged ? 'complete' : 'failed', content: unavailable } : message) } : current);
+        setConversation(current => current?.id === chat.id ? {
+          ...current,
+          revision: undefined,
+          messages: current.messages.map(message => message.role === 'assistant' && message.requestId === requestId
+            ? { ...pending, status: acknowledged ? 'complete' : 'failed', content: unavailable }
+            : message),
+        } : current);
       }
     } finally {
       if (!signal?.aborted) {
@@ -389,6 +413,10 @@ export function AssistantPage() {
       }
       if (signal?.aborted || !chat) return;
       if (!choice) setInput('');
+      if (preview?.open && !clarificationRequestId && chat.libraryItemId) {
+        chat = { ...chat, libraryItemId: null };
+        remember(chat.id, null);
+      }
       await streamReply(chat, requestId, {
         conversationId: chat.id,
         message: text,
@@ -410,10 +438,15 @@ export function AssistantPage() {
       remember(chat.id, chat.libraryItemId);
       setConversation(chat);
       setStatus('正在上传 HTML…');
-      await citationsApi.upload(file, chat.id, signal);
+      const attachment = await citationsApi.upload(file, chat.id, signal);
       if (signal?.aborted) return;
+      publishHistory(chat.id);
       follow.current = true;
-      setConversation(await searchApi.conversation(chat.id, signal));
+      const updated = await searchApi.conversation(chat.id, signal);
+      if (signal?.aborted) return;
+      setConversation(updated);
+      remember(updated.id, updated.libraryItemId);
+      if (chat.libraryItemId || preview?.open) viewFile(attachment.id);
       try { setState(await searchApi.state(signal)); } catch { /* The uploaded file is already saved. */ }
       if (!signal?.aborted) setStatus('HTML 已上传，可以查看文件或围绕原文提问。');
     });
@@ -437,7 +470,7 @@ export function AssistantPage() {
         onRename={(id, title) => action(async () => {
           const renamed = await searchApi.renameConversation(id, title, lifetime.current?.signal);
           if (lifetime.current?.signal.aborted) return;
-          setConversation(current => current?.id === id ? { ...current, title: renamed.title } : current);
+          setConversation(current => current?.id === id ? renamed : current);
           setState(current => current ? { ...current, conversations: current.conversations.map(chat => chat.id === id ? { ...chat, title } : chat) } : current);
           setStatus('对话已重命名。');
         }, true)}
@@ -498,7 +531,7 @@ export function AssistantPage() {
               </UiButton>
               <span id="assistant-welcome-formats">支持 .html 和 .htm，单文件最大 2 MB。</span>
             </div>
-            <p className="welcome-search-scope">可按对方公司查找 Data Bank 中的 HTML 合同，查看条款和原文出处。</p>
+            <p className="welcome-search-scope">可按对方公司查找 Data Bank 中的 HTML 和 PDF 合同，查看条款和原文出处。</p>
           </section>}
         </div>
       </div>
